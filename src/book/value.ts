@@ -1,6 +1,6 @@
 import type { Quote } from '../prices/types.ts';
 import type { Market } from './market.ts';
-import { splitsAfter } from './splits.ts';
+import { oldShares } from './splits.ts';
 import type { BookAccount, BookHolding } from './types.ts';
 
 /** What one holding is worth, in its own currency. Null means not known. Pure. */
@@ -18,6 +18,9 @@ export interface Valued {
 /** Yahoo further than this from a broker's price is taken to be something else, or split since */
 const furthest = 0.5;
 
+/** A change that may be a split: worth asking about before old numbers of shares meet a new price */
+export const jumped = (price: number, stated: number) => Math.abs(price / stated - 1) > 0.15;
+
 const newer = (quote: Quote, on: string) => (on.length === 10 ? quote.at.slice(0, 10) > on : Date.parse(quote.at) > Date.parse(on));
 
 function priceOf(account: BookAccount, h: BookHolding, market: Market): { price: number | null; quote: Quote | null } {
@@ -27,8 +30,10 @@ function priceOf(account: BookAccount, h: BookHolding, market: Market): { price:
   const quote = found && found.listing.currency === h.currency ? found : null;
   if (!quote) return { price: stated, quote: null };
   // While a split waits to be confirmed the shares are the old ones, so the price must be too
-  const unsplit = quote.price * splitsAfter(account, h, market.facts).reduce((all, s) => all * s.ratio, 1);
+  const unsplit = quote.price * oldShares(account, h, market.facts);
   if (!h.stated) return { price: unsplit, quote };
+  // Perhaps a split the broker hasn't counted yet, and nothing to tell by
+  if (account.source !== 'typed' && jumped(quote.price, h.stated.price) && !market.facts.has(h.code!)) return { price: stated, quote };
   const close = account.source === 'typed' || Math.abs(unsplit / h.stated.price - 1) <= furthest;
   return newer(quote, h.stated.on) && close ? { price: unsplit, quote } : { price: stated, quote };
 }
@@ -53,8 +58,8 @@ export function convert(amount: number | null, currency: string, market: Market)
   return amount === null || rate === undefined ? null : amount * rate;
 }
 
-/** The sum of what is known. Null when there were figures and none is known. */
+/** The sum of what is known. Null when nothing is: a 0 beside something unknown says nothing about the sum. */
 export function sum(values: (number | null)[]): number | null {
   const known = values.filter((v): v is number => v !== null);
-  return values.length && !known.length ? null : known.reduce((s, v) => s + v, 0);
+  return known.length < values.length && known.every((v) => v === 0) ? null : known.reduce((s, v) => s + v, 0);
 }

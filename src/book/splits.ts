@@ -23,14 +23,22 @@ export interface PendingSplit {
 const marker = /~(\d{4}-\d{2}-\d{2})$/;
 const product = (splits: { ratio: number }[]) => splits.reduce((all, s) => all * s.ratio, 1);
 
-export function splitsAfter(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
-  if (account.source !== 'typed' || !holding.code) return [];
-  const applied = marker.exec(holding.id)?.[1] ?? '';
+/** Every split the holding's numbers can't know about yet, typed in or not. */
+function unseen(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
+  if (!holding.code) return [];
+  const applied = (account.source === 'typed' && marker.exec(holding.id)?.[1]) || '';
   const asOf = account.asOf.slice(0, 10);
   const since = applied > asOf ? applied : asOf;
+  return (facts.get(holding.code)?.splits ?? []).filter((s) => s.date > since && s.ratio > 0 && s.ratio !== 1);
+}
+
+/** What today's price times this is worth in the shares the holding still counts in. A broker's next answer makes it 1 again. */
+export const oldShares = (account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) => product(unseen(account, holding, facts));
+
+export function splitsAfter(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
+  if (account.source !== 'typed') return [];
   return (
-    (facts.get(holding.code)?.splits ?? [])
-      .filter((s) => s.date > since && s.ratio > 0 && s.ratio !== 1)
+    unseen(account, holding, facts)
       // Contracts can only be adjusted this simply for a whole number
       .filter((s) => !holding.option || Number.isInteger(s.ratio))
       .sort((a, b) => (a.date < b.date ? -1 : 1))
