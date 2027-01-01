@@ -28,6 +28,8 @@ export function isDue(broker: Connected, state: ConnectionState | null, now: num
 
 const nameOf = (broker: Connected) => `brokers.${broker}`;
 
+const done = (answer: { tradesIncomplete?: boolean }): Outcome => (answer.tradesIncomplete ? { ok: true, tradesIncomplete: true } : { ok: true });
+
 function readKeys(broker: Connected, saved: string): Credentials | null {
   try {
     const keys = JSON.parse(saved) as Record<string, unknown>;
@@ -90,18 +92,20 @@ export function createConnectionsWith({
     const keys = saved === null ? null : readKeys(broker, saved);
     if (!keys) return { ok: false, problem: 'badKey' };
 
-    const answer = await fetchWith(keys, account!.asOf);
+    // With trades missing, only a read from the start can fill the gap
+    const answer = await fetchWith(keys, (await states.get(broker))?.tradesIncomplete ? null : account!.asOf);
     return mine.commit(async (): Promise<Outcome> => {
       // Disconnected, or connected again, while this was on its way: this answer no longer counts
       if (generation !== mine.generation) return { ok: true };
       const before = await accountOf(broker);
       if (!before) return { ok: true };
-      await states.set(broker, { triedAt: now().getTime(), problem: answer.ok ? null : answer.problem });
+      const missing = answer.ok ? !!answer.tradesIncomplete : !!(await states.get(broker))?.tradesIncomplete;
+      await states.set(broker, { triedAt: now().getTime(), problem: answer.ok ? null : answer.problem, tradesIncomplete: missing });
       if (!answer.ok) return { ok: false, problem: answer.problem };
       // Holdings from an older day don't replace newer ones; its trades still count
       const older = answer.account.asOf.slice(0, 10) < before.asOf.slice(0, 10);
       await book.save(older ? before : answer.account, answer.trades, answer.dividends);
-      return { ok: true };
+      return done(answer);
     });
   }
 
@@ -127,8 +131,8 @@ export function createConnectionsWith({
         mine.generation += 1;
         // A refresh with the old keys mustn't stand in for one with these
         mine.refreshing = null;
-        await states.set(broker, { triedAt: now().getTime(), problem: null });
-        return { ok: true };
+        await states.set(broker, { triedAt: now().getTime(), problem: null, tradesIncomplete: answer.tradesIncomplete });
+        return done(answer);
       });
     },
 
@@ -146,7 +150,8 @@ export function createConnectionsWith({
     async status(broker) {
       const { saved } = await brokers[broker].commit(() => savedKeys(broker));
       if (saved === null) return { connected: false, problem: null };
-      return { connected: true, problem: (await states.get(broker))?.problem ?? null };
+      const state = await states.get(broker);
+      return { connected: true, problem: state?.problem ?? null, ...(state?.tradesIncomplete ? { tradesIncomplete: true } : {}) };
     },
 
     async disconnect(broker, removeHoldings) {

@@ -1,11 +1,15 @@
 import { get, type Fetch } from '../http.ts';
 import type { Connection, ConnectProblem, Credentials } from '../types.ts';
-import { Incomplete, list, readCurrencies, readHoldings, readInstruments, readPortfolio, readTrades } from './read.ts';
+import { list, readCurrencies, readHoldings, readInstruments, readPortfolio, readTrades } from './read.ts';
 import { etoroAddress, type etoroPaths } from './routes.ts';
 
 type Keys = Extract<Credentials, { broker: 'etoro' }>;
 const pageSize = 100;
-const maxPages = 30;
+/** 10,000 closed trades: about two minutes at the request limit */
+const maxPages = 100;
+/** eToro allows 60 requests a minute */
+const perMinute = 55;
+const minuteMs = 60_000;
 const dayMs = 86_400_000;
 
 class Refused extends Error {
@@ -24,7 +28,22 @@ const requestId = () =>
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-export function createEtoro({ fetch, now }: { fetch: Fetch; now: () => Date }) {
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+export function createEtoro({ fetch, now, sleep = wait }: { fetch: Fetch; now: () => Date; sleep?: (ms: number) => Promise<unknown> }) {
+  /** When the last minute's requests were sent, for every connection made from here */
+  const sent: number[] = [];
+  async function turn() {
+    // A clock set back would otherwise mean a very long wait
+    if (sent.length && now().getTime() < sent[sent.length - 1]) sent.length = 0;
+    while (sent.length && now().getTime() - sent[0] >= minuteMs) sent.shift();
+    if (sent.length >= perMinute) {
+      await sleep(minuteMs - (now().getTime() - sent[0]));
+      sent.shift();
+    }
+    sent.push(now().getTime());
+  }
+
   return (credentials: Keys): Connection => {
     const userKey = credentials.userKey.trim();
     const publicKey = credentials.publicKey?.trim() || null;
@@ -32,6 +51,7 @@ export function createEtoro({ fetch, now }: { fetch: Fetch; now: () => Date }) {
     async function ask(path: keyof typeof etoroPaths, query: Record<string, string> = {}, more: Record<string, string> = {}): Promise<unknown> {
       const headers: Record<string, string> = { 'x-request-id': requestId(), 'x-user-key': userKey, ...more };
       if (publicKey) headers['x-api-key'] = publicKey;
+      await turn();
       const answer = await get(fetch, etoroAddress(path, query), headers);
       if (!answer) throw new Refused('offline');
       const { status, text } = answer;
@@ -67,12 +87,26 @@ export function createEtoro({ fetch, now }: { fetch: Fetch; now: () => Date }) {
       const last = since ? Date.parse(since.slice(0, 10)) - 7 * dayMs : NaN;
       const minDate = day(Number.isNaN(last) ? oldest : Math.max(oldest, last));
       const rows = [];
+      const read = async (page: number) => list(await ask('history', { minDate, page: String(page), pageSize: String(pageSize) }));
       for (let page = 1; page <= maxPages; page++) {
-        const found = list(await ask('history', { minDate, page: String(page), pageSize: String(pageSize) }));
+        let found;
+        try {
+          found = await read(page);
+        } catch (error) {
+          const limited = (e: unknown) => page > 1 && e instanceof Refused && e.problem === 'busy';
+          if (!limited(error)) throw error;
+          await sleep(minuteMs);
+          try {
+            found = await read(page);
+          } catch (again) {
+            if (!limited(again)) throw again;
+            break;
+          }
+        }
         rows.push(...found);
-        if (found.length < pageSize) return rows;
+        if (found.length < pageSize) return { rows, unfinished: false };
       }
-      throw new Incomplete();
+      return { rows, unfinished: true };
     }
 
     async function fetchAll(since: string | null): ReturnType<Connection['fetch']> {
@@ -80,7 +114,7 @@ export function createEtoro({ fetch, now }: { fetch: Fetch; now: () => Date }) {
       try {
         const at = now().toISOString();
         const { positions, cash } = readPortfolio(await ask('portfolio'));
-        const closed = await closedTrades(since);
+        const { rows: closed, unfinished } = await closedTrades(since);
         const ids = [...new Set([...positions.map((p) => p.instrumentId), ...closed.map((t) => t.instrumentId)])].filter((id) => typeof id === 'number');
         const display: unknown[] = [];
         for (let i = 0; i < ids.length; i += 100) display.push(await ask('instruments', { instrumentIds: ids.slice(i, i + 100).join(',') }));
@@ -99,6 +133,7 @@ export function createEtoro({ fetch, now }: { fetch: Fetch; now: () => Date }) {
           // eToro's interface lists no dividends and no tax withheld. None are returned: that means
           // "not known" and must never be shown or taxed as no income.
           dividends: [],
+          ...(unfinished ? { tradesIncomplete: true } : {}),
         };
       } catch (error) {
         return { ok: false, problem: error instanceof Refused ? error.problem : 'incomplete' };

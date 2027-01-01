@@ -5,13 +5,15 @@ import type { Connected, Connection, Connections, ConnectProblem, Credentials, O
 /**
  * STAND-IN, development only: no request leaves the app.
  * To see a problem, type its name in the key or token field, for example `expiredKey`.
- * `later:expiredKey` connects fine and fails on the next update. Anything else works.
+ * `later:expiredKey` connects fine and fails on the next update. `tradesMissing` connects with an
+ * unfinished trade history. Anything else works.
  */
 const problems: ConnectProblem[] = ['offline', 'badKey', 'expiredKey', 'notAllowed', 'busy', 'notReady', 'incomplete'];
 
 export function createStandInConnections(book: Book, now: () => Date): Connections {
   const saved = new Map<Connected, Credentials>();
   const failed = new Map<Connected, ConnectProblem>();
+  const missing = (c: Credentials | undefined) => !!c && typed(c) === 'tradesMissing';
 
   const typed = (c: Credentials) => (c.broker === 'ibkr' ? c.token : c.userKey).trim();
   const named = (text: string) => problems.find((p) => p === text);
@@ -59,7 +61,7 @@ export function createStandInConnections(book: Book, now: () => Date): Connectio
     },
     async status(broker) {
       const connected = saved.has(broker) || (await book.accounts()).some((a) => a.broker === broker && a.source === 'connected');
-      return { connected, problem: failed.get(broker) ?? null };
+      return { connected, problem: failed.get(broker) ?? null, ...(missing(saved.get(broker)) ? { tradesIncomplete: true } : {}) };
     },
     async disconnect(broker, removeHoldings) {
       saved.delete(broker);

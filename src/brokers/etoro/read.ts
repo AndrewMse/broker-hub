@@ -130,8 +130,9 @@ export function readHoldings(positions: Position[], instruments: Map<number, Ins
 
   return [...groups].map(([id, group]) => {
     const first = group[0];
-    const instrument = instruments.get(first.instrumentId);
-    const type = instrument?.type ?? '';
+    // A holding eToro doesn't describe can't be named, priced or told apart from a CFD on a commodity
+    const instrument = instruments.get(first.instrumentId) ?? incomplete();
+    const type = instrument.type || incomplete();
     const crypto = /crypto/i.test(type);
     let { currency, units } = currencyOf(first.instrumentId, currencies, instrument);
     const conversion = first.closeConversion ?? first.openConversion;
@@ -153,9 +154,9 @@ export function readHoldings(positions: Position[], instruments: Map<number, Ins
     return {
       id,
       broker: 'etoro',
-      code: native && instrument ? yahooFromEtoro(instrument.symbol, instrument.exchange, currency, crypto) : null,
+      code: native ? yahooFromEtoro(instrument.symbol, instrument.exchange, currency, crypto) : null,
       isin: null,
-      name: instrument?.name ?? 'Unknown',
+      name: instrument.name,
       // A borrowed or sold position in something that isn't a share still counts as money in plus profit
       form: cfd ? (/commodit|currenc|forex/i.test(type) ? 'other' : 'cfd') : crypto ? 'crypto' : /etf/i.test(type) ? 'etf' : stock ? 'share' : 'other',
       qty: sign * group.reduce((s, p) => s + p.units, 0),

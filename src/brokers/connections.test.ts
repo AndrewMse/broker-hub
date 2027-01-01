@@ -27,6 +27,7 @@ function app() {
   /** Each fetch waits here until the test answers it */
   const pending: ((answer: Fetched) => void)[] = [];
   const used: Credentials[] = [];
+  const asked: (string | null)[] = [];
   const connections = createConnectionsWith({
     book,
     secrets,
@@ -35,8 +36,9 @@ function app() {
     client: (credentials) => ({
       broker: credentials.broker,
       test: async () => ({ ok: true }),
-      fetch: () => {
+      fetch: (since) => {
         used.push(credentials);
+        asked.push(since);
         return new Promise<Fetched>((resolve) => pending.push(resolve));
       },
     }),
@@ -45,7 +47,7 @@ function app() {
     while (!pending.length) await new Promise((r) => setImmediate(r));
     pending.shift()!(value);
   };
-  return { ...memory, book, states, kept, connections, answer, pending, used, later: (ms: number) => (time = new Date(time.getTime() + ms)) };
+  return { ...memory, book, states, kept, connections, answer, pending, used, asked, later: (ms: number) => (time = new Date(time.getTime() + ms)) };
 }
 
 const ok = (account: BookAccount = ibkrAccount): Fetched => ({ ok: true, account, trades: [], dividends: [] });
@@ -181,6 +183,28 @@ test('a client that breaks gives a plain problem', async () => {
     client: () => ({ broker: 'ibkr', test: async () => ({ ok: true }), fetch: async () => Promise.reject(new Error('url?t=TOKEN-secret')) }),
   });
   assert.deepEqual(await broken.refresh('ibkr'), { ok: false, problem: 'incomplete' });
+});
+
+test('an unfinished trade history is kept in view and read again in full', async () => {
+  const a = app();
+  const keys = { broker: 'etoro' as const, userKey: 'u', publicKey: null };
+  const answer = ok(etoroAccount);
+  const done = a.connections.connect(keys);
+  await a.answer({ ...answer, tradesIncomplete: true } as Fetched);
+  assert.deepEqual(await done, { ok: true, tradesIncomplete: true });
+  assert.deepEqual(await a.connections.status('etoro'), { connected: true, problem: null, tradesIncomplete: true });
+  // A failed update doesn't make the trades any more complete
+  const failed = a.connections.refresh('etoro');
+  await a.answer(no('offline'));
+  await failed;
+  assert.deepEqual(await a.connections.status('etoro'), { connected: true, problem: 'offline', tradesIncomplete: true });
+
+  const complete = a.connections.refresh('etoro');
+  await a.answer(answer);
+  assert.deepEqual(await complete, { ok: true });
+  assert.deepEqual(await a.connections.status('etoro'), { connected: true, problem: null });
+  // From the start each time until it is whole
+  assert.deepEqual(a.asked, [null, null, null]);
 });
 
 test('how often it refreshes by itself', () => {

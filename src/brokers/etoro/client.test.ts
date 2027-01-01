@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createEtoro } from './client.ts';
-import { fakeEtoro, history, portfolio, type Answers } from './fixtures.ts';
+import { fakeEtoro, history, instruments, portfolio, type Answers } from './fixtures.ts';
 
 const keys = { broker: 'etoro' as const, userKey: 'USERKEY-secret-value', publicKey: 'PUBLICKEY-secret-value' };
 const now = () => new Date('2026-12-31T12:00:00Z');
@@ -161,14 +161,71 @@ test('an incomplete or failed answer gives nothing', async () => {
   assert.deepEqual(await connect({ instruments: 503 }).connection.fetch(null), { ok: false, problem: 'busy' });
 });
 
-test('long histories are read page by page, and an endless one is incomplete', async () => {
-  const page = Array.from({ length: 100 }, (_, i) => ({ ...history[0], positionId: 1000 + i }));
-  const { calls, connection } = connect({ history: page });
-  assert.deepEqual(await connection.fetch('2026-12-20'), { ok: false, problem: 'incomplete' });
+/** eToro with a clock that only moves when the connection waits. */
+function slow(over: Answers) {
+  let time = now().getTime();
+  const sent: number[] = [];
+  const fake = fakeEtoro(over);
+  const connection = createEtoro({
+    fetch: (url, init) => {
+      sent.push(time);
+      return fake.fetch(url, init);
+    },
+    now: () => new Date(time),
+    sleep: async (ms) => void (time += ms),
+  })(keys);
+  /** The most requests in any one minute */
+  const busiest = () => Math.max(...sent.map((at) => sent.filter((other) => other >= at && other < at + 60_000).length));
+  return { ...fake, connection, busiest };
+}
+
+const pageNumber = (url: string) => Number(/[?&]page=(\d+)/.exec(url)![1]);
+const full = (url: string) => Array.from({ length: 100 }, (_, i) => ({ ...history[0], positionId: pageNumber(url) * 1000 + i }));
+
+test('long histories are read page by page, within the request limit', async () => {
+  const { calls, connection, busiest } = slow({ history: (url: string) => (pageNumber(url) < 75 ? full(url) : []) });
+  const got = await connection.fetch('2026-12-20');
+  assert.ok(got.ok);
+  assert.equal(got.trades.length, 7400);
+  assert.equal(got.tradesIncomplete, undefined);
+  assert.ok(busiest() <= 60, `${busiest()} requests in a minute`);
   const pages = calls.filter((c) => c.url.includes('history'));
-  assert.ok(pages.length > 5 && pages[1].url.includes('page=2'));
+  assert.ok(pages[1].url.includes('page=2'));
   // Since the last answer, with a week's overlap
   assert.ok(pages[0].url.includes('minDate=2026-12-13'));
+});
+
+test('a history too long to finish still gives holdings and cash, and says trades are missing', async () => {
+  const { connection, calls } = slow({ history: full });
+  const got = await connection.fetch(null);
+  assert.ok(got.ok);
+  assert.equal(got.tradesIncomplete, true);
+  assert.equal(got.account.holdings.length, 4);
+  assert.deepEqual(got.account.cash, [{ currency: 'USD', amount: 325 }]);
+  assert.equal(got.trades.length, 10_000);
+  assert.equal(calls.filter((c) => c.url.includes('history')).length, 100);
+});
+
+test('eToro limiting a later page is waited out once, then the history counts as unfinished', async () => {
+  let refused = 0;
+  const once = slow({ history: (url: string) => (pageNumber(url) === 3 && !refused++ ? 429 : pageNumber(url) < 4 ? full(url) : []) });
+  const got = await once.connection.fetch(null);
+  assert.ok(got.ok && got.trades.length === 300 && got.tradesIncomplete === undefined);
+
+  const always = slow({ history: (url: string) => (pageNumber(url) === 3 ? 429 : full(url)) });
+  const partly = await always.connection.fetch(null);
+  assert.ok(partly.ok && partly.trades.length === 200 && partly.tradesIncomplete === true);
+});
+
+test('holdings eToro didn’t describe make the answer incomplete', async () => {
+  const without = (id: number) => ({ instrumentDisplayDatas: instruments.instrumentDisplayDatas.filter((i) => i.instrumentID !== id) });
+  for (const over of [
+    { instruments: without(103) },
+    { instruments: { instrumentDisplayDatas: [] } },
+    { types: { instrumentTypes: [{ instrumentTypeID: 5, instrumentTypeDescription: 'Stocks' }] } },
+  ]) {
+    assert.deepEqual(await connect(over).connection.fetch(null), { ok: false, problem: 'incomplete' }, JSON.stringify(over));
+  }
 });
 
 test('a key with a line break is refused without a request', async () => {

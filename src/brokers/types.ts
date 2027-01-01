@@ -9,7 +9,14 @@ export interface Connection {
   broker: BrokerId;
   test(): Promise<{ ok: true } | { ok: false; problem: ConnectProblem }>;
   fetch(since: string | null): Promise<
-    | { ok: true; account: BookAccount; trades: BookTrade[]; dividends: BookDividend[] }
+    | {
+        ok: true;
+        account: BookAccount;
+        trades: BookTrade[];
+        dividends: BookDividend[];
+        /** The history was too long to read to the end: holdings and cash are whole, trades aren't */
+        tradesIncomplete?: boolean;
+      }
     | { ok: false; problem: ConnectProblem }
   >;
 }
@@ -19,7 +26,7 @@ export type Credentials =
   | { broker: 'ibkr'; queryNumber: string; token: string }
   | { broker: 'etoro'; userKey: string; publicKey: string | null };
 
-export type Outcome = { ok: true } | { ok: false; problem: ConnectProblem };
+export type Outcome = { ok: true; tradesIncomplete?: boolean } | { ok: false; problem: ConnectProblem };
 
 /** What the setup and Brokers screens call. */
 export interface Connections {
@@ -30,7 +37,7 @@ export interface Connections {
   /** "Update": fetches with the saved keys. A failure keeps the last good data. */
   refresh(broker: Connected): Promise<Outcome>;
   /** `problem` is why the last refresh failed, or null. */
-  status(broker: Connected): Promise<{ connected: boolean; problem: ConnectProblem | null }>;
+  status(broker: Connected): Promise<{ connected: boolean; problem: ConnectProblem | null; tradesIncomplete?: boolean }>;
   /** Deletes the saved keys, and the holdings too if asked. */
   disconnect(broker: Connected, removeHoldings: boolean): Promise<void>;
 }
