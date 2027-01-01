@@ -1,21 +1,8 @@
-import { NotAvailableError } from '@/api/errors';
-import type { Book } from './types';
+import { db } from '@/lib/db';
+import { createSavedBook } from './sql-book';
 
 /**
- * Job B: the saved book, in `hub.db` through `@/lib/db`. Until then nothing is saved, so the app
- * shows the sample. Everyone else uses `book` from `./current`, which tells the app about changes.
+ * The saved book, in `hub.db` through `@/lib/db`. Everyone else uses `book` from `./current`, which
+ * tells the app about changes.
  */
-export const savedBook: Book = {
-  accounts: async () => [],
-  trades: async () => [],
-  save: async () => {
-    throw new NotAvailableError();
-  },
-  remove: async () => {
-    throw new NotAvailableError();
-  },
-  everything: async () => ({ accounts: [], trades: [], dividends: [], totals: [] }),
-  replace: async () => {
-    throw new NotAvailableError();
-  },
-};
+export const savedBook = createSavedBook(db, () => new Date());
