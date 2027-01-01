@@ -139,7 +139,7 @@ export interface ReceivedData {
   accounts: BookAccount[];
   trades: BookTrade[];
   dividends: BookDividend[];
-  inputs: Pick<TaxInputs, 'dividends' | 'statements'>;
+  inputs: Pick<TaxInputs, 'dividends' | 'statements' | 'answers'>;
 }
 
 export function receivedOf(data: ReceivedData, currency: Currency, rates: Rates, today: string): Received {
@@ -147,7 +147,7 @@ export function receivedOf(data: ReceivedData, currency: Currency, rates: Rates,
   const year = today.slice(0, 4);
   const names = [...Array(12).keys()].map((n) => monthsBefore(thisMonth, n));
   const spans = coveredSpans(data.accounts, data.trades, data.dividends, data.inputs.statements);
-  const paid = countedDividends(data.dividends).filter((d) => d.paidOn.slice(0, 7) >= names[11] && d.paidOn.slice(0, 7) <= thisMonth);
+  const paid = countedDividends(data.dividends, data.inputs.answers).filter((d) => d.paidOn.slice(0, 7) >= names[11] && d.paidOn.slice(0, 7) <= thisMonth);
 
   const months = names.map((month): Month => {
     const held = heldOf(month, spans, today);
