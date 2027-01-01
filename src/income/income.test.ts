@@ -128,3 +128,12 @@ test('the wheel shows the stock’s story, newest first, in plain words', () => 
   const events = read().stocks[0].options;
   assert.equal(optionWords(events[3], '$100', null), 'Bought back 1 call at $100 and sold another the same day');
 });
+
+test('no history is unknown income, never 0', () => {
+  const got = income([], [shares()]);
+  assert.equal(got.thisYear, null);
+  const open = shares({ id: 'ibkr:p', form: 'option', qty: -1, option: { kind: 'put', strike: 80, expiry: '2027-01-15', multiplier: 100 } });
+  const [stock] = income([], [shares(), open]).stocks;
+  assert.equal(stock.income, null);
+  assert.equal(stock.after!.after, null);
+});

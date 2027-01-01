@@ -74,7 +74,9 @@ export function afterOptions(s: OptionStock, allTied: boolean): AfterOptions | n
   if (!allTied) missing.push('Some option trades at this broker don’t say which stock they were on.');
   if (counted.some((e) => e.result === null)) missing.push('The broker gives no result for some of these option trades.');
   if (counted.some((e) => e.feeUnknown && e.result !== 0)) missing.push('Some fees aren’t known.');
-  const income = since === null || counted.some((e) => e.result === null) ? null : sum(counted.map((e) => e.result!));
+  // Nothing counted from a history with a hole in it says nothing, not that there was no income
+  const unseen = !counted.length && (!held.covered || !allTied);
+  const income = since === null || unseen || counted.some((e) => e.result === null) ? null : sum(counted.map((e) => e.result!));
   return {
     shares: held.qty,
     paid: held.paid,
@@ -152,7 +154,7 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
           broker: s.broker,
           name: s.name,
           currency: s.currency,
-          income: s.options.length && !known.length ? null : sum(known),
+          income: known.length ? sum(known) : null,
           unknownResults: s.options.length - known.length,
           feeUnknown: s.options.some((e) => e.feeUnknown && e.result !== 0),
           after: afterOptions(s, allTied(book, s.broker)),

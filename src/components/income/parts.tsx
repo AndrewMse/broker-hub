@@ -45,7 +45,7 @@ export function AfterLines({ after, currency }: { after: AfterOptions; currency:
       <Text variant="secondary" weight="semibold">
         After option income: {inStock(after.after, currency)} a share
       </Text>
-      {after.since !== null && (
+      {after.since !== null && after.income !== null && (
         <Note>
           Option income of {total(after.income, currency)} since {shortDate(after.since, true)}, when the oldest of these shares were bought.
         </Note>

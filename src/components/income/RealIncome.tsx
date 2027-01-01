@@ -35,6 +35,7 @@ export function RealIncome({ income }: { income: Income }) {
       <Notes
         warn
         lines={[
+          income.from === null && 'There are no trades on record yet, so income isn’t known.',
           ...income.unconverted.map((u) => `Not in these totals, no exchange rate: ${money(u.amount, u.currency, { sign: true })} in the last 12 months.`),
           income.unknownResults > 0 &&
             `Not complete: the broker gives no result for ${income.unknownResults === 1 ? '1 option trade' : `${income.unknownResults} option trades`}.`,
@@ -88,7 +89,8 @@ export function RealIncome({ income }: { income: Income }) {
           <Row key={s.key} first={i === 0}>
             <Text weight="semibold">{s.name || 'Stock not known'}</Text>
             <Text variant="secondary">
-              {brokerInfo[s.broker].name} · option income on record {total(s.income, s.currency)}
+              {brokerInfo[s.broker].name} ·{' '}
+              {s.income === null && !s.unknownResults ? 'no closed options on record' : `option income on record ${total(s.income, s.currency)}`}
             </Text>
             {s.unknownResults > 0 && <Note warn>Not complete: some results aren’t given by the broker.</Note>}
             {s.feeUnknown && <Note warn>Some fees aren’t known.</Note>}
