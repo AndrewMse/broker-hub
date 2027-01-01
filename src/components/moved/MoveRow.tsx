@@ -14,7 +14,10 @@ const priceLine = (row: Row) => (row.change === null ? 'price change not known a
 export function MoveRow({ row, currency, brief, first }: { row: Row; currency: string; brief?: boolean; first: boolean }) {
   const stacked = useWindowDimensions().fontScale >= 1.35;
   const amount = money(row.amount, currency, { sign: true });
-  const notes = [row.bought && 'Bought that day: counted from the price paid.', row.unplaced && 'A recent purchase couldn’t be matched: all counted from the last close.'].filter(Boolean);
+  const notes = [row.bought && 'Bought that day: counted from the price paid.', row.unplaced && 'A recent purchase couldn’t be matched: all counted from the last close.',
+    row.later && 'Some was bought after the latest price and isn’t counted.',
+    row.outside === 'all' && 'Not in your total: its value isn’t known.',
+    row.outside === 'part' && 'Part of this isn’t in your total: its value isn’t known.',].filter(Boolean);
   return (
     <View
       accessible

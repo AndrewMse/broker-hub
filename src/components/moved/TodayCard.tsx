@@ -4,18 +4,18 @@ import { Icon } from '@/components/Icon';
 import { Text } from '@/components/Text';
 import { money } from '@/lib/format';
 import { coinsOnly, leading, partly } from '@/moved/moves';
-import { useMoves } from '@/moved/queries';
-import { dayName, phoneDay } from '@/moved/words';
+import { useMoves, useToday } from '@/moved/queries';
+import { dayName } from '@/moved/words';
 import { color, radius } from '@/theme/tokens';
 import { MoveRow, toneOf } from './MoveRow';
 
 /** Under Overview's total: how much it moved, and what moved it most. For your own accounts. */
 export function TodayCard() {
   const query = useMoves();
+  const today = useToday();
   const data = query.data;
   if (data && !data.moves.held) return null;
 
-  const today = phoneDay(new Date());
   const latest = data && leading(data.moves.days);
   const others = data?.moves.days.filter((d) => d !== latest) ?? [];
   const title = latest ? dayName(latest.day, today) : 'Today';
@@ -51,6 +51,11 @@ export function TodayCard() {
             </Text>
             {partly(data.moves) && <Muted>so far known</Muted>}
           </View>
+          {latest.outside !== null && Math.abs(latest.outside) >= 0.005 && (
+            <Muted>
+              {money(latest.outside, data.currency, { sign: true })} of this is from holdings that aren’t in your total.
+            </Muted>
+          )}
           <View>
             {latest.rows.slice(0, 3).map((row, i) => (
               <MoveRow key={row.id} row={row} currency={data.currency} first={i === 0} brief />

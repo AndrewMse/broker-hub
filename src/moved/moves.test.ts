@@ -5,7 +5,7 @@ import { quoteOf, readChart } from '../prices/parse.ts';
 import type { StockFacts } from '../prices/types.ts';
 import { knownFrom, leading, movesOf, partly } from './moves.ts';
 import type { Known } from './types.ts';
-import { dayName, optionsLine, phoneDay } from './words.ts';
+import { dayName, optionsLine, phoneDay, reason, untilTomorrow } from './words.ts';
 
 // All invented
 
@@ -147,4 +147,59 @@ test('a newer day of coins alone doesn’t lead', () => {
   const coin = holding({ id: 'b', code: 'BTC', name: 'Coin', form: 'crypto' });
   assert.equal(leading(one([account([holding(), coin])], map).days).day, '2027-01-08');
   assert.equal(leading(one([account([coin])], map).days).day, '2027-01-09');
+});
+
+const later = (qty: number) => ({ boughtOn: '2027-01-09', qty, price: 108 });
+
+test('a holding with no value in the total still counts, and says it is outside it', () => {
+  const m = one([account([holding({ form: 'cfd', lots: [{ boughtOn: '2026-01-05', qty: 10, price: 90 }] })])]);
+  assert.equal(m.days[0].total, 90);
+  assert.equal(m.days[0].outside, 90);
+  assert.equal(m.days[0].rows[0].outside, 'all');
+});
+
+test('only the part outside the total is told apart', () => {
+  const m = one([account([holding(), holding({ id: 'c', form: 'cfd', qty: 5 })])]);
+  assert.equal(m.days[0].total, 135);
+  assert.equal(m.days[0].outside, 45);
+  assert.equal(m.days[0].rows[0].outside, 'part');
+  const inside = one([account([holding()])]);
+  assert.equal(inside.days[0].outside, null);
+  assert.equal(inside.days[0].rows[0].outside, null);
+});
+
+test('purchases after the price are matched with a tolerance', () => {
+  for (const [qty, parts] of [[0.3, [0.1, 0.2]], [0.7 + 0.2 + 0.1, [0.1, 0.2, 0.7]]] as const) {
+    const m = one([account([holding({ qty, lots: parts.map(later) })])]);
+    assert.equal(m.days.length, 0);
+    assert.equal(m.left[0].why, 'boughtSince');
+  }
+});
+
+test('part bought after the price: the old part counts and the rest is named', () => {
+  const lots = [{ boughtOn: '2026-01-01', qty: 4, price: 50 }, later(6)];
+  const m = one([account([holding({ lots })])]);
+  assert.equal(m.days[0].total, 4 * 10 * 0.9);
+  assert.equal(m.days[0].rows[0].later, true);
+  assert.equal(m.left[0].why, 'someBoughtSince');
+  assert.equal(partly(m), true);
+});
+
+test('old broker data after a split counts the size the total does', () => {
+  const old = account([holding({ stated: { price: 200, on: '2026-12-20' } })], { asOf: '2026-12-20' });
+  const m = one([old], prices({ splits: [{ date: '2026-12-28', ratio: 2 }] }));
+  assert.equal(m.days[0].total, 10 * 2 * 10 * 0.9);
+  assert.equal(m.left.length, 0);
+});
+
+test('what the broker prices has no market price rather than no price', () => {
+  const stated = { price: 0.98, on: '2027-01-07' };
+  const m = one([account([holding({ code: null, form: 'bond', stated }), holding({ id: 'n', code: null, name: 'Bare' })])]);
+  assert.deepEqual(m.left.map((l) => [l.name, l.why]), [['Bare', 'noPrice'], ['Invented A', 'noMarket']]);
+  assert.equal(reason('noMarket'), 'No market price found');
+});
+
+test('the wait until the date changes', () => {
+  assert.equal(untilTomorrow(new Date(2027, 0, 8, 23, 59, 0)), 61_000);
+  assert.equal(untilTomorrow(new Date(2027, 0, 9, 0, 0, 1)), 86_400_000);
 });

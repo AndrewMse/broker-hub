@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookAccount } from '../book/types.ts';
 import type { Prices, StockFacts } from '../prices/types.ts';
-import { loadMoveData, noneSaved, type Saved } from './load.ts';
+import { keepPrices, loadMoveData, noneSaved, savedKey, type Saved } from './load.ts';
 
 const accounts: BookAccount[] = [{
   broker: 'ibkr', source: 'connected', asOf: '2027-01-08', cash: [],
@@ -38,4 +38,21 @@ test('with nothing saved it is unreached; an unknown code is not', async () => {
   const unknown = await load(source('notFound'), (await load(source(), noneSaved)).save);
   assert.equal(unknown.unreached, false);
   assert.equal(unknown.known.size, 0);
+});
+
+const memory = () => {
+  const kept = new Map<string, string>();
+  return { kept, set: (k: string, v: string) => void kept.set(k, v), remove: (k: string) => void kept.delete(k) };
+};
+
+test('saved prices are only of what is held, and go with the last account', async () => {
+  const before: Saved = { prices: { GONE: { ...(await load(source(), noneSaved)).save.prices.AAA } }, rates: {} };
+  const save = (await load(source('offline'), before)).save;
+  assert.deepEqual(Object.keys(save.prices), []);
+
+  const store = memory();
+  keepPrices(store, (await load(source(), before)).save, 1);
+  assert.deepEqual(Object.keys(JSON.parse(store.kept.get(savedKey)!).prices), ['AAA']);
+  keepPrices(store, noneSaved, 0);
+  assert.equal(store.kept.size, 0);
 });

@@ -2,9 +2,10 @@ import type { BrokerId } from '../api/types.ts';
 import { groupKeys } from '../book/groups.ts';
 import type { Market } from '../book/market.ts';
 import { symbolOf } from '../book/portfolio.ts';
-import { splitsAfter } from '../book/splits.ts';
+import { oldShares } from '../book/splits.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
-import type { StockFacts } from '../prices/types.ts';
+import { valueOf } from '../book/value.ts';
+import type { Quote, StockFacts } from '../prices/types.ts';
 import { inZone } from '../prices/parse.ts';
 import type { DayMove, Known, Left, Moves, Row, Why } from './types.ts';
 
@@ -38,31 +39,34 @@ interface Effect {
   bought: boolean;
   unplaced: boolean;
   coin: boolean;
+  later: boolean;
 }
 
 function effectOf(account: BookAccount, h: BookHolding, known: Known | undefined, facts: Market['facts']): Effect | Why {
-  if (!known) return 'noPrice';
+  if (!known) return h.stated ? 'noMarket' : 'noPrice';
   if (known.currency !== h.currency) return 'currency';
   const day = inZone(Date.parse(known.at) / 1000, known.timezone).date;
   // Any split since that close leaves the two prices, or the number of shares, counting different things
   if (known.splits.some((s) => s.ratio !== 1 && s.date > (known.previousDay ?? dayBefore(day)))) return 'split';
-  // A typed split still waiting for an answer: the shares are the old ones, so the prices must be too
-  const ratio = splitsAfter(account, h, facts).reduce((all, s) => all * s.ratio, 1);
+  // A split the holding's numbers don't know yet: the shares are the old ones, so the prices must be too
+  const ratio = oldShares(account, h, facts);
   const price = known.price * ratio;
   const previous = known.previousClose ? known.previousClose * ratio : null;
   if (account.source !== 'typed' && h.stated?.price && Math.abs(price / h.stated.price - 1) > furthest) return 'mismatch';
 
   const since = known.previousDay ?? dayBefore(day);
-  const complete = h.lots.length > 0 && Math.abs(h.lots.reduce((s, l) => s + l.qty, 0) - h.qty) <= 1e-6 * Math.max(1, Math.abs(h.qty));
+  // As in `book/value.ts`, sums of parts such as 0.1 and 0.2 are matched with a tolerance
+  const same = (x: number, y: number) => Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(h.qty));
+  const total = (lots: BookHolding['lots']) => lots.reduce((sum, l) => sum + l.qty, 0);
+  const complete = h.lots.length > 0 && same(total(h.lots), h.qty);
   const recent = h.lots.filter((l) => l.boughtOn !== null && l.boughtOn > since);
   // Which purchases are still held can only be told when they add up to what is held
   const placed = complete ? recent.filter((l) => l.price > 0 || l.boughtOn! > day) : [];
   const held = placed.filter((l) => l.boughtOn! <= day);
   const after = placed.filter((l) => l.boughtOn! > day);
-  if (after.length && after.reduce((s, l) => s + l.qty, 0) === h.qty) return 'boughtSince';
+  if (after.length && same(total(after), h.qty)) return 'boughtSince';
 
-  const before = h.qty - placed.reduce((s, l) => s + l.qty, 0);
-  const rest = Math.abs(before) > 1e-9 * Math.max(1, Math.abs(h.qty)) ? before : 0;
+  const rest = same(total(placed), h.qty) ? 0 : h.qty - total(placed);
   if (rest && previous === null) return 'noPrevious';
   const amount = (rest ? rest * (price - previous!) : 0) + held.reduce((s, l) => s + l.qty * (price - l.price), 0);
   return {
@@ -72,6 +76,7 @@ function effectOf(account: BookAccount, h: BookHolding, known: Known | undefined
     bought: held.length > 0,
     unplaced: recent.length > placed.length,
     coin: known.coin,
+    later: after.length > 0,
   };
 }
 
@@ -84,7 +89,15 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
   const key = groupKeys(holdings);
   // What `splitsAfter` reads
   const facts = new Map([...known].map(([code, k]) => [code, { splits: k.splits } as StockFacts]));
+  // What `valueOf` reads, to tell which holdings the total has no value for
+  const market: Market = {
+    quotes: new Map([...known].map(([code, k]) => [code, { price: k.price, at: k.at, previousClose: k.previousClose, listing: { currency: k.currency } } as Quote])),
+    rates,
+    facts,
+    unreached: false,
+  };
   const days = new Map<string, Map<string, Row>>();
+  const outside = new Map<string, number>();
   const left = new Map<string, Left>();
   let options = 0;
 
@@ -96,28 +109,36 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
       }
       const effect = effectOf(account, h, h.code ? known.get(h.code) : undefined, facts);
       const rate = rates.get(h.currency);
-      const why = typeof effect === 'string' ? effect : rate === undefined ? 'noRate' : null;
-      if (why) {
+      const leftOut = (why: Why) => {
         const id = `${key(h)}:${why}`;
         const old = left.get(id);
         left.set(id, { id, name: old?.name ?? h.name, brokers: withBroker(old?.brokers ?? [], h.broker), why });
+      };
+      if (typeof effect === 'string' || rate === undefined) {
+        leftOut(typeof effect === 'string' ? effect : 'noRate');
         continue;
       }
-      const e = effect as Effect;
-      const rows = days.get(e.day) ?? new Map<string, Row>();
-      days.set(e.day, rows);
+      if (effect.later) leftOut('someBoughtSince');
+      const rows = days.get(effect.day) ?? new Map<string, Row>();
+      days.set(effect.day, rows);
       const id = key(h);
       const old = rows.get(id);
+      const amount = effect.amount * rate;
+      const notInTotal = valueOf(account, h, market).value === null;
+      if (notInTotal) outside.set(effect.day, (outside.get(effect.day) ?? 0) + amount);
+      const where = notInTotal ? 'all' : null;
       rows.set(id, {
         id,
         symbol: old?.symbol ?? symbolOf(h.code, h.name),
         name: old?.name ?? h.name,
         brokers: withBroker(old?.brokers ?? [], h.broker),
-        amount: (old?.amount ?? 0) + e.amount * rate!,
-        change: !old ? e.change : old.change !== null && e.change !== null && Math.abs(old.change - e.change) < 1e-9 ? old.change : null,
-        bought: e.bought || !!old?.bought,
-        unplaced: e.unplaced || !!old?.unplaced,
-        coin: e.coin,
+        amount: (old?.amount ?? 0) + amount,
+        change: !old ? effect.change : old.change !== null && effect.change !== null && Math.abs(old.change - effect.change) < 1e-9 ? old.change : null,
+        bought: effect.bought || !!old?.bought,
+        unplaced: effect.unplaced || !!old?.unplaced,
+        coin: effect.coin,
+        later: effect.later || !!old?.later,
+        outside: !old || old.outside === where ? where : 'part',
       });
     }
   }
@@ -126,7 +147,7 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
     .sort(([a], [b]) => (a < b ? 1 : -1))
     .map(([day, rows]) => {
       const sorted = [...rows.values()].sort(biggest);
-      return { day, total: sorted.reduce((s, r) => s + r.amount, 0), rows: sorted };
+      return { day, total: sorted.reduce((s, r) => s + r.amount, 0), outside: outside.get(day) ?? null, rows: sorted };
     });
   return {
     days: list,

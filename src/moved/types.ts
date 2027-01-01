@@ -14,7 +14,7 @@ export interface Known {
   splits: { date: string; ratio: number }[];
 }
 
-export type Why = 'noPrice' | 'noPrevious' | 'noRate' | 'currency' | 'mismatch' | 'split' | 'boughtSince';
+export type Why = 'noPrice' | 'noMarket' | 'noPrevious' | 'noRate' | 'currency' | 'mismatch' | 'split' | 'boughtSince' | 'someBoughtSince';
 
 export interface Row {
   id: string;
@@ -30,6 +30,10 @@ export interface Row {
   /** A purchase since the last close couldn't be placed, so everything counts from that close */
   unplaced: boolean;
   coin: boolean;
+  /** Some was bought after the latest price and isn't counted */
+  later: boolean;
+  /** Counted here although the total has no value for it */
+  outside: 'all' | 'part' | null;
 }
 
 /** The moves of one day. Days are never added together. */
@@ -37,6 +41,8 @@ export interface DayMove {
   /** The day of the prices, on the exchange's calendar */
   day: string;
   total: number;
+  /** How much of `total` comes from holdings that aren't in Overview's total. Null when all are. */
+  outside: number | null;
   /** Biggest effect first */
   rows: Row[];
 }

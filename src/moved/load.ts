@@ -25,6 +25,14 @@ export interface Loaded {
 
 export const noneSaved: Saved = { prices: {}, rates: {} };
 
+export const savedKey = 'moved.prices.v1';
+
+/** Keeps what was just saved, or nothing at all once no account is left */
+export function keepPrices(store: { set(key: string, value: string): void; remove(key: string): void }, save: Saved, accounts: number) {
+  if (accounts) store.set(savedKey, JSON.stringify(save));
+  else store.remove(savedKey);
+}
+
 export async function loadMoveData(accounts: BookAccount[], base: string, prices: Prices, saved: Saved, now: Date): Promise<Loaded> {
   const holdings = accounts.flatMap((a) => a.holdings).filter((h) => !h.option && h.code);
   const codes = [...new Set(holdings.map((h) => h.code!))];
