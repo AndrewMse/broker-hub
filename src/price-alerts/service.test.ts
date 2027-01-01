@@ -79,3 +79,21 @@ test('alerts go into a copy and back, and a copy from before them has none', asy
   await other.db.write((tx) => other.service.part.write(tx, old.parts.priceAlerts));
   assert.deepEqual(await other.service.list(), []);
 });
+
+test('turning on again never compares across a split, or goes off at once', async () => {
+  const s = setup();
+  await s.service.save(alert());
+  await s.service.check();
+  assert.equal(await s.service.turnOn('a'), 'stillThere');
+  s.answer({ ok: false, problem: 'offline' });
+  assert.equal(await s.service.turnOn('a'), 'noPrice');
+  s.answer({ ok: true, value: facts(52, { splits: [{ date: '2026-12-31', ratio: 4 }] }) });
+  assert.equal(await s.service.turnOn('a'), 'stopped');
+  assert.deepEqual(await states(s), ['split']);
+  await s.service.save(alert({ price: 60, basis: '2026-12-31' }));
+  await s.service.check();
+  s.answer({ ok: true, value: facts(55, { splits: [{ date: '2026-12-31', ratio: 4 }] }) });
+  await s.service.save(alert({ price: 60, basis: '2026-12-31', status: { is: 'reached', price: 61, priceAt: '2026-12-31T20:00:00.000Z' } }));
+  assert.equal(await s.service.turnOn('a'), 'on');
+  assert.deepEqual(await states(s), ['on']);
+});

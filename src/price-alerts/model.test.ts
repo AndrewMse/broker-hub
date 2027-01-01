@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import type { StockFacts } from '../prices/types.ts';
 import { alert, facts } from './fixtures.ts';
-import { decide, isAlerts, strikesFrom, type PriceAlert } from './model.ts';
+import { decide, isAlerts, strikeAlert, strikesFrom, type PriceAlert } from './model.ts';
 
 const now = Date.parse('2026-12-31T21:00:00Z');
 const is = (a: PriceAlert, f: StockFacts) => decide(a, f, now)?.status.is ?? null;
@@ -57,4 +57,13 @@ test('alerts in a copy are checked field by field', () => {
   for (const bad of [{ ...alert(), price: -1 }, { ...alert(), extra: 1 }, { ...alert(), code: 'A B' }, { ...alert(), status: { is: 'reached' } },
     { ...alert(), basis: 'today' }, { ...alert(), currency: 'usd' }]) assert.equal(isAlerts([bad]), false);
   assert.equal(isAlerts([alert(), alert()]), false);
+});
+
+test('a strike becomes an alert only with a price in the same money and no split since the holdings', () => {
+  const strike = { code: 'AAPL', direction: 'below' as const, price: 230, currency: 'USD', until: '2027-01-15', dataDay: '2026-12-30' };
+  assert.deepEqual(strikeAlert(strike, facts(250), 'id'), {
+    id: 'id', code: 'AAPL', name: 'Apple', currency: 'USD', direction: 'below', price: 230, basis: '2026-12-31', until: '2027-01-15', status: { is: 'on' },
+  });
+  assert.equal(strikeAlert({ ...strike, currency: 'EUR' }, facts(250), 'id'), 'noPrice');
+  assert.equal(strikeAlert(strike, facts(60, { splits: [{ date: '2026-12-31', ratio: 4 }] }), 'id'), 'split');
 });

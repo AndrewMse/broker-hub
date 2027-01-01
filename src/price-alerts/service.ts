@@ -1,6 +1,6 @@
 import type { createDatabase, Reader, Schema, Tx } from '../lib/database.ts';
 import type { Result, StockFacts } from '../prices/types.ts';
-import { alertLimit, decide, isAlerts, isOldFor, sameLine } from './model.ts';
+import { alertLimit, crosses, decide, isAlerts, isOldFor, priceDate, sameLine } from './model.ts';
 import type { PriceAlert } from './model.ts';
 
 const schema: Schema = { name: 'priceAlerts', migrations: ['CREATE TABLE price_alerts (id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL)'] };
@@ -69,6 +69,25 @@ export function createPriceAlerts({ db, facts, now, enabled, notify }: Deps) {
       }
       return added;
     }),
+
+    /**
+     * Turns a reached alert on again, against today's price. Refused when it would go off at once,
+     * and stopped instead when the stock has split since the price was chosen.
+     */
+    async turnOn(id: string): Promise<'on' | 'stillThere' | 'noPrice' | 'stopped' | 'gone'> {
+      const alert = (await db.read(readFrom)).find((a) => a.id === id);
+      if (!alert) return 'gone';
+      const found = await facts(alert.code);
+      if (!found.ok || found.value.listing.currency !== alert.currency) return 'noPrice';
+      const next = decide({ ...alert, status: { is: 'on' } }, found.value, now().getTime());
+      if (next && next.status.is !== 'on' && next.status.is !== 'reached') {
+        await db.write((tx) => put(tx, next));
+        return 'stopped';
+      }
+      if (crosses(alert.direction, alert.price, found.value.price)) return 'stillThere';
+      await db.write((tx) => put(tx, { ...alert, basis: priceDate(found.value), status: { is: 'on' } }));
+      return 'on';
+    },
 
     remove: (id: string) => db.write(async (tx) => void (await tx.runAsync('DELETE FROM price_alerts WHERE id = ?', [id]))),
 

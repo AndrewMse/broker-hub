@@ -102,6 +102,13 @@ export async function addAlerts(alerts: PriceAlert[]) {
   return added;
 }
 
+export async function turnOnAlert(id: string) {
+  const result = await service.turnOn(id);
+  await reload();
+  if (result === 'on') checkSoon();
+  return result;
+}
+
 export async function removeAlert(id: string) {
   await service.remove(id);
   await reload();

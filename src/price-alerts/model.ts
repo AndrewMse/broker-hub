@@ -89,6 +89,14 @@ export function strikesFrom(accounts: readonly BookAccount[], today: string): St
   return [...found.values()];
 }
 
+/** The alert for a strike, or why there can't be one: no price, or a split the strike may not know about. */
+export function strikeAlert(strike: Strike, facts: StockFacts, id: string): PriceAlert | 'noPrice' | 'split' {
+  if (facts.listing.currency !== strike.currency) return 'noPrice';
+  if (facts.splits.some((s) => s.ratio !== 1 && s.date > strike.dataDay)) return 'split';
+  const { code, direction, price, currency, until } = strike;
+  return { id, code, name: facts.listing.name.slice(0, 200) || code, currency, direction, price, basis: priceDate(facts), until, status: { is: 'on' } };
+}
+
 export const sameLine = (a: Pick<PriceAlert, 'code' | 'direction' | 'price'>, b: Pick<PriceAlert, 'code' | 'direction' | 'price'>) =>
   a.code === b.code && a.direction === b.direction && a.price === b.price;
 
