@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Switch, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDataMode } from '@/api/mode';
 import { displayCurrencies, type CountryRule } from '@/api/types';
@@ -60,7 +60,7 @@ export default function SettingsSheet() {
         ))}
       </Group>
 
-      <LockSection />
+      {Platform.OS !== 'web' && <LockSection />}
 
       <CopiesSection />
 
@@ -135,7 +135,7 @@ function LockSection() {
     (phone === null ? 'Broker Hub couldn’t ask this phone what it offers.' : phone && !phone.hasPasscode ? notChanged['no-passcode'] : undefined);
 
   return (
-    <Group title="Lock" detail="Keeps your figures from anyone else holding this phone. It also locks after more than a minute away.">
+    <Group title="Lock" detail="Keeps your figures from anyone else holding this phone. It also locks after more than a minute away. On iPhone only, the app switcher shows a blank screen, with the lock on or off.">
       <Toggle
         first
         label={phone === undefined ? 'Checking this phone…' : switchLabel(phone?.method ?? 'passcode')}

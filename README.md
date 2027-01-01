@@ -92,7 +92,9 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 Turn it on in Settings. Turning it on or off needs the same check.
 
 - It locks when the app starts and after more than a minute in the background. A link opened while locked shows its screen after unlocking.
-- With the lock on or off, the app switcher shows a blank screen with the app's name.
+- On iPhone only, the app switcher shows a blank screen with the app's name, with the lock on or off. On Android the switcher can still show your figures.
+- If the saved choice can't be read, the app locks, and saves the lock as on again once you're in.
+- The web version has no lock.
 - If the phone's passcode is removed afterwards, the app stays locked until a passcode is set again. Nothing is deleted.
 - The choice stays on the phone and isn't part of a copy.
 - Expo Go can't use Face ID, so on an iPhone with Face ID it asks for the passcode. A development build is needed to use Face ID.
