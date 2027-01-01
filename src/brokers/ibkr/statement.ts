@@ -203,14 +203,18 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
   return executions.flatMap(({ attrs }) => {
     if (need(attrs, 'assetCategory') === 'CASH') return [];
     const { currency, units } = money(attrs);
+    // A cancellation, `SELL (Ca.)` or `BUY (Ca.)`, takes an earlier trade back: its signs are kept as sent
+    const cancels = /\(Ca\.?\)/i.test(attrs.buySell ?? '');
     let qty = number(attrs, 'quantity');
-    if (attrs.buySell?.startsWith('SELL') && qty > 0) qty = -qty;
+    if (!cancels && attrs.buySell?.startsWith('SELL') && qty > 0) qty = -qty;
     const realized = maybeNumber(attrs, 'fifoPnlRealized');
     const isin = text(attrs, 'underlyingSecurityID', 'isin') ?? factsOf(attrs)?.isin ?? null;
     // Commission is negative when paid, positive when given back
-    const fee = (Math.abs(maybeNumber(attrs, 'taxes') ?? 0) - number(attrs, 'ibCommission')) / units;
+    const taxes = Math.abs(maybeNumber(attrs, 'taxes') ?? 0);
+    const fee = ((cancels ? -taxes : taxes) - number(attrs, 'ibCommission')) / units;
     return [{
-      id: need(attrs, 'tradeID', 'transactionID', 'ibExecID'),
+      // Its own id, so that it can never take the place of the trade it cancels
+      id: need(attrs, 'tradeID', 'transactionID', 'ibExecID') + (cancels ? ':cancel' : ''),
       broker: 'ibkr' as const,
       holding: holdingId(attrs),
       form: formOf(attrs, factsOf(attrs)),
@@ -225,11 +229,15 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
   });
 }
 
-/** Dividends and the tax taken from them, one line per stock, day and currency. */
-function dividendsOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): BookDividend[] {
+/**
+ * Dividends and the tax taken from them, one line per stock, day and currency, across all the
+ * accounts in the report: lines of their own would need the account number to tell them apart.
+ */
+function dividendsOf(statements: { statement: XmlElement; factsOf: (row: Row) => Facts | null }[]): BookDividend[] {
   const found = new Map<string, BookDividend>();
   const taxedBy = new Map<BookDividend, string>();
-  for (const { attrs } of required(statement, 'CashTransactions').children) {
+  const rows = statements.flatMap(({ statement, factsOf }) => required(statement, 'CashTransactions').children.map(({ attrs }) => ({ attrs, factsOf })));
+  for (const { attrs, factsOf } of rows) {
     const type = need(attrs, 'type');
     const isTax = type === 'Withholding Tax';
     if (!isTax && type !== 'Dividends' && type !== 'Payment In Lieu Of Dividends') continue;
@@ -274,7 +282,7 @@ export function readStatement(root: XmlElement): Statement | null {
 
     const account: BookAccount = { broker: 'ibkr', source: 'connected', asOf: '', cash: [], holdings: [] };
     const trades: BookTrade[] = [];
-    const dividends: BookDividend[] = [];
+    const paying: Parameters<typeof dividendsOf>[0] = [];
     for (const statement of statements) {
       const on = date(statement.attrs, 'toDate').date;
       const facts = securities(statement);
@@ -286,7 +294,7 @@ export function readStatement(root: XmlElement): Statement | null {
         else account.cash.push(line);
       }
       trades.push(...tradesOf(statement, facts));
-      dividends.push(...dividendsOf(statement, facts));
+      paying.push({ statement, factsOf: facts });
     }
     // Two accounts holding the same stock: one holding
     account.holdings = [...account.holdings.reduce((all, h) => {
@@ -294,7 +302,7 @@ export function readStatement(root: XmlElement): Statement | null {
       all.set(h.id, same ? { ...same, qty: same.qty + h.qty, lots: same.lots.length && h.lots.length ? [...same.lots, ...h.lots] : [] } : h);
       return all;
     }, new Map<string, BookHolding>()).values()];
-    return { account, trades, dividends };
+    return { account, trades, dividends: dividendsOf(paying) };
   } catch (error) {
     if (error instanceof Incomplete) return null;
     throw error;

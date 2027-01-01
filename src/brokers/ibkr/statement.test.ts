@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { memoryDatabase } from '../../book/memory-db.ts';
+import { createSavedBook } from '../../book/sql-book.ts';
 import { readXml } from '../xml.ts';
 import { cash, positions, statement, trades } from './fixtures.ts';
 import { readDate, readStatement } from './statement.ts';
@@ -106,4 +108,43 @@ test('dates are read only when they can’t be misread', () => {
   assert.equal(readDate('2026-01-05, 09:30:00')?.at, '2026-01-05T09:30:00');
   assert.equal(readDate('05-Jan-26')?.date, '2026-01-05');
   for (const bad of ['01/02/2026', '20261301', '20260230', '', 'yesterday']) assert.equal(readDate(bad), null, bad);
+});
+
+const trade = (id: string, buySell: string, quantity: number, more: string) =>
+  `<Trade levelOfDetail="EXECUTION" tradeID="${id}" conid="1" assetCategory="STK" symbol="ACME" currency="USD" quantity="${quantity}" buySell="${buySell}" tradePrice="115" dateTime="20261110;141500" ${more} />`;
+
+test('a cancelled trade and its cancellation net to nothing', () => {
+  const charged = 'ibCommission="-1.25" taxes="-0.05"';
+  const returned = 'ibCommission="1.25" taxes="0.05"';
+  for (const [rows, ids] of [
+    [[trade('A', 'SELL', -10, `${charged} fifoPnlRealized="28.7"`), trade('B', 'SELL (Ca.)', 10, `${returned} fifoPnlRealized="-28.7"`)], 2],
+    [[trade('A', 'BUY', 10, `${charged} fifoPnlRealized="0"`), trade('B', 'BUY (Ca.)', -10, `${returned} fifoPnlRealized="0"`)], 2],
+    // The cancellation under the original's own number mustn't replace it
+    [[trade('A', 'SELL', -10, `${charged} fifoPnlRealized="28.7"`), trade('A', 'SELL (Ca.)', 10, `${returned} fifoPnlRealized="-28.7"`)], 2],
+  ] as const) {
+    const { trades: got } = read(statement({ Trades: [...rows] }))!;
+    assert.equal(new Set(got.map((t) => t.id)).size, ids);
+    const total = (of: (t: (typeof got)[number]) => number) => Math.round(got.reduce((s, t) => s + of(t), 0) * 1e8) / 1e8;
+    assert.deepEqual(
+      [total((t) => t.qty), total((t) => t.qty * t.price), total((t) => t.fee!), total((t) => t.realized!)],
+      [0, 0, 0, 0],
+      rows[0],
+    );
+  }
+});
+
+test('the same dividend at two accounts in one report keeps both amounts, once', async () => {
+  const one = statement();
+  const block = one.slice(one.indexOf('<FlexStatement '), one.indexOf('</FlexStatements>'));
+  const second = block.replaceAll('U0000000', 'U1111111').replaceAll('tradeID="T', 'tradeID="Z');
+  const two = one.replace('count="1"', 'count="2"').replace('</FlexStatements>', `${second}</FlexStatements>`);
+
+  const got = read(two)!;
+  assert.deepEqual(got.dividends.map((d) => [d.gross, d.withheld, d.country]), [[24, 2.4, 'US']]);
+
+  const book = createSavedBook(memoryDatabase().db, () => new Date('2026-12-31T12:00:00Z'));
+  for (const answer of [got, read(two)!]) await book.save(answer.account, answer.trades, answer.dividends);
+  const saved = await book.everything();
+  assert.deepEqual(saved.dividends.map((d) => [d.gross, d.withheld]), [[24, 2.4]]);
+  assert.ok(!JSON.stringify(saved).match(/U0000000|U1111111/));
 });
