@@ -17,9 +17,13 @@ export const holding = (more: Partial<BookHolding> = {}): BookHolding => ({
   stated: { price: 80, on: '2026-12-30' }, ...more,
 });
 
-export const account = (more: Partial<BookAccount> = {}): BookAccount => ({
-  broker: 'ibkr', source: 'connected', asOf: '2026-12-30', cash: [], holdings: [], ...more,
-});
+/** A connected account's answers cover the year up to `asOf`, unless the test says otherwise */
+export const account = (more: Partial<BookAccount> = {}): BookAccount => {
+  const made: BookAccount = { broker: 'ibkr', source: 'connected', asOf: '2026-12-30', cash: [], holdings: [], ...more };
+  if (made.source !== 'connected' || 'covered' in more) return made;
+  const to = made.asOf.slice(0, 10);
+  return { ...made, covered: [{ from: new Date(Date.parse(to) - 365 * 86_400_000).toISOString().slice(0, 10), to }] };
+};
 
 export const dividend = (more: Partial<BookDividend> = {}): BookDividend => ({
   id: `d${++next}`, broker: 'ibkr', holding: 'ibkr:1', paidOn: '2026-06-01', gross: 100, withheld: 10, currency: 'USD', country: 'US', ...more,

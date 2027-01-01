@@ -618,7 +618,8 @@ export interface TaxInputs {
   rates: { year: number; currency: string; rate: number }[];
   /** What a thing is, or where it counts, when the data doesn't say */
   instruments: { holding: string; kind: TaxKind | null; country: string | null }[];
-  statements: { from: string; to: string; trades: number }[];
+  /** `unreadable`: rows the app couldn't read, so the file doesn't cover its dates by itself */
+  statements: { from: string; to: string; trades: number; unreadable?: number }[];
 }
 
 /** One sale, option result or dividend-free gain that counts this year. */
@@ -710,7 +711,17 @@ export type TaxGap =
   | { code: 'unknownResult'; broker: BrokerId; count: number }
   | { code: 'unknownFee'; broker: BrokerId; count: number }
   /** What the data covers of the year. "soFar": everything up to `to`, in a year still running. */
-  | { code: 'coverage'; broker: BrokerId; status: 'whole' | 'soFar' | 'part' | 'none'; from: string | null; to: string | null; statement: boolean }
+  | {
+      code: 'coverage';
+      broker: BrokerId;
+      status: 'whole' | 'soFar' | 'part' | 'none';
+      /** Null with "part": there are sales, but nothing says which days the history covers */
+      from: string | null;
+      to: string | null;
+      statement: boolean;
+      /** Rows of an added file for this year that couldn't be read, when the year isn't covered */
+      unreadable?: number;
+    }
   /** Sales taken from the broker's first-in-first-out figure because the full history isn't there */
   | { code: 'brokerFigures'; count: number }
   | { code: 'unknownCountry'; count: number }

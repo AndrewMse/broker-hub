@@ -18,7 +18,7 @@ const known = (more: Partial<YearData> = {}): KnownYear => {
     sources: [], leiRates: [], other: { rule: 'broker', taxDue: 0, cass: 0 }, rulesDiffer: false, ...computeYear(data)!,
   };
 };
-const typed = { ...account(), source: 'typed' as const };
+const typed = account({ source: 'typed' });
 const full = { ...emptyInputs(), otherIncome: [{ year: 2026, amount: 0 }], statements: [{ from: '2026-01-01', to: '2026-12-31', trades: 0 }] };
 
 test('the year is the one in Romania', () => {

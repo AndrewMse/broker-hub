@@ -114,7 +114,7 @@ function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
       </Panel>
       {skipped.unreadable > 0 && (
         <Text tone="loss">
-          {count(skipped.unreadable, 'row')} couldn’t be read and {skipped.unreadable === 1 ? 'is' : 'are'} left out. The file may be damaged.
+          {count(skipped.unreadable, 'row')} couldn’t be read and {skipped.unreadable === 1 ? 'is' : 'are'} left out, so this file alone won’t count as covering its dates. The file may be damaged.
         </Text>
       )}
       {!nothing && (

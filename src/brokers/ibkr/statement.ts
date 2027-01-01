@@ -286,10 +286,16 @@ export function readStatement(root: XmlElement): Statement | null {
     const account: BookAccount = { broker: 'ibkr', source: 'connected', asOf: '', cash: [], holdings: [] };
     const trades: BookTrade[] = [];
     const paying: Parameters<typeof dividendsOf>[0] = [];
+    // Days every account's report holds. A report that doesn't say where it starts covers none.
+    let from: string | null = '';
+    let to = '9999-12-31';
     for (const statement of statements) {
       const on = date(statement.attrs, 'toDate').date;
       const facts = securities(statement);
       if (on > account.asOf) account.asOf = on;
+      const start = readDate(statement.attrs.fromDate)?.date ?? null;
+      from = from === null || start === null ? null : start > from ? start : from;
+      if (on < to) to = on;
       account.holdings.push(...holdingsOf(statement, on, facts));
       for (const line of cashOf(statement)) {
         const same = account.cash.find((c) => c.currency === line.currency);
@@ -305,6 +311,7 @@ export function readStatement(root: XmlElement): Statement | null {
       all.set(h.id, same ? { ...same, qty: same.qty + h.qty, lots: same.lots.length && h.lots.length ? [...same.lots, ...h.lots] : [] } : h);
       return all;
     }, new Map<string, BookHolding>()).values()];
+    account.covered = from && from <= to ? [{ from, to }] : [];
     return { account, trades, dividends: dividendsOf(paying) };
   } catch (error) {
     if (error instanceof Incomplete) return null;

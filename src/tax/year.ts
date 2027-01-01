@@ -111,46 +111,61 @@ interface Span {
 const dayMs = 86_400_000;
 const shift = (day: string, days: number) => new Date(Date.parse(`${day.slice(0, 10)}T00:00:00Z`) + days * dayMs).toISOString().slice(0, 10);
 
-/** Which part of the year the sales history covers, per connected broker. */
+const quiet = (day: string) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()) || /-(01-01|12-25)$/.test(day);
+
+/** The first day from `day` on with any trading */
+function trading(day: string) {
+  while (quiet(day)) day = shift(day, 1);
+  return day;
+}
+
+/**
+ * Which part of the year the sales history covers, per connected broker. Only what is proven: the days
+ * the broker's answers really held, and added files that could be read whole.
+ */
 function coverage(data: YearData): Extract<TaxGap, { code: 'coverage' }>[] {
   const start = `${data.year}-01-01`;
-  const running = data.today <= `${data.year}-12-31`;
+  const end = `${data.year}-12-31`;
+  const running = data.today <= end;
   return (['ibkr', 'etoro'] as const).flatMap((broker): Extract<TaxGap, { code: 'coverage' }>[] => {
     const account = data.accounts.find((a) => a.broker === broker);
     const own = data.trades.filter((t) => t.broker === broker);
     if (!account && !own.length) return [];
-    const spans: (Span & { statement: boolean })[] = [];
-    if (broker === 'ibkr') {
-      for (const s of data.inputs.statements) {
-        // A statement whose trades are no longer saved covers nothing
-        if (!s.trades || own.some((t) => t.at.slice(0, 10) >= s.from && t.at.slice(0, 10) <= s.to)) spans.push({ from: s.from, to: s.to, statement: true });
-      }
-    }
-    const connected = own.filter((t) => !t.id.startsWith('csv:')).map((t) => t.at.slice(0, 10)).sort();
-    if (account?.source === 'connected') {
-      const to = account.asOf.slice(0, 10);
-      // Neither connection reaches back further, but earlier refreshes may have saved older trades
-      const reach = shift(to, broker === 'ibkr' ? -365 : -364);
-      spans.push({ from: connected[0] && connected[0] < reach ? connected[0] : reach, to, statement: false });
-    }
+    const spans: (Span & { statement: boolean })[] = (account?.covered ?? []).map((s) => ({ ...s, statement: false }));
+    // A statement whose trades are no longer saved covers nothing
+    const files = (broker === 'ibkr' ? data.inputs.statements : []).filter(
+      (s) => !s.trades || own.some((t) => t.at.slice(0, 10) >= s.from && t.at.slice(0, 10) <= s.to),
+    );
+    spans.push(...files.filter((s) => !s.unreadable).map((s) => ({ from: s.from, to: s.to, statement: true })));
     const merged: (Span & { statement: boolean })[] = [];
     for (const s of spans.sort((a, b) => a.from.localeCompare(b.from))) {
       const last = merged.at(-1);
       // A weekend or a holiday between two is no gap
-      if (last && s.from <= shift(last.to, 4)) {
+      if (last && s.from <= trading(shift(last.to, 1))) {
         if (s.to > last.to) last.to = s.to;
         last.statement ||= s.statement;
       } else merged.push({ ...s });
     }
-    const within = merged.filter((s) => s.to >= start && s.from <= `${data.year}-12-31`);
-    const best = within.at(-1);
+    const within = merged.filter((s) => s.to >= start && s.from <= end);
+    const damaged = files.filter((s) => s.unreadable && s.to >= start && s.from <= end);
+    const unreadable = damaged.reduce((n, s) => n + s.unreadable!, 0);
+    const lost = unreadable ? { unreadable } : {};
     const gap = { code: 'coverage' as const, broker: broker as BrokerId };
-    if (!best) return [{ ...gap, status: 'none' as const, from: null, to: null, statement: false }];
-    const from = within[0].from > start ? within[0].from : start;
-    const to = best.to < `${data.year}-12-31` ? best.to : `${data.year}-12-31`;
-    const fromStart = within.length === 1 && from <= start;
+    const best = within.at(-1);
+    const clip = (from: string, to: string) => ({ from: from > start ? from : start, to: to < end ? to : end });
+    if (!best) {
+      if (damaged.length) {
+        const dates = clip(damaged.map((s) => s.from).sort()[0], damaged.map((s) => s.to).sort().at(-1)!);
+        return [{ ...gap, status: 'part' as const, ...dates, statement: true, ...lost }];
+      }
+      const some = own.some((t) => t.at.startsWith(String(data.year)));
+      return [{ ...gap, status: some ? ('part' as const) : ('none' as const), from: null, to: null, statement: false }];
+    }
+    const { from, to } = clip(within[0].from, best.to);
+    // New Year's Day has no trading, so a report may well start the day after
+    const fromStart = within.length === 1 && from <= trading(start);
     const status = !fromStart ? 'part' : to >= lastBusinessDay(data.year) ? 'whole' : running ? 'soFar' : 'part';
-    return [{ ...gap, status: status as 'whole' | 'soFar' | 'part', from, to, statement: best.statement }];
+    return [{ ...gap, status: status as 'whole' | 'soFar' | 'part', from, to, statement: best.statement, ...(status === 'part' ? lost : {}) }];
   });
 }
 

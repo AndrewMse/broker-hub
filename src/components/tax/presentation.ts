@@ -75,10 +75,14 @@ export function describeGap(gap: TaxGap): string {
       return `${brokerName[gap.broker]}: the fee is missing for ${sales(gap.count)}.`;
     case 'coverage': {
       const broker = brokerName[gap.broker];
+      const lost = gap.unreadable
+        ? ` ${gap.unreadable === 1 ? '1 row' : `${gap.unreadable} rows`} of an added statement couldn’t be read. Download it again.`
+        : '';
       if (gap.status === 'none') return `${broker}: no sales history for this year.`;
+      if (gap.from === null) return `${broker}: it isn’t known which dates the sales history covers. Update the account, or add a statement.${lost}`;
       const span = `${longDate(gap.from!)} to ${longDate(gap.to!)}${gap.statement ? ', with a statement' : ''}`;
       const what = gap.status === 'whole' ? 'the whole year' : gap.status === 'soFar' ? 'the year so far' : 'only part of the year';
-      return `${broker}: history covers ${what}, ${span}.`;
+      return `${broker}: history covers ${what}, ${span}.${lost}`;
     }
     case 'brokerFigures':
       return `${sales(gap.count)} ${gap.count === 1 ? 'uses' : 'use'} the broker’s own gain or loss, because the full purchase history is missing. The tax office counts the average price paid.`;

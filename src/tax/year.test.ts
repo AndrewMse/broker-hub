@@ -273,3 +273,24 @@ test('a sale the connection cancelled leaves nothing, with a copy of it in the f
   const parts = [sell('a', -4, 100, 40), sell('b', -6, 110, 60), sell('b:cancel', 6, 110, -60), sell('csv:ab:1', -10, 106, 100)];
   assert.deepEqual(run({ trades: parts }).results.map((r) => r.amount), [40]);
 });
+
+test('only the dates an answer really covers count as covered', () => {
+  const december = account({ asOf: '2026-12-31', covered: [{ from: '2026-12-01', to: '2026-12-31' }] });
+  const of = (accounts: YearData['accounts'], more: Partial<YearData> = {}) => gap(run({ accounts, today: '2027-01-02', ...more }), 'coverage')!;
+  assert.deepEqual([of([december]).status, of([december]).from], ['part', '2026-12-01']);
+  assert.equal(run({ accounts: [december], today: '2027-01-02' }).cass.certainty, 'unknown');
+  // Earlier answers still count, when they join up
+  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-02', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
+  assert.equal(of([joined]).status, 'whole');
+  const holed = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-01', to: '2026-06-01' }, { from: '2026-06-05', to: '2026-12-31' }] });
+  assert.equal(of([holed]).status, 'part');
+  // Nothing says which dates an account saved before covers
+  const unknown = account({ asOf: '2026-12-31', covered: undefined });
+  assert.deepEqual([of([unknown], { trades: [sale()] }).status, of([unknown], { trades: [sale()] }).from], ['part', null]);
+});
+
+test('a file with unreadable rows never covers its dates', () => {
+  const damaged = [{ from: '2026-01-01', to: '2026-12-31', trades: 0, unreadable: 3 }];
+  const f = run({ accounts: [account({ source: 'typed' })], today: '2027-01-02', inputs: typed({ statements: damaged }) });
+  assert.deepEqual([gap(f, 'coverage')?.status, gap(f, 'coverage')?.unreadable, f.cass.certainty], ['part', 3, 'unknown']);
+});
