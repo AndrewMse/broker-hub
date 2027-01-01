@@ -42,7 +42,7 @@ function check(account: BookAccount, trades: BookTrade[], dividends: BookDividen
     if (h.stated) finite(h.stated.price);
     if (h.option) finite(h.option.strike, h.option.multiplier);
   }
-  for (const t of trades) finite(t.qty, t.price, t.fee, ...(t.realized === null ? [] : [t.realized]));
+  for (const t of trades) finite(t.qty, t.price, ...(t.fee === null ? [] : [t.fee]), ...(t.realized === null ? [] : [t.realized]));
   for (const d of dividends) finite(d.gross, d.withheld);
   if ([...account.holdings, ...trades, ...dividends].some((x) => x.broker !== account.broker)) {
     throw new Error('These figures belong to another broker.');
@@ -153,7 +153,7 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
       for (const a of data.accounts) check(a, [], []);
       for (const t of data.trades) {
         known(t.broker);
-        finite(t.qty, t.price, t.fee, ...(t.realized === null ? [] : [t.realized]));
+        finite(t.qty, t.price, ...(t.fee === null ? [] : [t.fee]), ...(t.realized === null ? [] : [t.realized]));
       }
       for (const d of data.dividends) {
         known(d.broker);

@@ -27,9 +27,10 @@ export function validDay(v: unknown): v is string {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === v;
 }
 
+/** A broker's own time can come without a time zone. */
 const dateOrMoment: Check = (v) => validDay(v) ||
   (typeof v === 'string' && validDay(v.slice(0, 10)) &&
-    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(v) &&
+    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.test(v) &&
     Number.isFinite(Date.parse(v)));
 
 const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite });
@@ -48,7 +49,7 @@ const account = shape({
   cash: array(shape({ currency, amount: finite })), holdings: array(holding),
 });
 const trade = shape({
-  id: text, broker, holding: text, at: dateOrMoment, qty: finite, price: finite, fee: finite,
+  id: text, broker, holding: text, at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
 });
 const dividend = shape({

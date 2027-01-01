@@ -180,6 +180,7 @@ export function readTrades(rows: Row[], instruments: Map<number, Instrument>, cu
     // Dollars put in match units x price exactly when the price is in dollars
     if (!currency && investment !== null && units && open && Math.abs((investment * leverage) / (units * open) - 1) < 0.005) currency = 'USD';
     const dollars = currency === 'USD';
+    const fees = maybeNumber(t.fees);
     return {
       id: `${number(t.positionId)}:${closed}`,
       broker: 'etoro',
@@ -189,7 +190,7 @@ export function readTrades(rows: Row[], instruments: Map<number, Instrument>, cu
       qty: t.isBuy ? -units : units,
       price: number(t.closeRate) / minor,
       // The result and fees are in dollars, the price isn't: they aren't put side by side
-      fee: dollars ? Math.abs(maybeNumber(t.fees) ?? 0) : 0,
+      fee: dollars && fees !== null ? Math.abs(fees) : null,
       currency: currency ?? 'XXX',
       realized: dollars ? maybeNumber(t.netProfit) : null,
       country: null,
