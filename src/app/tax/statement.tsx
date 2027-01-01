@@ -1,33 +1,41 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
+import { View } from 'react-native';
 import { useDataMode } from '@/api/mode';
+import { Panel } from '@/components/Section';
+import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
-import { TaxAction, TaxPage } from '@/components/tax/ui';
+import { useTaxRecords } from '@/components/tax/hooks';
+import { longDate } from '@/components/tax/presentation';
+import { Line, TaxAction, TaxPage } from '@/components/tax/ui';
+import { shortDate } from '@/lib/format';
 import { pickStatement, tax } from '@/tax/app';
 import { StatementError, type StatementPreview } from '@/tax/statement';
-import { useTaxRecords } from '@/components/tax/hooks';
-import { LoadError, Loading } from '@/components/States';
+import { space } from '@/theme/tokens';
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const shown = 20;
 
 export default function StatementScreen() {
   const mode = useDataMode();
-  const records = useTaxRecords(mode === 'real');
+  const records = useTaxRecords();
   const [preview, setPreview] = useState<StatementPreview>();
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const hasRows = !!(preview?.newTrades.length || preview?.newDividends.length);
-  const savedSpan = records.data?.inputs.statements.some((span) =>
-    span.from === preview?.statement.from && span.to === preview?.statement.to);
-  const repeated = savedSpan && !hasRows;
+  const [message, setMessage] = useState<{ text: string; failed?: boolean }>();
 
   async function pick() {
     setBusy(true);
     setPreview(undefined);
-    setMessage('');
+    setMessage(undefined);
     try {
       const selected = await pickStatement();
       if (selected) setPreview(selected);
-      else setMessage('File selection cancelled. Nothing was added.');
+      else setMessage({ text: 'No file chosen. Nothing was added.' });
     } catch (error) {
-      setMessage(error instanceof StatementError ? error.message : 'The file couldn’t be read. Choose an intact Interactive Brokers Activity Statement CSV.');
+      setMessage({
+        text: error instanceof StatementError ? error.message : 'The file couldn’t be read. It may be damaged. Download the statement again.',
+        failed: true,
+      });
     } finally {
       setBusy(false);
     }
@@ -35,35 +43,114 @@ export default function StatementScreen() {
 
   async function confirm(selected: StatementPreview) {
     setBusy(true);
-    setMessage('');
+    setMessage(undefined);
     try {
       await tax.saveStatement(selected);
-      setPreview(undefined);
-      setMessage('Statement saved. Open the year in Tax to see the updated figures.');
+      setMessage({
+        text: `Added ${count(selected.newTrades.length, 'trade')} and ${count(selected.newDividends.length, 'dividend')}, ${longDate(selected.statement.from)} to ${longDate(selected.statement.to)}.`,
+      });
     } catch {
-      setMessage('The statement couldn’t be fully saved. Choose the same file again to check what still needs adding.');
-      setPreview(undefined);
+      setMessage({ text: 'Saving didn’t finish. Choose the same file again to add what is still missing.', failed: true });
     } finally {
+      setPreview(undefined);
       setBusy(false);
     }
   }
 
-  return <TaxPage title="Add a statement">
-    {mode === 'finding' ? <Loading /> : mode !== 'real' ? <Text>Statement import is available with your own accounts.</Text> : <>
-      <Text>Choose a yearly Interactive Brokers Activity Statement in CSV format. You’ll see what can be added before you confirm.</Text>
-      <TaxAction label="Choose a file" onPress={() => void pick()} disabled={busy} />
-      {preview && <>
-        <Text variant="title">Statement preview</Text>
-        <Text>{preview.statement.from} to {preview.statement.to}</Text>
-        <Text>{preview.newTrades.length} new trades · {preview.newDividends.length} new dividends</Text>
-        <Text>{preview.tradesAlreadyThere} trades and {preview.dividendsAlreadyThere} dividends are already saved.</Text>
-        {records.isError && <LoadError what="saved statement history" onRetry={() => records.refetch()} />}
-        {repeated ? <Text>This statement is already saved. Nothing needs adding.</Text> :
-          <TaxAction label="Confirm and add statement" disabled={busy || !records.data} onPress={() => void confirm(preview)} />}
-        <TaxAction label="Discard preview" disabled={busy} onPress={() => { setPreview(undefined); setMessage('Preview discarded. Nothing was added.'); }} />
-      </>}
-      {busy && <Loading />}
-      {!!message && <Text accessibilityLiveRegion="polite">{message}</Text>}
-    </>}
-  </TaxPage>;
+  return (
+    <TaxPage title="Add a statement">
+      {mode === 'finding' ? <Loading /> : mode !== 'real' ? <Text>Adding a statement works with your own accounts.</Text> : (
+        <>
+          <Text>
+            For years the connection doesn’t reach. In Interactive Brokers, make an Activity Statement for a whole year, in CSV and in English. You see what would be
+            added before anything is saved.
+          </Text>
+          <TaxAction label={preview ? 'Choose another file' : 'Choose a file'} onPress={() => void pick()} disabled={busy} />
+          {busy && <Loading />}
+          {!!message && (
+            <Text accessibilityLiveRegion="polite" weight="semibold" tone={message.failed ? 'loss' : 'ink'}>
+              {message.text}
+            </Text>
+          )}
+          {message && !message.failed && !preview && <TaxAction label="Back to Tax" onPress={() => router.back()} />}
+          {records.isError && preview && <LoadError what="your saved statements" onRetry={() => records.refetch()} />}
+          {preview && (
+            <Preview preview={preview} busy={busy}
+              saved={records.data?.inputs.statements.some((s) => s.from === preview.statement.from && s.to === preview.statement.to)}
+              onConfirm={() => void confirm(preview)}
+              onDiscard={() => { setPreview(undefined); setMessage({ text: 'Nothing was added.' }); }} />
+          )}
+        </>
+      )}
+    </TaxPage>
+  );
+}
+
+function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
+  preview: StatementPreview;
+  /** Undefined until the saved statements are read */
+  saved: boolean | undefined;
+  busy: boolean;
+  onConfirm: () => void;
+  onDiscard: () => void;
+}) {
+  const { statement, newTrades, newDividends } = preview;
+  const names = new Map(statement.instruments.map((i) => [i.holding, i.name]));
+  const nothing = !newTrades.length && !newDividends.length;
+  const { skipped } = statement;
+  return (
+    <View style={{ gap: space.m }}>
+      <Text variant="title" accessibilityRole="header">Nothing saved yet</Text>
+      <Text>The file covers {longDate(statement.from)} to {longDate(statement.to)}.</Text>
+      <Panel>
+        <View style={{ gap: space.xs, paddingVertical: space.m }}>
+          <Line label="Trades to add" value={String(newTrades.length)} strong />
+          <Line label="Dividends to add" value={String(newDividends.length)} strong />
+          <Line label="Trades already saved" value={String(preview.tradesAlreadyThere)} />
+          <Line label="Dividends already saved" value={String(preview.dividendsAlreadyThere)} />
+          {skipped.forex > 0 && <Line label="Currency exchanges, not counted" value={String(skipped.forex)} />}
+          {skipped.otherPayments > 0 && <Line label="Payments that aren’t dividends" value={String(skipped.otherPayments)} />}
+        </View>
+      </Panel>
+      {skipped.unreadable > 0 && (
+        <Text tone="loss">
+          {count(skipped.unreadable, 'row')} couldn’t be read and {skipped.unreadable === 1 ? 'is' : 'are'} left out. The file may be damaged.
+        </Text>
+      )}
+      {!nothing && (
+        <Panel>
+          <View style={{ gap: space.m, paddingVertical: space.m }}>
+            {newTrades.slice(0, shown).map((t) => (
+              <View key={t.id} accessible>
+                <Text variant="secondary" weight="semibold">{names.get(t.holding) ?? t.holding}</Text>
+                <Text variant="secondary" tone="inkMuted">
+                  {shortDate(t.at.slice(0, 10), true)} · {t.qty > 0 ? 'bought' : 'sold'} {Math.abs(t.qty)} at {Number(t.price.toFixed(4))} {t.currency}
+                </Text>
+              </View>
+            ))}
+            {newDividends.slice(0, shown).map((d) => (
+              <View key={d.id} accessible>
+                <Text variant="secondary" weight="semibold">{names.get(d.holding) ?? 'Dividend'}</Text>
+                <Text variant="secondary" tone="inkMuted">
+                  {shortDate(d.paidOn, true)} · dividend {d.gross} {d.currency}, {d.withheld} withheld
+                </Text>
+              </View>
+            ))}
+            {(newTrades.length > shown || newDividends.length > shown) && (
+              <Text variant="secondary" tone="inkMuted">Only the first {shown} of each are listed. All are added.</Text>
+            )}
+          </View>
+        </Panel>
+      )}
+      {nothing && saved ? (
+        <Text weight="semibold">This statement was added before. Nothing new is in it.</Text>
+      ) : (
+        <>
+          {nothing && <Text>It has nothing new. Adding it only notes that these dates are covered.</Text>}
+          <TaxAction label={nothing ? 'Note these dates' : 'Confirm and add'} disabled={busy || saved === undefined} onPress={onConfirm} />
+          <TaxAction label="Cancel" disabled={busy} onPress={onDiscard} />
+        </>
+      )}
+    </View>
+  );
 }
