@@ -74,6 +74,8 @@ export interface Unsure {
 export interface Matched<T> {
   /** Rows another source's rows already stand for: not to be counted */
   copies: Set<T>;
+  /** Those of `copies` that may not be copies after all */
+  doubtful: Set<T>;
   /** For a row in a matched group, the other source's rows of that group */
   others: Map<T, T[]>;
   /** Where the two sources can't be squared */
@@ -87,7 +89,7 @@ export interface Matched<T> {
  * bigger row may hold it: then only the bigger one does, and the day is shown to check.
  */
 export function matchSources<T extends BookTrade>(trades: T[]): Matched<T> {
-  const out: Matched<T> = { copies: new Set(), others: new Map(), unsure: [] };
+  const out: Matched<T> = { copies: new Set(), doubtful: new Set(), others: new Map(), unsure: [] };
   const groups = new Map<string, { file: T[]; connection: T[] }>();
   for (const t of trades) {
     const key = [t.broker, t.holding, t.at.slice(0, 10), Math.sign(t.qty), t.currency, isCancel(t)].join('|');
@@ -108,6 +110,7 @@ export function matchSources<T extends BookTrade>(trades: T[]): Matched<T> {
     const take = (f: T[], c: T[], verdict: Verdict) => {
       for (const t of f) {
         out.copies.add(t);
+        if (verdict === 'unsure') out.doubtful.add(t);
         out.others.set(t, c);
       }
       for (const t of c) out.others.set(t, f);
@@ -149,6 +152,7 @@ export function matchSources<T extends BookTrade>(trades: T[]): Matched<T> {
           if (out.copies.has(part) || qty >= Math.abs(row.qty) - 1e-6 || qty > room + 1e-6 || !close(row, part)) continue;
           room -= qty;
           out.copies.add(part);
+          out.doubtful.add(part);
         }
       }
     }

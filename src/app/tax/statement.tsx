@@ -146,7 +146,11 @@ function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
         <Text weight="semibold">This statement was added before. Nothing new is in it.</Text>
       ) : (
         <>
-          {nothing && <Text>It has nothing new. Adding it only notes that these dates are covered.</Text>}
+          {nothing && (
+            <Text>
+              It has nothing new. Adding it only notes {skipped.unreadable ? 'that some rows for these dates couldn’t be read.' : 'that these dates are covered.'}
+            </Text>
+          )}
           <TaxAction label={nothing ? 'Note these dates' : 'Confirm and add'} disabled={busy || saved === undefined} onPress={onConfirm} />
           <TaxAction label="Cancel" disabled={busy} onPress={onDiscard} />
         </>

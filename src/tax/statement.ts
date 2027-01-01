@@ -224,9 +224,8 @@ export function previewImport(statement: ImportedStatement, trades: TaxTrade[], 
   const rows = [...statement.trades].sort((a, b) => Number(saved.has(b.id)) - Number(saved.has(a.id)));
   // What is saved stands in for the connection, whatever it came from
   const held = countedTrades(own).map((t) => ({ ...t, id: `saved:${t.id}` }));
-  const { copies, unsure } = matchSources([...held, ...rows]);
-  const doubtful = (t: TaxTrade) => unsure.some((u) => u.holding === t.holding && u.on === t.at.slice(0, 10));
-  const newTrades = statement.trades.filter((t) => !saved.has(t.id) && (!copies.has(t) || doubtful(t)));
+  const { copies, doubtful } = matchSources([...held, ...rows]);
+  const newTrades = statement.trades.filter((t) => !saved.has(t.id) && (!copies.has(t) || doubtful.has(t)));
 
   const known = dividends.filter((d) => d.broker === 'ibkr');
   const ids = new Set(known.map((d) => d.id));

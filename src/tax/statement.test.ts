@@ -55,3 +55,16 @@ test('a dividend with a small letter in its code is read, and every skipped row 
   assert.deepEqual(s.dividends.map((d) => [d.name, d.gross, d.country]).at(-1), ['NOVOb', 7, 'DK']);
   assert.deepEqual([s.skipped.unreadable, s.skipped.otherPayments], [2, 2]);
 });
+
+test('on a day with one doubtful row, the rows surely saved still count as already saved', () => {
+  const s = readActivityStatement(file);
+  const own = [
+    // The file's sale, exactly
+    sale({ id: '1', holding: 'ibkr:265598', at: '2026-03-02T10:00:00', qty: -10, price: 200, realized: 1199 }),
+    // Another on the same day that the file doesn't have
+    sale({ id: '2', holding: 'ibkr:265598', at: '2026-03-02T14:00:00', qty: -1, price: 205, realized: 5 }),
+  ];
+  const extra = 'Trades,Data,Order,Stocks,USD,AAPL,"2026-03-02, 15:00:00",-2,207,201,414,-1,-80,9,0,C\n';
+  const preview = previewImport(readActivityStatement(file.replace('Trades,SubTotal', `${extra}Trades,SubTotal`)), own, []);
+  assert.deepEqual([preview.newTrades.length, preview.tradesAlreadyThere], [s.trades.length, 1]);
+});

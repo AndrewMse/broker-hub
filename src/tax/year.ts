@@ -188,7 +188,8 @@ function coverage(data: YearData): Extract<TaxGap, { code: 'coverage' }>[] {
     }
     const { from, to } = clip(within[0].from, best.to);
     // New Year's Day has no trading, so a report may well start the day after
-    const fromStart = within.length === 1 && from <= trading(start);
+    // eToro also trades crypto, which has no closed days
+    const fromStart = within.length === 1 && from <= (broker === 'ibkr' ? trading(start) : start);
     const status = !fromStart ? 'part' : to >= lastBusinessDay(data.year) ? 'whole' : running ? 'soFar' : 'part';
     return [{ ...gap, status: status as 'whole' | 'soFar' | 'part', from, to, statement: best.statement, ...(status === 'part' ? lost : {}) }];
   });
