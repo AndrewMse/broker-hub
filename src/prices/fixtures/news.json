@@ -1,0 +1,31 @@
+{
+  "news": [
+    {
+      "uuid": "d022e40d-4d58-3c93-b242-4797127ae64c",
+      "title": "Apple (AAPL) Is Carrying A Record $14.5 Billion Of Inventory",
+      "publisher": "Simply Wall St.",
+      "link": "https://finance.yahoo.com/markets/stocks/articles/apple-aapl-carrying-record-14-001111132.html",
+      "providerPublishTime": 1798762271,
+      "type": "STORY",
+      "relatedTickers": [
+        "AAPL"
+      ]
+    },
+    {
+      "uuid": "59e87ee6-7fac-3971-a663-af949a69446e",
+      "title": "MercadoLibre vs. Shopify: Which Stock Is a Better Buy for 2027?",
+      "publisher": "Motley Fool",
+      "link": "https://finance.yahoo.com/markets/stocks/articles/mercadolibre-vs-shopify-stock-better-223602486.html",
+      "providerPublishTime": 1798756562,
+      "type": "STORY",
+      "relatedTickers": [
+        "SHOP",
+        "MELI",
+        "AMZN",
+        "PYPL",
+        "AAPL",
+        "GOOGN"
+      ]
+    }
+  ]
+}
