@@ -5,6 +5,7 @@ import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { DividendForm, InstrumentForm, LossForm, OtherIncomeForm, RateForm } from '@/components/tax/forms';
 import { useRomanianYear, useTaxRecords } from '@/components/tax/hooks';
+import { namesOf } from '@/components/tax/presentation';
 import { TaxAction, TaxPage } from '@/components/tax/ui';
 
 const sections = {
@@ -50,6 +51,7 @@ export default function Entries() {
                 inputs={records.data.inputs}
                 figures={figures.data?.kind === 'real' ? figures.data : undefined}
                 held={records.data.all.accounts.flatMap((account) => account.holdings)}
+                names={namesOf(records.data.all)}
                 paid={records.data.all.dividends.filter((d) => d.broker !== 'xtb' && !d.country && d.paidOn.startsWith(`${year}-`)).map((d) => d.holding)}
                 item={params.item}
               />

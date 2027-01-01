@@ -1,4 +1,5 @@
 import type { BrokerId, CountryRule, RealTaxResult, TaxInputs, TaxKind } from '../api/types.ts';
+import { isCancel, withoutCancelled } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade } from '../book/types.ts';
 import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
 
@@ -58,6 +59,8 @@ export function countryOf(holding: { broker: BrokerId; id: string; kind: TaxKind
 function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookAccount | undefined): Map<TaxTrade, number> | null {
   // Options and CFDs have a multiplier or funding the trades don't carry
   if (account?.source !== 'connected' || (kind !== 'share' && kind !== 'fund' && kind !== 'crypto')) return null;
+  // A cancellation of a trade that isn't here can't be averaged
+  if (trades.some(isCancel)) return null;
   const ordered = [...trades].sort((a, b) => a.at.localeCompare(b.at) || b.qty - a.qty);
   const first = ordered[0];
   if (ordered.some((t) => t.fee === null || t.currency !== first.currency || t.at.slice(0, 10) > account.asOf.slice(0, 10))) return null;
@@ -83,7 +86,7 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
 
 export function resultsOf(trades: TaxTrade[], accounts: BookAccount[], rule: CountryRule, inputs: TaxInputs): Result[] {
   const groups = new Map<string, TaxTrade[]>();
-  for (const t of countedTrades(trades)) {
+  for (const t of countedTrades(withoutCancelled(trades))) {
     if (t.broker === 'xtb') continue;
     const key = `${t.broker}|${t.holding}`;
     groups.set(key, [...(groups.get(key) ?? []), t]);

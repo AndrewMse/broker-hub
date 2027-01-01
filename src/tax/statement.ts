@@ -137,7 +137,8 @@ export function readActivityStatement(text: string): ImportedStatement {
     const n = (occurrences.get(key) ?? 0) + 1;
     occurrences.set(key, n);
     out.trades.push({
-      id: `${key}:${n}`,
+      // The code "Ca" marks a line that takes an earlier trade back
+      id: `${key}:${n}${/(^|;)\s*Ca\s*(;|$)/.test(r.Code ?? '') ? ':cancel' : ''}`,
       broker: 'ibkr',
       holding,
       form: kind === 'fund' ? 'etf' : kind,
@@ -148,6 +149,7 @@ export function readActivityStatement(text: string): ImportedStatement {
       currency: majorCurrency(raw),
       realized: realized === null ? null : realized / units,
       country: countryOf(symbol),
+      name: info[symbol].name,
     });
     if (!seenHoldings.has(holding)) {
       seenHoldings.add(holding);
@@ -176,7 +178,7 @@ export function readActivityStatement(text: string): ImportedStatement {
       const currency = majorCurrency(raw);
       const key = info[m[1]]?.id || `csv-${m[1]}`;
       const id = `div:${key}:${r.Date}:${currency}`;
-      const line = found.get(id) ?? { id, broker: 'ibkr' as const, holding: `ibkr:${key}`, paidOn: r.Date, gross: 0, withheld: 0, currency, country: isinCountry(m[2]) };
+      const line = found.get(id) ?? { id, broker: 'ibkr' as const, holding: `ibkr:${key}`, paidOn: r.Date, gross: 0, withheld: 0, currency, country: isinCountry(m[2]), name: info[m[1]]?.name ?? m[1] };
       if (isTax) {
         line.withheld = round(line.withheld - amount / unitsPerMajor(raw));
         // A foreign company's US listing is taxed at home

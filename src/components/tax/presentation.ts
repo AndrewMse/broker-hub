@@ -1,4 +1,5 @@
 import type { BrokerId, RealTaxYear, TaxGap, TaxInputs, TaxKind } from '../../api/types.ts';
+import type { BookData } from '../../book/types.ts';
 import { dayIn } from '../../tax/dates.ts';
 
 /** The words and choices of the tax screens. No figures are worked out here. */
@@ -40,7 +41,13 @@ export function availableYears(current: number, ruleYears: number[], dates: stri
   return [...new Set(found)].filter((year) => Number.isInteger(year) && year >= 2000 && year <= current).sort((a, b) => b - a);
 }
 
-/** The broker's name for a holding that is still held, otherwise its number at the broker. */
+/** Names of what is held, then of what was traded or paid a dividend. */
+export const namesOf = (all: Pick<BookData, 'accounts' | 'trades' | 'dividends'>) => [
+  ...all.accounts.flatMap((a) => a.holdings),
+  ...[...all.trades, ...all.dividends].flatMap((x) => (x.name ? [{ id: x.holding, name: x.name }] : [])),
+];
+
+/** The broker's name for a holding when one is known, otherwise its number at the broker. */
 export function holdingName(id: string, held: { id: string; name: string }[]) {
   const found = held.find((h) => h.id === id)?.name;
   if (found) return found;
