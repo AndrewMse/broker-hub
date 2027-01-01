@@ -17,7 +17,7 @@ export function useFindFacts(codes: readonly string[]) {
       queryKey: [mode, 'stockFacts', code],
       enabled: validCode(code),
       queryFn: ({ signal }: { signal: AbortSignal }) => askYahoo(async () => {
-        signal.throwIfAborted();
+        if (signal.aborted) throw new Error('This lookup was replaced by a newer one.');
         const data = priceResult(await prices.facts(code));
         if (cleanCode(data.listing.code) !== code) throw new PriceError('notFound', 'Yahoo couldn’t find this exact stock code.');
         return data;
@@ -33,7 +33,7 @@ export function useFindSearch(text: string) {
     queryKey: [mode, 'findSearch', text],
     enabled: !!text,
     queryFn: ({ signal }) => askYahoo(async () => {
-      signal.throwIfAborted();
+      if (signal.aborted) throw new Error('This lookup was replaced by a newer one.');
       return priceResult(await prices.search(text), 'Couldn’t read the search results.').filter((item) => validCode(item.code));
     }),
   });
