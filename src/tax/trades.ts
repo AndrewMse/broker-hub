@@ -13,8 +13,8 @@ export type Result = Omit<RealTaxResult, 'lei'> & {
   countYear: number;
   /** The fee wasn't given, so the result may be before fees */
   feeUnknown: boolean;
-  /** Null with the average price */
-  why: Why | null;
+  /** Why it is the broker's own figure */
+  why?: Why;
 };
 
 export const brokerCountry: Record<BrokerId, string> = { ibkr: 'IE', etoro: 'CY', xtb: 'RO' };
@@ -192,7 +192,7 @@ export function workedOut(trades: TaxTrade[], accounts: BookAccount[], rule: Cou
           currency: t.currency,
           amount,
           basis: typeof average === 'string' ? 'broker' : 'average',
-          why: typeof average === 'string' ? average : null,
+          ...(typeof average === 'string' && { why: average }),
           feeUnknown: t.fee === null,
         },
       ];
