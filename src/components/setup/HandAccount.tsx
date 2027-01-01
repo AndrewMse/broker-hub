@@ -8,7 +8,8 @@ import { useDataMode } from '@/api/mode';
 import { useBookAccounts } from '@/api/queries';
 import type { BrokerId } from '@/api/types';
 import { book } from '@/book/current';
-import { findSplits } from '@/book/split-actions';
+import { checkSplits } from '@/book/split-actions';
+import { typedAccount } from '@/book/splits';
 import type { BookAccount, BookHolding } from '@/book/types';
 import { brokerInfo } from '@/brokers/info';
 import { BrokerDisc } from '@/components/BrokerDisc';
@@ -82,14 +83,15 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
 
   const [holdings, setHoldings] = useState<BookHolding[]>(() => initialAccount?.holdings ?? []);
   const [cash, setCash] = useState<{ currency: string; amount: number }[]>(() => initialAccount?.cash ?? []);
+  const [asOf, setAsOf] = useState(() => initialAccount?.asOf ?? localIsoDate(new Date()));
   const [dismissedSplits, setDismissedSplits] = useState<Record<string, boolean>>({});
 
   const splitsQuery = useQuery({
     queryKey: [mode, 'pendingSplits', brokerId, holdings.map((h) => `${h.id}:${h.qty}`).join(',')],
-    queryFn: async () => (await findSplits()).filter((s) => s.broker === brokerId),
+    queryFn: () => checkSplits(brokerId),
     enabled: Boolean(initialAccount && initialAccount.source === 'typed'),
   });
-  const activeSplits = (splitsQuery.data ?? []).filter((s) => !dismissedSplits[`${s.holding}:${s.date}`]);
+  const activeSplits = (splitsQuery.data?.pending ?? []).filter((s) => !dismissedSplits[`${s.holding}:${s.date}`]);
   const awaitingSplitAnswer = activeSplits.length > 0;
 
   // Holding editor state
@@ -120,22 +122,24 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const saveLock = useRef(false);
 
-  async function persist(nextHoldings: BookHolding[], nextCash: { currency: string; amount: number }[], message: string): Promise<boolean> {
+  async function persist(nextHoldings: BookHolding[], nextCash: { currency: string; amount: number }[], message: string, change: { holding?: string; upToDate?: boolean } = {}): Promise<boolean> {
     if (saveLock.current) return false;
     saveLock.current = true;
     setSaving(true);
     setSaveError(null);
     setSavedBanner(null);
-    const nextAccount: BookAccount = {
-      broker: brokerId,
-      source: 'typed',
-      asOf: localIsoDate(new Date()),
-      cash: nextCash,
-      holdings: nextHoldings,
-    };
+    const nextAccount = typedAccount(
+      { broker: brokerId, asOf, cash: nextCash, holdings: nextHoldings },
+      {
+        today: localIsoDate(new Date()),
+        splitsChecked: change.upToDate || !holdings.length || (splitsQuery.data?.complete === true && !awaitingSplitAnswer),
+        changed: change.holding,
+      },
+    );
     try {
       await book.save(nextAccount);
-      setHoldings(nextHoldings);
+      setHoldings(nextAccount.holdings);
+      setAsOf(nextAccount.asOf);
       setCash(nextCash);
       setSavedBanner(message);
       await queryClient.invalidateQueries();
@@ -156,7 +160,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   async function applyHoldingSave(holding: BookHolding) {
     const exists = holdings.some((h) => h.id === holding.id);
     const nextHoldings = exists ? holdings.map((h) => (h.id === holding.id ? holding : h)) : [...holdings, holding];
-    const ok = await persist(nextHoldings, cash, exists ? `Updated ${holding.name}.` : `Saved ${holding.name}.`);
+    const ok = await persist(nextHoldings, cash, exists ? `Updated ${holding.name}.` : `Saved ${holding.name}.`, { holding: holding.id });
     if (ok) {
       setPendingHoldingEdit(null);
       setEditorDraft(null);
@@ -299,12 +303,12 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
           {existing && (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <Text variant="small" tone="inkMuted">
-                Last saved {dataDate(existing.asOf)}
+                Up to date on {dataDate(asOf)}
               </Text>
               <Pressable
                 accessibilityRole="button"
                 disabled={saving || awaitingSplitAnswer}
-                onPress={() => persist(holdings, cash, `Marked ${broker.shortName} up to date today.`)}
+                onPress={() => persist(holdings, cash, `Marked ${broker.shortName} up to date today.`, { upToDate: true })}
                 style={({ pressed }) => ({
                   minHeight: 44,
                   paddingHorizontal: 12,

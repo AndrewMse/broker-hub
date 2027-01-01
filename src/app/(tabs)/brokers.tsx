@@ -115,7 +115,7 @@ export default function Brokers() {
       if (err instanceof NotAvailableError) {
         setNotice('Live broker updates aren’t available yet in this build.');
       } else {
-        setLocalProblems((prev) => ({ ...prev, [id]: 'offline' }));
+        setNotice('Couldn’t save the update on this phone. Your last figures are still here. Try again.');
       }
     } finally {
       setUpdating((u) => ({ ...u, [id]: false }));
@@ -532,7 +532,7 @@ function BrokerAccountCard({
               {problemInfo.nextStep}
             </Text>
           </View>
-          <Pressable
+          {problemInfo.needsSetup && <Pressable
             accessibilityRole="button"
             onPress={openSetup}
             style={({ pressed }) => ({
@@ -550,7 +550,7 @@ function BrokerAccountCard({
             <Text variant="secondary" weight="semibold" tone={flagPalette.high.fg}>
               {a.broker.id === 'ibkr' ? 'Enter a new token' : 'Enter a new key'}
             </Text>
-          </Pressable>
+          </Pressable>}
         </View>
       )}
 

@@ -233,7 +233,7 @@ export function IbkrSetup() {
   return (
     <SetupScaffold
       broker={brokerInfo.ibkr}
-      intro="Flex Web Service v3 downloads your Activity report straight to this phone: holdings with purchase lots, cash, trades and dividends. Reports cover up to the last finished day."
+      intro="This reads a report from Interactive Brokers straight to this phone: what you hold and what you paid, your cash, trades and dividends. It covers everything up to the last finished day."
       steps={steps}
       extraGuide={extraGuide}
       canTest={canTest}
