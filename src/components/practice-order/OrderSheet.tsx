@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Choice, Choices, Expiry, Field, NumberField, useNumberField } from '@/components/find/Controls';
@@ -9,8 +8,8 @@ import { expiries } from '@/find/dates';
 import { useFindAccounts } from '@/find/queries';
 import { newYorkDay } from '@/logic/options';
 import { instrumentName, multiplierOf, practice, type Instrument, type Problem, type Side } from '@/practice';
-import { amountText, moneyText } from '@/practice/instruments';
-import { deps, useNow } from './deps';
+import { amountText, moneyText, quantityText } from '@/practice/instruments';
+import { deps, useNow, useOnce } from './deps';
 import { createOrderFlow, type Draft, type OrderStep, type Reviewed } from './order-flow';
 import type { readParams } from './params';
 import { momentText, moneyLines, StockLine, StrikeChoice, useStrike } from './parts';
@@ -42,13 +41,7 @@ function CloseOrder({ params, restart }: { params: Params; restart: () => void }
       : params.right && params.strike && params.expiry
         ? { kind: 'option', symbol: params.symbol, right: params.right, strike: params.strike, expiry: params.expiry }
         : null;
-  const held = useQuery({
-    queryKey: ['practiceClosable', instrument],
-    enabled: !!instrument,
-    queryFn: () => practice.closable(instrument!),
-    gcTime: 0,
-    staleTime: Infinity,
-  });
+  const held = useOnce(async () => (instrument ? practice.closable(instrument) : null));
   if (instrument && held.data && held.data.qty > 0) {
     return <OrderForm params={params} restart={restart} closing={{ instrument, ...held.data }} />;
   }
@@ -56,13 +49,13 @@ function CloseOrder({ params, restart }: { params: Params; restart: () => void }
     <Sheet title="Close" step="closing" busy={false}>
       {!instrument ? (
         <Result title="Nothing to close">This link doesn’t say what to close. Open it from the practice page.</Result>
-      ) : held.isPending ? (
-        <Loading />
-      ) : held.isError ? (
+      ) : held.failed ? (
         <>
           <Result title="Couldn’t read the practice account">Nothing was placed.</Result>
-          <Action label="Try again" onPress={() => void held.refetch()} />
+          <Action label="Try again" onPress={held.retry} />
         </>
+      ) : !held.data ? (
+        <Loading />
       ) : (
         <Result title="Nothing left to close">
           {held.data.held === 0
@@ -95,7 +88,8 @@ function OrderForm({ params, closing, restart }: { params: Params; closing?: Clo
   // Selling is the usual thing to do with an option, buying with a share
   const side: Side = closing?.side ?? chosenSide ?? (kind === 'share' ? 'buy' : 'sell');
   const dates = expiries(now);
-  if (params.expiry > newYorkDay(now) && !dates.includes(params.expiry)) dates.unshift(params.expiry);
+  // The date asked for stays, even once it has passed: the review then says it expired
+  if (date && !dates.includes(date)) dates.unshift(date);
   dates.sort();
   const inAMonth = newYorkDay(new Date(now.getTime() + 28 * 86_400_000));
   const expiry = dates.includes(date) ? date : (dates.find((day) => day >= inAMonth) ?? dates[0] ?? '');
@@ -139,7 +133,7 @@ function OrderForm({ params, closing, restart }: { params: Params; closing?: Clo
           {symbol ? <StockLine symbol={symbol} /> : null}
           {!closing && !params.symbol && <StockPicker accounts={accounts.data} onPick={(code) => { setSymbol(code); edit(); }} />}
           {closing ? (
-            <Text>{`${closing.held < 0 ? 'You sold' : 'You hold'} ${amountText(Math.abs(closing.held))} of ${instrumentName(closing.instrument)}.`}</Text>
+            <Text>{`${closing.held < 0 ? 'You sold' : 'You hold'} ${quantityText(closing.instrument, Math.abs(closing.held))}.`}</Text>
           ) : (
             <>
               <Choices>
@@ -221,7 +215,7 @@ function Outcome({ at, flow, closing, restart }: { at: OrderStep; flow: ReturnTy
         <>
           <Result title="Not placed yet">Your order was saved, but it didn’t run. Nothing was traded.</Result>
           <Action label="Try again" onPress={() => void flow.sendAgain()} />
-          <Action second label="Remove it and change the order" onPress={() => void flow.discard()} />
+          <Action second label="Change the order" onPress={() => void flow.discard()} />
         </>
       );
     case 'unknown':
@@ -272,7 +266,7 @@ function WayForward({ problem, draft, flow, restart }: { problem: Problem; draft
   return (
     <>
       {again && <Action label={busy ? 'Trying…' : 'Try again'} disabled={busy} onPress={() => void retry()} />}
-      {problem.code === 'frozen' && !said && <Action label={busy ? 'Closing…' : 'Close everything of this stock'} disabled={busy} onPress={() => setAsking(true)} />}
+      {problem.code === 'frozen' && !said && <Action label={busy ? 'Closing…' : 'Close it all'} disabled={busy} onPress={() => setAsking(true)} />}
       {said ? <Text accessibilityRole="alert">{said}</Text> : null}
       {/* After a split the number held has changed, so the sheet reads it again */}
       <Action second label="Change the order" disabled={busy} onPress={problem.code === 'split' ? restart : () => flow.edit()} />
@@ -338,7 +332,7 @@ function Review({ review, sending, flow, closing, restart }: {
         <Line label={totalLabel(draft.side, draft.limit)} value={total === null ? 'Unknown' : moneyText(total)} />
         {review.result !== null && <Line label="Closing this, after the fee" value={madeText(review.result)} />}
       </Card>
-      <Card title="Set aside">
+      <Card title="After this order">
         {held.setAside && <Line label="Money kept for sold puts" value={held.setAside} />}
         <Line label="Money free to use" value={held.free} />
         {i.kind === 'option' && i.right === 'call' && draft.side === 'sell' && preview.openingQty > 0 && (

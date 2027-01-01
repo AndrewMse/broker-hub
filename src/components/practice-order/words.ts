@@ -47,7 +47,7 @@ export function atExpiry(i: Instrument, side: Side, preview: Pick<Preview, 'open
 export const madeText = (n: number) => (n < -0.005 ? `Loses ${moneyText(-n)}` : n > 0.005 ? `Makes ${moneyText(n)}` : 'Breaks even');
 
 export const differenceText = (n: number) =>
-  n < -0.005 ? `It costs you ${moneyText(-n)} more than you get` : n > 0.005 ? `You get ${moneyText(n)} more than it costs` : 'It costs what you get';
+  n < -0.005 ? `You pay ${moneyText(-n)}` : n > 0.005 ? `You get ${moneyText(n)}` : 'Nothing either way';
 
 const fillPrice = (order: PracticeOrder | null) => (order?.limit == null ? '' : priceText(order.limit));
 
@@ -69,8 +69,6 @@ export function resultWords(outcome: Pick<Outcome, 'status' | 'problem' | 'order
 /** What to do about a problem, beside the engine's own sentence. */
 export function wayForward(problem: Problem): string {
   switch (problem.code) {
-    case 'noPrices':
-      return 'Check your connection, then try again.';
     case 'noEstimate':
       return 'Choose another stock.';
     case 'expired':
@@ -79,8 +77,6 @@ export function wayForward(problem: Problem): string {
       return 'The app looks for the closing price again when you try again.';
     case 'split':
       return 'A split changes the number of shares and the price of each. Look at both before you confirm.';
-    case 'frozen':
-      return 'You can close everything you have of this stock at its latest price.';
     default:
       return '';
   }

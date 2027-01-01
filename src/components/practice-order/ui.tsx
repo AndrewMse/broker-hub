@@ -8,13 +8,16 @@ import { Panel } from '@/components/Section';
 import { Text } from '@/components/Text';
 import { color, flagPalette, radius, space } from '@/theme/tokens';
 
-/** Leaving is held back while an order is on its way, so its answer is seen. */
+/**
+ * Leaving is held back while an order is on its way, so its answer is seen. `presentation` isn't set
+ * here: changing it after the screen is shown drops all of these options.
+ */
 export function Sheet({ title, step, busy, children }: { title: string; step: string; busy: boolean; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const scroll = useRef<ScrollView>(null);
   usePreventRemove(busy, () => AccessibilityInfo.announceForAccessibility('Wait: the order is being placed.'));
   // One object per state: a new one on every render sends Expo Router into a loop
-  const options = useMemo(() => ({ title, presentation: 'modal' as const, gestureEnabled: !busy, headerBackVisible: !busy }), [title, busy]);
+  const options = useMemo(() => ({ title, gestureEnabled: !busy, headerBackVisible: !busy }), [title, busy]);
   // Each step starts at its top
   useEffect(() => scroll.current?.scrollTo({ y: 0, animated: false }), [step]);
   return (
