@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookAccount, BookHolding } from '../book/types.ts';
+import type { StockFacts } from '../prices/types.ts';
 import { alert, facts } from './fixtures.ts';
-import { decide, isAlerts, strikesFrom } from './model.ts';
+import { decide, isAlerts, strikesFrom, type PriceAlert } from './model.ts';
 
 const now = Date.parse('2026-12-31T21:00:00Z');
 const is = (a: PriceAlert, f: StockFacts) => decide(a, f, now)?.status.is ?? null;
