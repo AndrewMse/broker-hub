@@ -96,12 +96,16 @@ const monthsBefore = (month: string, n: number) => {
   return d.toISOString().slice(0, 7);
 };
 
-function heldOf(month: string, spans: Span[], running: boolean): Held {
+function heldOf(month: string, spans: Span[], today: string): Held {
   const first = `${month}-01`;
   const last = shift(`${monthsBefore(month, -1)}-01`, -1);
   const start = trading(first);
   const end = trading(last, -1);
-  if (spans.some((s) => s.from <= start && (running ? s.to >= first : s.to >= end))) return running ? 'soFar' : 'whole';
+  if (month === today.slice(0, 7)) {
+    // Until a trading day of the month is over, a history up to the one before it is up to date
+    const need = today <= start ? trading(shift(first, -1), -1) : first;
+    if (spans.some((s) => s.from <= (need < start ? need : start) && s.to >= need)) return 'soFar';
+  } else if (spans.some((s) => s.from <= start && s.to >= end)) return 'whole';
   return spans.some((s) => s.from <= last && s.to >= first) ? 'part' : 'none';
 }
 
@@ -146,7 +150,7 @@ export function receivedOf(data: ReceivedData, currency: Currency, rates: Rates,
   const paid = countedDividends(data.dividends).filter((d) => d.paidOn.slice(0, 7) >= names[11] && d.paidOn.slice(0, 7) <= thisMonth);
 
   const months = names.map((month): Month => {
-    const held = heldOf(month, spans, month === thisMonth);
+    const held = heldOf(month, spans, today);
     return { month, held, ...figure(paid.filter((d) => d.paidOn.startsWith(month)), held === 'whole' || held === 'soFar', currency, rates) };
   });
   const full = (list: Month[]) => list.every((m) => m.held === 'whole' || m.held === 'soFar');

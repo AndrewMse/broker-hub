@@ -32,6 +32,15 @@ test('a covered month with nothing is 0, and one outside the history is unknown'
   assert.equal(short.last12m.amounts, null);
 });
 
+test('on a month’s first days, a history up to the last trading day is up to date', () => {
+  const upTo = (to: string, today: string) => of({ accounts: [account({ covered: [{ from: '2025-12-01', to }] })] }, today);
+  assert.equal(month(upTo('2026-12-31', '2027-01-01'), '2027-01').held, 'soFar');
+  assert.equal(upTo('2026-12-31', '2027-01-01').last12m.amounts!.net, 0);
+  assert.equal(month(upTo('2027-01-29', '2027-02-01'), '2027-02').held, 'soFar');
+  assert.equal(month(upTo('2027-01-29', '2027-02-02'), '2027-02').held, 'none');
+  assert.equal(month(upTo('2026-12-30', '2027-01-01'), '2027-01').held, 'none');
+});
+
 test('a total over months that aren’t all held is marked as partial', () => {
   const r = of({ accounts: [account({ covered: [{ from: '2027-01-15', to: '2027-03-10' }] })], dividends: [paid('a', '2027-02-05', 10)] });
   assert.deepEqual(r.thisYear, { amounts: { gross: 10, withheld: 0, net: 10 }, partial: true });
