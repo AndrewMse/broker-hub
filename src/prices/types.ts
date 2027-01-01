@@ -12,6 +12,9 @@ export interface Listing {
   /** Null from `search`. Pence and cents are already turned into pounds, rand and shekels. */
   currency: string | null;
   type: 'stock' | 'etf' | 'crypto' | 'index' | 'other';
+  /** Company details when supplied by search. */
+  sector?: string;
+  industry?: string;
 }
 
 export interface Quote {
