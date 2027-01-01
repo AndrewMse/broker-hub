@@ -94,11 +94,12 @@ export interface Fill {
   at: string;
   /** The New York date it belongs to: the expiry date for an expiry */
   effectiveOn: string;
-  /** Null for expiry, assignment and closing a frozen stock */
+  /** Null for expiry, assignment and closing a frozen or stopped stock */
   orderId: string | null;
   /** What belongs together: the order's id, or one shared id for both halves of an assignment */
   link: string;
-  source: 'order' | 'expiry' | 'assignment' | 'frozen';
+  /** `stopped`: closed by hand after the stock stopped trading */
+  source: 'order' | 'expiry' | 'assignment' | 'frozen' | 'stopped';
   instrument: Instrument;
   side: Side;
   qty: number;
@@ -107,6 +108,19 @@ export interface Fill {
   fee: number;
   /** What the closed part made, before fees */
   realized: number;
+}
+
+/** What settling an expired option by hand would use and do. Shown first, and checked again when it is done. */
+export interface ByHand {
+  /** The day of the price used */
+  date: string;
+  /** The share price then */
+  close: number;
+  assigned: boolean;
+  /** Paid per share when settled in cash; 0 when assigned or worth nothing */
+  price: number;
+  /** The stock stopped trading: the last known price, not a close before expiry */
+  stopped?: boolean;
 }
 
 export interface Position {
@@ -125,6 +139,8 @@ export interface StockTerms {
   checkedOn: string;
   /** A split that can't be applied. No orders; `closeFrozen` is the way out. */
   frozen: { date: string; ratio: number } | null;
+  /** The last share price seen, in the state's terms, and when it was from. For a stock that is gone. */
+  last?: { price: number; at: string };
 }
 
 export interface SplitRecord {

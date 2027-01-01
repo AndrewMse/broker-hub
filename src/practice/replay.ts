@@ -6,7 +6,7 @@
 import { applyFill } from './book.ts';
 import { instrumentName, keyOf, multiplierOf } from './instruments.ts';
 import { splitInstrument } from './state.ts';
-import type { Fill, Instrument, Note, Position, PracticeState, SplitRecord } from './types.ts';
+import type { Fill, Instrument, Note, Position, PracticeState, SplitRecord, StockTerms } from './types.ts';
 
 type Event = { fill: Fill; split?: never } | { split: SplitRecord; fill?: never };
 
@@ -34,6 +34,10 @@ export function rebuild(state: Pick<PracticeState, 'startingCash' | 'fills' | 's
   const positions = new Map<string, Position>();
   /** What each fill's closed part made, by `seq` */
   const realized = new Map<number, number>();
+  /** What was held of its instrument just before each fill, by `seq` */
+  const held = new Map<number, number>();
+  /** And the average price of it, where something was held */
+  const average = new Map<number, number>();
   for (const { fill, split } of events(state)) {
     if (split) {
       rekey(positions, split, (p) => p.instrument, (p, next) => {
@@ -46,13 +50,49 @@ export function rebuild(state: Pick<PracticeState, 'startingCash' | 'fills' | 's
     const key = keyOf(fill.instrument);
     const signed = fill.side === 'buy' ? fill.qty : -fill.qty;
     const before = positions.get(key);
+    held.set(fill.seq, before?.qty ?? 0);
+    if (before) average.set(fill.seq, before.average);
     const next = applyFill(before?.qty ?? 0, before?.average ?? 0, signed, fill.price);
     if (next.qty === 0) positions.delete(key);
     else positions.set(key, { instrument: fill.instrument, qty: next.qty, average: next.average });
     cash += -signed * fill.price * multiplierOf(fill.instrument) - fill.fee;
     realized.set(fill.seq, next.realized * multiplierOf(fill.instrument));
   }
-  return { cash, positions, realized };
+  return { cash, positions, realized, held, average };
+}
+
+/**
+ * The day the stock's present holding began: the first fill since nothing of it was held. Splits up
+ * to then were already in the price paid. Null when nothing is held.
+ */
+export function openedOn(state: Pick<PracticeState, 'fills' | 'splits'>, symbol: string): string | null {
+  const held = new Map<string, { instrument: Instrument; qty: number }>();
+  let since: string | null = null;
+  const all = events(state);
+  all.forEach(({ fill, split }, index) => {
+    if (split) {
+      if (split.symbol === symbol) rekey(held, split, (p) => p.instrument, (p, next) => {
+        p.instrument = next;
+        p.qty *= split.ratio;
+      });
+      return;
+    }
+    if (fill.instrument.symbol !== symbol) return;
+    since ??= fill.effectiveOn;
+    const key = keyOf(fill.instrument);
+    const qty = (held.get(key)?.qty ?? 0) + (fill.side === 'buy' ? fill.qty : -fill.qty);
+    if (Math.abs(qty) < 1e-9) held.delete(key);
+    else held.set(key, { instrument: fill.instrument, qty });
+    // The two halves of an assignment belong together: in between, nothing was given up
+    if (!held.size && all[index + 1]?.fill?.link !== fill.link) since = null;
+  });
+  return since;
+}
+
+/** Splits up to this day are already in what is held, and are never applied again. */
+export function appliedThrough(state: Pick<PracticeState, 'fills' | 'splits'>, terms: StockTerms) {
+  const days = [terms.splitsThrough, openedOn(state, terms.symbol) ?? '', ...state.splits.filter((s) => s.symbol === terms.symbol).map((s) => s.date)];
+  return days.sort().at(-1)!;
 }
 
 export interface Reopened {
@@ -267,7 +307,7 @@ export function perReason(list: { reason: string; result: number; closed: string
 
 // A leading =, +, - or @ would be read as a formula by a spreadsheet
 const cell = (value: string) => `"${(/^[=+@-]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
-const sources = { order: 'Order', expiry: 'Expiry', assignment: 'Assignment', frozen: 'Closed after a split' };
+const sources = { order: 'Order', expiry: 'Expiry', assignment: 'Assignment', frozen: 'Closed after a split', stopped: 'Closed after trading stopped' };
 
 /** Every buy and sell, oldest first, as a CSV file. Amounts are dollars; prices are per share. */
 export function historyCsv(state: Pick<PracticeState, 'fills'>) {

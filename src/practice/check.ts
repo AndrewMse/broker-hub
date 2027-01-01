@@ -64,7 +64,7 @@ const fill = shape({
   effectiveOn: day,
   orderId: nullable(text),
   link: text,
-  source: oneOf('order', 'expiry', 'assignment', 'frozen'),
+  source: oneOf('order', 'expiry', 'assignment', 'frozen', 'stopped'),
   instrument,
   side,
   qty: positive,
@@ -87,7 +87,11 @@ const state = shape({
   cash: finite,
   nextSeq: count,
   positions: array(shape({ instrument, qty: (v) => finite(v) && v !== 0, average: nonNegative })),
-  stocks: array(shape({ symbol: isSymbol, splitsThrough: day, checkedOn: day, frozen: nullable(shape({ date: day, ratio: positive })) })),
+  stocks: array((v) => {
+    if (!record(v)) return false;
+    const terms = { symbol: isSymbol, splitsThrough: day, checkedOn: day, frozen: nullable(shape({ date: day, ratio: positive })) };
+    return shape(Object.hasOwn(v, 'last') ? { ...terms, last: shape({ price: positive, at: moment }) } : terms)(v);
+  }),
   orders: array(order),
   fills: array(fill),
   splits: array(shape({ seq: count, at: moment, symbol: isSymbol, date: day, ratio: positive })),
@@ -101,6 +105,7 @@ const state = shape({
 
 const unique = <T>(items: T[], key: (item: T) => unknown) => new Set(items.map(key)).size === items.length;
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+const sameMoney = (a: number, b: number) => Math.abs(a - b) <= 0.005;
 
 /** The two halves of one assignment: the option closed at 0, and its shares at the strike. */
 function assigned(pair: Fill[]) {
@@ -157,8 +162,42 @@ function rollsMatch(s: PracticeState) {
       buy.instrument.symbol === symbol &&
       r.sell.side === 'sell' &&
       r.sell.instrument.kind === 'option' &&
-      (!sell || (sell.side === 'sell' && sell.instrument.symbol === symbol))
+      r.sell.id !== r.buyId &&
+      // The saved sale and the order under its number are one and the same
+      (!sell ||
+        (keyOf(sell.instrument) === keyOf(r.sell.instrument) &&
+          sell.side === r.sell.side &&
+          sell.qty === r.sell.qty &&
+          sell.limit === r.sell.limit &&
+          sell.closeOnly === r.sell.closeOnly))
     );
+  });
+}
+
+/** A price the engine could have closed at: no put above its strike, no share wildly off what was paid. */
+function plausible(f: Fill, average: number | undefined) {
+  const i = f.instrument;
+  if (f.price > 1e7) return false;
+  if (i.kind === 'option') return i.right === 'call' || f.price <= i.strike;
+  return f.price > 0 && (average === undefined || (f.price <= average * 10_000 && f.price >= average / 10_000));
+}
+
+/**
+ * Expiry and closing by hand only ever shrink what is held. The one fill without an order that may
+ * open something is the shares of an assignment.
+ */
+function closesHold(s: PracticeState, rebuilt: ReturnType<typeof rebuild>) {
+  return s.fills.every((f) => {
+    if (f.source === 'order') return true;
+    const shares = f.instrument.kind === 'share';
+    // A sold put's shares are bought whatever was held before
+    if (f.source === 'assignment' && shares && f.side === 'buy') return true;
+    const before = rebuilt.held.get(f.seq)!;
+    const closes = (f.side === 'sell' ? before : -before) >= f.qty - 1e-9;
+    if (!closes) return false;
+    if (f.source === 'assignment') return true;
+    if (f.source === 'expiry' && f.effectiveOn !== (f.instrument.kind === 'option' ? f.instrument.expiry : '')) return false;
+    return plausible(f, rebuilt.average.get(f.seq));
   });
 }
 
@@ -182,11 +221,15 @@ export function checkState(value: unknown): value is PracticeState {
   if (s.positions.some((p) => !s.stocks.some((x) => x.symbol === p.instrument.symbol))) return false;
   if (s.orders.some((o) => o.status === 'waiting' && o.limit === null)) return false;
   if (!fillsMatch(s) || !rollsMatch(s)) return false;
+  // A recorded split is in the figures already, so the stock's terms can't be from before it
+  if (!unique(s.splits, (x) => `${x.symbol} ${x.date}`)) return false;
+  if (s.stocks.some((t) => s.splits.some((x) => x.symbol === t.symbol && x.date > t.splitsThrough))) return false;
   // The books must follow from the fills
   const rebuilt = rebuild(s);
   return (
-    s.fills.every((f) => near(rebuilt.realized.get(f.seq)!, f.realized)) &&
-    near(rebuilt.cash, s.cash) &&
+    closesHold(s, rebuilt) &&
+    s.fills.every((f) => sameMoney(rebuilt.realized.get(f.seq)!, f.realized)) &&
+    sameMoney(rebuilt.cash, s.cash) &&
     rebuilt.positions.size === s.positions.length &&
     s.positions.every((p) => {
       const other = rebuilt.positions.get(keyOf(p.instrument));

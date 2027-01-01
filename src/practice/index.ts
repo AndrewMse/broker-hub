@@ -14,6 +14,6 @@ export { perReason } from './replay';
 export type { ReasonResult, Reopened, Trade } from './replay';
 export type { Preview, Warning } from './rules';
 export type { Done, Outcome, Practice, RollInput, RollResult } from './engine';
-export type { ByHand, PositionView, PracticeView, RollView, SoldView } from './view';
+export type { PositionView, PracticeView, RollView, SoldView } from './view';
 export type * from './types';
 export { estimateOption, expiryMoment } from '../logic/options';
