@@ -34,13 +34,15 @@ const unitLabel = (h: BookHolding) => (h.option ? 'contracts' : h.form === 'cryp
 
 function asHolding(v: Valued, market: Market): Holding {
   const h = v.holding;
+  const valueBase = convert(v.value, h.currency, market);
   return {
     id: h.id,
     brokerId: h.broker,
     form: h.form,
     quantity: h.qty,
     unitLabel: unitLabel(h),
-    valueBase: convert(v.value, h.currency, market),
+    valueBase,
+    ...(valueBase === null && { missing: v.value !== null ? ('rate' as const) : v.price === null ? ('price' as const) : ('value' as const) }),
     costBase: convert(v.cost, h.currency, market),
     ...(h.option && { option: { right: h.option.kind, strike: h.option.strike, expiry: h.option.expiry, multiplier: h.option.multiplier, currency: h.currency } }),
   };
@@ -112,6 +114,7 @@ export function brokerAccountsOf(accounts: BookAccount[], base: Currency, market
       value: inOwn(slice.valueBase),
       cash: inOwn(sum(cashLines(a, market).map((c) => c.valueBase))),
       valueBase: slice.valueBase,
+      cashLeftOut: cashLines(a, market).filter((c) => c.valueBase === null).length,
       holdingsCount: a.holdings.length,
       instrumentsOffered: null,
       onlyHere: null,

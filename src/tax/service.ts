@@ -141,8 +141,11 @@ export function createTaxService(deps: TaxDeps) {
         for (const s of statement.instruments) {
           if (s.kind && !instruments.some((x) => x.holding === s.holding)) instruments.push({ holding: s.holding, kind: s.kind, country: null });
         }
-        const span = { from: statement.from, to: statement.to, trades: statement.trades.length };
-        return { ...i, instruments, statements: put(i.statements, (s) => s.from === span.from && s.to === span.to, span) };
+        const same = (s: TaxInputs['statements'][number]) => s.from === statement.from && s.to === statement.to;
+        // The same dates read whole once stay covered, whatever a later copy of the file is like
+        const lost = Math.min(statement.skipped.unreadable, ...i.statements.filter(same).map((s) => s.unreadable ?? 0));
+        const span = { from: statement.from, to: statement.to, trades: statement.trades.length, ...(lost > 0 && { unreadable: lost }) };
+        return { ...i, instruments, statements: put(i.statements, same, span) };
       });
       await deps.changed().catch(() => {});
     },

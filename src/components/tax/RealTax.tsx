@@ -14,7 +14,7 @@ import { color, space } from '@/theme/tokens';
 import { useRomanianYear, useTaxRecords } from './hooks';
 import {
   availableYears, brokerName, cassHeadline, countryLines, countryName, describeGap, hasForeignFigures, holdingName, kindName, namesOf,
-  lei, leftOutLines, longDate, ruleName, shownCountries, splitGaps, taxHeadline, xtbNote, type KnownYear,
+  lei, leftOutLines, longDate, rateNote, ruleName, shownCountries, splitGaps, taxHeadline, xtbNote, type KnownYear,
 } from './presentation';
 import { Choices, Line, TaxAction, TaxPage } from './ui';
 
@@ -162,7 +162,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
                 ))}
               {edit && gap.code === 'etoroNoDividends' && <TaxAction label="Enter eToro dividends" onPress={() => edit('dividends')} />}
               {edit && gap.code === 'otherIncomeNotTyped' && <TaxAction label="Answer other income" onPress={() => edit('other')} />}
-              {edit && gap.code === 'carriedUnchecked' && <TaxAction label="Check your declared losses" onPress={() => edit('loss')} />}
+              {edit && (gap.code === 'carriedUnchecked' || gap.code === 'carriedUnknown') && <TaxAction label="Check your declared losses" onPress={() => edit('loss')} />}
               {edit && gap.code === 'coverage' && gap.broker === 'ibkr' && (
                 <TaxAction label="Add a statement" onPress={() => router.push('/tax/statement')} />
               )}
@@ -184,6 +184,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
           </View>
           <Text variant="secondary">{health.income}</Text>
           <Text variant="secondary">{health.next}</Text>
+          {year.gaps.map((gap) => gap.code === 'cassDividends' && <Text key={gap.code} variant="secondary">{describeGap(gap)}</Text>)}
           {cass.steps.map((step, index) => (
             <Line key={step.from} label={`From ${lei(step.from)} of income`} value={lei(step.contribution)} strong={index === cass.reached} />
           ))}
@@ -213,14 +214,21 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
                   <Line key={label} label={label} value={lei(value)} />
                 ))}
               {countryLines(c).every(([, value]) => value === 0) && <Text variant="secondary">Nothing here could be counted. See what’s missing.</Text>}
+              {(c.gainsPartial || c.dividendsPartial) && (
+                <Text variant="secondary">
+                  {c.gainsPartial && c.dividendsPartial ? 'These are' : c.gainsPartial ? 'The gains and losses are' : 'The dividends are'} only what’s known.
+                </Text>
+              )}
               {c.unknown > 0 && <Text variant="secondary">{c.unknown === 1 ? '1 sale' : `${c.unknown} sales`} with an unknown result left out.</Text>}
             </View>
           </Panel>
         ))}
         {year.carried.map((loss) => (
           <Text key={`${loss.country}:${loss.lossYear}`} variant="secondary">
-            {countryName(loss.country)}, loss from {loss.lossYear}: {lei(loss.usedBefore)} used before {year.year}, {lei(loss.usedNow)} used in {year.year},{' '}
-            {lei(loss.left)} left, usable through {loss.lastYear}.
+            {countryName(loss.country)}, loss from {loss.lossYear}:{' '}
+            {loss.unknown
+              ? `how much is left isn’t known. Usable through ${loss.lastYear}.`
+              : `${lei(loss.usedBefore)} used before ${year.year}, ${lei(loss.usedNow)} used in ${year.year}, ${lei(loss.left)} left, usable through ${loss.lastYear}.`}
           </Text>
         ))}
         {crypto.sales > 0 && (
@@ -282,6 +290,11 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
             {rate.typed ? ', as you typed' : rate.rate === null ? '' : ', the average for the year'}
           </Text>
         ))}
+        {year.leiRates.length > 0 && (
+          <Text variant="secondary" tone="inkMuted">
+            {rateNote}
+          </Text>
+        )}
         <Choices>
           {year.sources.map((url) => (
             <TaxAction

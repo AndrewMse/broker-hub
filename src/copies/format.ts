@@ -50,7 +50,7 @@ const holding = shape({
 const account = shape({
   broker, source: oneOf('typed', 'connected'), asOf: dateOrMoment,
   cash: array(shape({ currency, amount: finite })), holdings: array(holding),
-});
+}, { covered: array(shape({ from: validDay, to: validDay })) });
 const tradeOption = shape({
   underlying: nullable(text), code: nullable(text), symbol: nullable(text), kind: oneOf('put', 'call'),
   strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0, expiry: validDay,

@@ -62,25 +62,31 @@ export function newsStocks(accounts: readonly BookAccount[], watchlist: readonly
   return [...held, ...watchlist.filter((stock) => !owned.has(stock.code)).map((stock) => ({ code: stock.code, name: stock.name, held: null, watched: true }))];
 }
 
-/** One line per story, newest first: those about something held, then the others. */
+/**
+ * One line per story, newest first: those about something held, then the others. Rows that share an id or a link, directly
+ * or through other rows, are one story. It shows the newest of them, so the order they arrived in doesn't matter.
+ */
 export function mergeStories(stocks: readonly NewsStock[], byCode: ReadonlyMap<string, readonly Story[]>) {
-  const found = new Map<string, MergedStory>();
-  const sameLink = new Map<string, MergedStory>();
-  const held = new Set<MergedStory>();
+  const groups = new Map<string, Story[]>();
   for (const stock of stocks) {
     for (const story of byCode.get(stock.code) ?? []) {
-      let merged = found.get(story.id) ?? sameLink.get(story.url);
-      if (!merged) {
-        merged = { ...story, codes: [] };
-        found.set(story.id, merged);
-        sameLink.set(story.url, merged);
+      const keys = [`id:${story.id}`, `link:${story.url}`];
+      const joined = new Set(keys.flatMap((key) => (groups.has(key) ? [groups.get(key)!] : [])));
+      const rows = [...[...joined].flat(), { ...story, code: stock.code }];
+      for (const row of rows) {
+        groups.set(`id:${row.id}`, rows);
+        groups.set(`link:${row.url}`, rows);
       }
-      if (!merged.codes.includes(stock.code)) merged.codes.push(stock.code);
-      if (stock.held) held.add(merged);
     }
   }
-  const newest = [...found.values()].sort((a, b) => b.at.localeCompare(a.at));
-  return { held: newest.filter((s) => held.has(s)), watched: newest.filter((s) => !held.has(s)) };
+  const order = (a: Story, b: Story) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id) || a.url.localeCompare(b.url) ||
+    a.title.localeCompare(b.title) || a.source.localeCompare(b.source);
+  const merged = [...new Set(groups.values())].map((rows) => {
+    const about = stocks.filter((stock) => rows.some((row) => row.code === stock.code));
+    const [first] = [...rows].sort(order);
+    return { story: { ...first, code: about[0].code, codes: about.map((s) => s.code) } as MergedStory, held: about.some((s) => s.held) };
+  }).sort((a, b) => order(a.story, b.story));
+  return { held: merged.filter((m) => m.held).map((m) => m.story), watched: merged.filter((m) => !m.held).map((m) => m.story) };
 }
 
 export function ageOf(at: string, now: number) {

@@ -28,6 +28,7 @@ const schema = {
      CREATE TABLE book_dividends (broker TEXT NOT NULL, id TEXT NOT NULL, paid_on TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (broker, id));
      CREATE TABLE book_totals (day TEXT NOT NULL, currency TEXT NOT NULL, total REAL NOT NULL, changed INTEGER NOT NULL, PRIMARY KEY (day, currency));
      CREATE TABLE book_changes (day TEXT PRIMARY KEY)`,
+    'ALTER TABLE book_accounts ADD COLUMN covered TEXT',
   ],
 };
 
@@ -67,6 +68,18 @@ const signature = (holdings: BookAccount['holdings'], cash: BookAccount['cash'])
     cash.map((c) => [c.currency, Math.round(c.amount * 100)]).sort(),
   ]);
 
+/** Spans of days as few as can be: overlapping and adjoining ones become one. */
+function joined(spans: NonNullable<BookAccount['covered']>) {
+  const out: NonNullable<BookAccount['covered']> = [];
+  for (const s of [...spans].sort((a, b) => a.from.localeCompare(b.from))) {
+    const last = out.at(-1);
+    if (last && Date.parse(s.from) <= Date.parse(last.to) + 86_400_000) {
+      if (s.to > last.to) last.to = s.to;
+    } else out.push({ from: s.from, to: s.to });
+  }
+  return out;
+}
+
 const parse = <T>(rows: { data: string }[]) => rows.map((r) => JSON.parse(r.data) as T);
 
 // Earlier versions saved some broker times as sent, which a copy wouldn't accept
@@ -79,8 +92,8 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
   const markChanged = (tx: Tx) => tx.runAsync('INSERT OR IGNORE INTO book_changes (day) VALUES (?)', [localDay(now())]);
 
   async function readAccounts(tx: Tx): Promise<BookAccount[]> {
-    const accounts = await tx.getAllAsync<{ broker: BookAccount['broker']; source: BookAccount['source']; as_of: string }>(
-      `SELECT broker, source, as_of FROM book_accounts ORDER BY ${byBroker}`,
+    const accounts = await tx.getAllAsync<{ broker: BookAccount['broker']; source: BookAccount['source']; as_of: string; covered: string | null }>(
+      `SELECT broker, source, as_of, covered FROM book_accounts ORDER BY ${byBroker}`,
       [],
     );
     const out: BookAccount[] = [];
@@ -89,6 +102,7 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
         broker: a.broker,
         source: a.source,
         asOf: a.as_of,
+        ...(a.covered === null ? {} : { covered: JSON.parse(a.covered) as BookAccount['covered'] }),
         cash: (await tx.getAllAsync<BookAccount['cash'][number]>('SELECT currency, amount FROM book_cash WHERE broker = ? ORDER BY rowid', [a.broker])).map((c) => ({
           currency: c.currency,
           amount: c.amount,
@@ -102,7 +116,12 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
   const readTrades = async (tx: Tx) => parse<BookTrade>(await tx.getAllAsync('SELECT data FROM book_trades ORDER BY at, broker, id', [])).map(tidyTrade);
 
   async function writeAccount(tx: Tx, a: BookAccount) {
-    await tx.runAsync('INSERT INTO book_accounts (broker, source, as_of) VALUES (?, ?, ?)', [a.broker, a.source, a.asOf]);
+    await tx.runAsync('INSERT INTO book_accounts (broker, source, as_of, covered) VALUES (?, ?, ?, ?)', [
+      a.broker,
+      a.source,
+      a.asOf,
+      a.covered ? JSON.stringify(a.covered) : null,
+    ]);
     for (const c of a.cash) await tx.runAsync('INSERT INTO book_cash (broker, currency, amount) VALUES (?, ?, ?)', [a.broker, c.currency, c.amount]);
     for (const [place, h] of a.holdings.entries()) {
       await tx.runAsync('INSERT INTO book_holdings (broker, id, place, data) VALUES (?, ?, ?, ?)', [a.broker, h.id, place, JSON.stringify(h)]);
@@ -127,7 +146,9 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
     check(account, trades, dividends);
     if (!before || signature(before.holdings, before.cash) !== signature(account.holdings, account.cash)) await markChanged(tx);
     await deleteAccount(tx, account.broker);
-    await writeAccount(tx, account);
+    // Trades from earlier answers stay saved, so the days they covered stay covered
+    const covered = before?.covered || account.covered ? joined([...(before?.covered ?? []), ...(account.covered ?? [])]) : undefined;
+    await writeAccount(tx, { ...account, ...(covered && { covered }) });
     await addHistory(tx, trades, dividends);
   }
 

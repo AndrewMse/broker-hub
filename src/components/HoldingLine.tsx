@@ -1,6 +1,6 @@
 import { useWindowDimensions, View } from 'react-native';
 import type { Broker, Currency, Holding } from '@/api/types';
-import { money, moneyOrUnknown, optionLabel, quantity } from '@/lib/format';
+import { missingValue, money, moneyOrUnknown, optionLabel, quantity } from '@/lib/format';
 import { BrokerDisc } from './BrokerDisc';
 import { FormPill } from './Pill';
 import { Text } from './Text';
@@ -34,7 +34,7 @@ export function HoldingLine({ holding, broker, currency }: { holding: Holding; b
         {!stacked && (
           <View style={{ alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
             <Text variant="secondary" weight="medium">
-              {valueBase === null ? 'No price' : money(valueBase, currency)}
+              {valueBase === null ? missingValue([holding]) : money(valueBase, currency)}
             </Text>
             <Text variant="small" tone={pnl === null ? 'inkMuted' : pnl >= 0 ? 'gain' : 'loss'}>
               {moneyOrUnknown(pnl, currency, { sign: true })}
@@ -46,7 +46,7 @@ export function HoldingLine({ holding, broker, currency }: { holding: Holding; b
       {stacked && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, paddingLeft: 32 }}>
           <Text variant="secondary" weight="medium">
-            {valueBase === null ? 'No price' : money(valueBase, currency)}
+            {valueBase === null ? missingValue([holding]) : money(valueBase, currency)}
           </Text>
           <Text variant="small" tone={pnl === null ? 'inkMuted' : pnl >= 0 ? 'gain' : 'loss'}>
             {moneyOrUnknown(pnl, currency, { sign: true })}

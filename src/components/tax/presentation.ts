@@ -75,10 +75,14 @@ export function describeGap(gap: TaxGap): string {
       return `${brokerName[gap.broker]}: the fee is missing for ${sales(gap.count)}.`;
     case 'coverage': {
       const broker = brokerName[gap.broker];
+      const lost = gap.unreadable
+        ? ` ${gap.unreadable === 1 ? '1 row' : `${gap.unreadable} rows`} of an added statement couldn’t be read. Download it again.`
+        : '';
       if (gap.status === 'none') return `${broker}: no sales history for this year.`;
+      if (gap.from === null) return `${broker}: it isn’t known which dates the sales history covers. Update the account, or add a statement.${lost}`;
       const span = `${longDate(gap.from!)} to ${longDate(gap.to!)}${gap.statement ? ', with a statement' : ''}`;
       const what = gap.status === 'whole' ? 'the whole year' : gap.status === 'soFar' ? 'the year so far' : 'only part of the year';
-      return `${broker}: history covers ${what}, ${span}.`;
+      return `${broker}: history covers ${what}, ${span}.${lost}`;
     }
     case 'brokerFigures':
       return `${sales(gap.count)} ${gap.count === 1 ? 'uses' : 'use'} the broker’s own gain or loss, because the full purchase history is missing. The tax office counts the average price paid.`;
@@ -96,6 +100,16 @@ export function describeGap(gap: TaxGap): string {
       return 'The US kept more than 10% of a dividend. Only 10% counts. Your broker can correct this.';
     case 'carriedUnchecked':
       return `The app couldn’t check whether earlier losses were already used in ${gap.years.join(', ')}.`;
+    case 'tradesToCheck': {
+      const days = [...new Set(gap.items.map((i) => longDate(i.on)))];
+      return `Your statement and your connection list trades differently on ${days.slice(0, 3).join(', ')}${days.length > 3 ? ` and ${days.length - 3} more days` : ''}. They may be counted twice or left out. Check them with your broker.`;
+    }
+    case 'carriedUnknown':
+      return `What’s left of your earlier losses in ${gap.countries.map(countryName).join(', ')} isn’t known, because a sale in ${gap.years.join(', ')} has no result, country or exchange rate. The tax is worked out without them, so it could be lower. Fill in what’s missing, or enter what was left of the loss after that year.`;
+    case 'cassDividends':
+      return `It isn’t settled whether CASS counts dividends before or after foreign tax. The figures count them before. After, CASS would be ${lei(gap.contribution)}.`;
+    case 'lateFundSale':
+      return `It isn’t settled which year a fund sold in the last days of December counts in. ${sales(gap.count)} of ${gap.count === 1 ? 'this kind is' : 'these are'} counted in this year.`;
     case 'carriedAndCass':
       return `It isn’t settled whether earlier losses also lower CASS. If they do, it would be ${lei(gap.contribution)}.`;
   }
@@ -106,8 +120,8 @@ export function splitGaps(year: KnownYear) {
   const toCheck: TaxGap[] = [];
   const covered: TaxGap[] = [];
   for (const gap of year.gaps) {
-    // Said at the top of every tax screen
-    if (gap.code === 'xtbNotIncluded' || gap.code === 'secondarySources') continue;
+    // Said at the top of every tax screen, or beside CASS
+    if (gap.code === 'xtbNotIncluded' || gap.code === 'secondarySources' || gap.code === 'cassDividends') continue;
     // A currency with no average matters only when an amount was left out for it
     const fine =
       (gap.code === 'coverage' && (gap.status === 'whole' || gap.status === 'soFar')) ||
@@ -125,7 +139,7 @@ export function splitGaps(year: KnownYear) {
 export function taxStatus(year: KnownYear): 'estimate' | 'atLeast' | 'check' | 'unknown' {
   if (year.cass.certainty === 'unknown') return 'unknown';
   const codes = new Set(splitGaps(year).toCheck.map((gap) => gap.code));
-  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'treatyUnknown'] as const;
+  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck'] as const;
   if (either.some((code) => codes.has(code))) return 'check';
   return codes.has('etoroNoDividends') || year.leftOut.length ? 'atLeast' : 'estimate';
 }
@@ -153,7 +167,7 @@ export function hasForeignFigures(accounts: { broker: BrokerId }[], trades: { br
 
 /** A country with nothing to show, such as the one behind "eToro paid no dividends". */
 export const shownCountries = (year: KnownYear) =>
-  year.countries.filter((c) => c.sales || c.gains || c.losses || c.dividends.gross || c.dividends.withheld || c.carriedUsed || c.lossLeft);
+  year.countries.filter((c) => c.sales || c.gains || c.losses || c.dividends.gross || c.dividends.withheld || c.carriedUsed || c.lossLeft || c.leftOut || c.carryUnknown);
 
 export function countryLines(c: KnownYear['countries'][number]): [string, number][] {
   return [
@@ -174,6 +188,64 @@ export function countryLines(c: KnownYear['countries'][number]): [string, number
 const leftOutLine = (row: KnownYear['leftOut'][number]) => `${omitted[row.what]} left out: ${row.amount} ${row.currency}, with no exchange rate.`;
 export const leftOutLines = (year: KnownYear) => year.leftOut.map(leftOutLine);
 
+export const rateNote = 'Gains are turned into lei at the year’s average rate. It isn’t settled that this is the right rate for gains.';
+
+/** One line for each rule these figures rest on that isn't settled, where it matters to them */
+export function unsettled(year: KnownYear) {
+  const cass = year.gaps.find((g) => g.code === 'cassDividends');
+  return [
+    `${ruleName[year.rule]} counts for gains. It isn’t settled which should.`,
+    ...(year.leiRates.length ? [rateNote] : []),
+    ...(cass ? [describeGap(cass)] : []),
+  ];
+}
+
+/** A country's figures for the declaration. Null: not fully known. */
+export function declarationLines(year: KnownYear, c: KnownYear['countries'][number]): [string, number | null][] {
+  const carried = c.carryUnknown || (c.gainsPartial && year.carried.some((l) => l.country === c.country));
+  // With no treaty figure, how much of the tax kept abroad counts isn't known
+  const due = c.dividendsPartial || (c.dividends.treatyRate === null && c.dividends.withheld > 0);
+  const unknown: Record<string, boolean> = {
+    Gains: c.gainsPartial,
+    Losses: c.gainsPartial,
+    Net: c.gainsPartial,
+    'Earlier losses used': carried,
+    'Gains taxed': c.gainsPartial || carried,
+    'Tax on gains': c.gainsPartial || carried,
+    'New loss to declare': c.gainsPartial,
+    'Losses left for later': c.gainsPartial || carried,
+    'Dividends before tax': c.dividendsPartial,
+    'Tax withheld abroad': c.dividendsPartial,
+    'Dividend tax still due': due,
+  };
+  return countryLines(c).map(([label, value]) => [label, unknown[label] ? null : value]);
+}
+
+export const amount = (value: number | null) => (value === null ? 'Unknown' : lei(value));
+
+export const cryptoLines = (year: KnownYear): [string, number | null][] => [
+  ['Gains taxed', year.partial.crypto ? null : year.crypto.taxable],
+  ['Tax', year.partial.crypto ? null : year.crypto.tax],
+];
+
+/** Said in place of the countries when there are none and something is missing */
+export const nothingListed = (year: KnownYear) =>
+  year.partial.gains || year.partial.dividends ? 'Gains and dividends: Unknown' : `No gains, losses or dividends are known for ${year.year}.`;
+
+/** The totals as the declaration can take them: "Unknown" rather than what's known so far */
+export function declarationTotals(year: KnownYear) {
+  const unsure =
+    year.cass.certainty === 'unknown' ||
+    year.partial.gains ||
+    year.partial.crypto ||
+    year.countries.some((c) => c.carryUnknown) ||
+    year.gaps.some((g) => g.code === 'treatyUnknown');
+  return {
+    tax: unsure ? { value: 'Unknown', note: 'Not everything needed is known. See what is still to do.' } : taxHeadline(year),
+    cass: year.cass.certainty === 'unknown' ? 'Unknown' : cassHeadline(year).value,
+  };
+}
+
 /** What the helper's figures don't do for the owner. */
 export function byHand(year: KnownYear) {
   return [
@@ -181,14 +253,15 @@ export function byHand(year: KnownYear) {
     'Add anything from XTB or elsewhere that belongs on the declaration.',
     ...splitGaps(year).toCheck.map(describeGap),
     ...leftOutLines(year),
+    ...unsettled(year),
   ];
 }
 
 /** The declaration list as plain text, to copy. */
 export function declarationText(year: KnownYear) {
-  const tax = taxHeadline(year);
-  const cass = cassHeadline(year);
+  const { tax, cass } = declarationTotals(year);
   const block = (title: string, lines: string[]) => [title, ...lines].join('\n');
+  const countries = shownCountries(year);
   return [
     block(`Tax for ${year.year}, declare by ${longDate(year.declareBy)}`, [
       `Country choice: ${ruleName[year.rule]}`,
@@ -196,9 +269,10 @@ export function declarationText(year: KnownYear) {
       estimateNote,
       ...(year.complete ? [] : ['The year isn’t over.']),
     ]),
-    ...shownCountries(year).map((c) => block(countryName(c.country), countryLines(c).map(([label, value]) => `${label}: ${lei(value)}`))),
-    block('Crypto', [`Gains taxed: ${lei(year.crypto.taxable)}`, `Tax: ${lei(year.crypto.tax)}`]),
-    block('Totals', [`Tax: ${tax.value}. ${tax.note}`, `CASS: ${cass.value} (${xtbNote})`]),
+    ...(countries.length ? [] : [nothingListed(year)]),
+    ...countries.map((c) => block(countryName(c.country), declarationLines(year, c).map(([label, value]) => `${label}: ${amount(value)}`))),
+    block('Crypto', cryptoLines(year).map(([label, value]) => `${label}: ${amount(value)}`)),
+    block('Totals', [`Tax: ${tax.value}. ${tax.note}`, `CASS: ${cass} (${xtbNote})`]),
     block('Still to do by hand', byHand(year)),
   ].join('\n\n');
 }

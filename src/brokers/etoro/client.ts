@@ -104,9 +104,9 @@ export function createEtoro({ fetch, now, sleep = wait }: { fetch: Fetch; now: (
           }
         }
         rows.push(...found);
-        if (found.length < pageSize) return { rows, unfinished: false };
+        if (found.length < pageSize) return { rows, unfinished: false, minDate };
       }
-      return { rows, unfinished: true };
+      return { rows, unfinished: true, minDate };
     }
 
     async function fetchAll(since: string | null): ReturnType<Connection['fetch']> {
@@ -114,7 +114,7 @@ export function createEtoro({ fetch, now, sleep = wait }: { fetch: Fetch; now: (
       try {
         const at = now().toISOString();
         const { positions, cash } = readPortfolio(await ask('portfolio'));
-        const { rows: closed, unfinished } = await closedTrades(since);
+        const { rows: closed, unfinished, minDate } = await closedTrades(since);
         const ids = [...new Set([...positions.map((p) => p.instrumentId), ...closed.map((t) => t.instrumentId)])].filter((id) => typeof id === 'number');
         const display: unknown[] = [];
         for (let i = 0; i < ids.length; i += 100) display.push(await ask('instruments', { instrumentIds: ids.slice(i, i + 100).join(',') }));
@@ -126,6 +126,7 @@ export function createEtoro({ fetch, now, sleep = wait }: { fetch: Fetch; now: (
             broker: 'etoro',
             source: 'connected',
             asOf: at,
+            covered: unfinished ? [] : [{ from: minDate, to: at.slice(0, 10) }],
             cash: cash ? [{ currency: 'USD', amount: Math.round(cash * 100) / 100 }] : [],
             holdings: readHoldings(positions, instruments, known, at),
           },

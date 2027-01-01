@@ -83,7 +83,7 @@ function Picks({ rule, invented, base, refreshedAt }: { rule: CountryRule; inven
       : undefined
   );
   const suggested = suggestedEntries(base.positions, base.toZero);
-  const someUnknown = base.excluded.some(({ reason }) => reason !== 'tooLate' && reason !== 'crypto');
+  const someUnknown = base.excluded.some(({ reason }) => !['tooLate', 'crypto', 'notALoss', 'savesNothing'].includes(reason));
   const tooLate = base.excluded.some(({ reason }) => reason === 'tooLate');
   const hasMatchingGain = base.positions.some((p) => base.gains.some((g) => g.country === p.country));
 
@@ -99,8 +99,12 @@ function Picks({ rule, invented, base, refreshedAt }: { rule: CountryRule; inven
       {!base.positions.length && (
         <Text>{tooLate ? 'The last day that counts has passed for the losses we could check.'
           : someUnknown ? 'There are no losses available to pick from the figures we have.'
+          : base.excluded.length ? 'There’s no loss to close that would lower your tax. See what was left out below.'
           : 'There are no losing positions to pick.'}</Text>
       )}
+      <Text variant="secondary" tone="inkMuted">
+        Whether the company’s country or the broker’s counts isn’t settled. Your choice is in Tax.
+      </Text>
       {base.positions.length > 0 && !hasMatchingGain && <Text>There’s no known gain this year in the same countries as these losses.</Text>}
       {base.excluded.some(({ reason }) => reason === 'unknownPrice') && <Text>Some prices are unknown. See what was left out below.</Text>}
       <Comparison result={hasPicks && !invalid ? result : base} status={status || undefined} />
