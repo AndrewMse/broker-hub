@@ -122,5 +122,5 @@ test('what isn’t settled is said in the list', () => {
   const year = { ...known({ accounts: [typed], trades: [sale()], inputs: full }), leiRates: [{ currency: 'USD', rate: 4, typed: false }] };
   const text = declarationText(year);
   assert.match(text, /isn’t settled which should/);
-  assert.match(text, /average exchange rate/);
+  assert.match(text, /average rate. It isn’t settled/);
 });
