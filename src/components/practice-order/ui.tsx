@@ -1,6 +1,6 @@
 import { router, Stack } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/Button';
@@ -13,11 +13,13 @@ export function Sheet({ title, step, busy, children }: { title: string; step: st
   const insets = useSafeAreaInsets();
   const scroll = useRef<ScrollView>(null);
   usePreventRemove(busy, () => AccessibilityInfo.announceForAccessibility('Wait: the order is being placed.'));
+  // One object per state: a new one on every render sends Expo Router into a loop
+  const options = useMemo(() => ({ title, presentation: 'modal' as const, gestureEnabled: !busy, headerBackVisible: !busy }), [title, busy]);
   // Each step starts at its top
   useEffect(() => scroll.current?.scrollTo({ y: 0, animated: false }), [step]);
   return (
     <>
-      <Stack.Screen options={{ title, presentation: 'modal', gestureEnabled: !busy, headerBackVisible: !busy }} />
+      <Stack.Screen options={options} />
       <ScrollView
         ref={scroll}
         keyboardShouldPersistTaps="handled"

@@ -173,7 +173,7 @@ function OrderForm({ params, closing, restart }: { params: Params; closing?: Clo
           <NumberField
             label={instrument?.kind === 'option' || (!closing && kind !== 'share') ? 'Number of contracts (1 is 100 shares)' : 'Number of shares'}
             field={field(count)}
-            fallback={usual === null ? 'Enter how many.' : closing ? `All of it: ${amountText(usual)}.` : `Using ${usual}.`}
+            fallback={usual === null ? undefined : closing ? `All of it: ${amountText(usual)}.` : `Using ${usual}.`}
           />
           <Text weight="semibold">When</Text>
           <Choices>
