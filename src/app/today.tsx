@@ -48,15 +48,14 @@ function Moved({ data, retry }: { data: NonNullable<ReturnType<typeof useMoves>[
 
   return (
     <>
-      {savedFrom && (
-        <Text variant="secondary">
-          Couldn’t get new prices. Some or all of these use saved ones from {new Date(savedFrom).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.
-        </Text>
-      )}
-      {unreached && (
+      {(savedFrom || unreached) && (
         <View style={{ gap: space.m }}>
-          <Text variant="secondary">Some prices or exchange rates couldn’t be reached. Check your connection.</Text>
-          <Button label="Try again" kind="secondary" onPress={retry} />
+          <Text variant="secondary">
+            {savedFrom
+              ? `Couldn’t get new prices. Some or all of these use saved ones from ${new Date(savedFrom).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.${unreached ? ' Others couldn’t be reached at all.' : ''}`
+              : 'Some prices or exchange rates couldn’t be reached. Check your connection.'}
+          </Text>
+          <Button label="Try again" kind="secondary" onPress={retry} style={{ height: undefined, minHeight: 54, paddingVertical: 10 }} />
         </View>
       )}
       {!moves.days.length && <Text>No change can be worked out yet.</Text>}
@@ -65,7 +64,7 @@ function Moved({ data, retry }: { data: NonNullable<ReturnType<typeof useMoves>[
         <View key={day.day} style={{ gap: space.m }}>
           <View accessible accessibilityRole="header" style={{ gap: 2 }}>
             <Text variant="title">{dayName(day.day, today)}</Text>
-            <Text variant="value" tone={toneOf(day.total)}>
+            <Text variant="value" tone={toneOf(day.total)} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.3}>
               {money(day.total, currency, { sign: true })}
             </Text>
             <Text variant="secondary" tone="inkMuted">
