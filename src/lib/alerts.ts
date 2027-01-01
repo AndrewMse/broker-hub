@@ -40,6 +40,17 @@ export async function ensurePermission(): Promise<boolean> {
   return asked.granted;
 }
 
+/** Whether notifications may be shown. Never asks. */
+export async function notificationsAllowed(): Promise<boolean> {
+  return (await lib()?.getPermissionsAsync())?.granted ?? false;
+}
+
+/** At once, and only if the owner has already allowed notifications. */
+export async function notifyNow(identifier: string, title: string, body: string) {
+  if (!(await notificationsAllowed())) return;
+  await lib()?.scheduleNotificationAsync({ identifier, content: { title, body }, trigger: null });
+}
+
 export async function sendTest() {
   await lib()?.scheduleNotificationAsync({
     content: { title: 'Broker Hub alerts are on', body: 'You will hear about assignment risk, earnings and dividend dates, and expiries.' },
