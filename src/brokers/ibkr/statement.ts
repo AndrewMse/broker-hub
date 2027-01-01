@@ -189,6 +189,34 @@ function cashOf(statement: XmlElement): BookAccount['cash'] {
   return [...total].flatMap(([currency, amount]) => (amount ? [{ currency, amount }] : []));
 }
 
+/**
+ * What an option trade was on, and how the broker booked it ("notes": A, Ex, Ep). Extra: when a field
+ * is missing or unreadable it is left out, and the statement is still complete.
+ */
+function optionExtras(attrs: Row, currency: string, units: number): Pick<BookTrade, 'option' | 'how'> {
+  const codes = (attrs.notes ?? '').split(';');
+  const how = codes.includes('A') ? 'assigned' : codes.includes('Ex') ? 'exercised' : codes.includes('Ep') ? 'expired' : null;
+  const strike = Number(attrs.strike) / units;
+  const multiplier = Number(attrs.multiplier);
+  const expiry = readDate(attrs.expiry)?.date;
+  const right = attrs.putCall === 'P' ? 'put' : attrs.putCall === 'C' ? 'call' : null;
+  const isOption = attrs.assetCategory === 'OPT' || attrs.assetCategory === 'FOP';
+  return {
+    ...(how && { how }),
+    ...(isOption && right && expiry && strike > 0 && Number.isSafeInteger(multiplier) && multiplier > 0 && {
+      option: {
+        underlying: attrs.underlyingConid ? `ibkr:${attrs.underlyingConid}` : null,
+        code: yahooFromIbkr(text(attrs, 'underlyingSymbol'), text(attrs, 'underlyingListingExchange', 'listingExchange'), currency),
+        symbol: text(attrs, 'underlyingSymbol'),
+        kind: right,
+        strike,
+        expiry,
+        multiplier,
+      },
+    }),
+  };
+}
+
 function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): BookTrade[] {
   const rows = required(statement, 'Trades').children;
   const executions = rows.filter((r) => r.name === 'Trade' && r.attrs.levelOfDetail === 'EXECUTION');
@@ -215,6 +243,7 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
       currency: majorCurrency(raw),
       realized: realized === null ? null : realized / units,
       country: countryOf(isin),
+      ...optionExtras(attrs, majorCurrency(raw), units),
     }];
   });
 }

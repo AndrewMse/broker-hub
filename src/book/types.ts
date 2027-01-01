@@ -37,6 +37,20 @@ export interface BookAccount {
   holdings: BookHolding[];
 }
 
+/** What an option trade was on. Needed once the option is no longer held. */
+export interface TradeOption {
+  /** The id its shares have as a holding, when the broker gives one */
+  underlying: string | null;
+  /** The underlying's stock code used for prices */
+  code: string | null;
+  /** The underlying's name as the broker writes it */
+  symbol: string | null;
+  kind: 'put' | 'call';
+  strike: number;
+  expiry: string;
+  multiplier: number;
+}
+
 export interface BookTrade {
   id: string;
   broker: BrokerId;
@@ -51,6 +65,10 @@ export interface BookTrade {
   currency: string;
   realized: number | null;
   country: string | null;
+  /** Options only. Missing on trades saved before this was read. */
+  option?: TradeOption;
+  /** Booked by the broker itself, when it says how */
+  how?: 'assigned' | 'exercised' | 'expired';
 }
 
 export interface BookDividend {

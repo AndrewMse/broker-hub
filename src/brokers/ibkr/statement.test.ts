@@ -107,3 +107,13 @@ test('dates are read only when they can’t be misread', () => {
   assert.equal(readDate('05-Jan-26')?.date, '2026-01-05');
   for (const bad of ['01/02/2026', '20261301', '20260230', '', 'yesterday']) assert.equal(readDate(bad), null, bad);
 });
+
+test('an option trade says what it was on and how it was booked', () => {
+  const row = '<Trade levelOfDetail="EXECUTION" tradeID="O1" conid="2" assetCategory="OPT" symbol="ACME  270115P00090000" underlyingSymbol="ACME" underlyingConid="1" underlyingListingExchange="NASDAQ" currency="USD" quantity="2" tradePrice="0" tradeDate="20270115" multiplier="100" strike="90" expiry="20270115" putCall="P" ibCommission="0" notes="A;P" fifoPnlRealized="0" />';
+  const got = read(statement({ Trades: [row] }))!.trades[0];
+  assert.equal(got.how, 'assigned');
+  assert.deepEqual(got.option, { underlying: 'ibkr:1', code: 'ACME', symbol: 'ACME', kind: 'put', strike: 90, expiry: '2027-01-15', multiplier: 100 });
+  // A missing detail leaves the extra out, not the statement
+  const bare = read(statement({ Trades: [row.replace('multiplier="100"', '')] }))!.trades[0];
+  assert.equal(bare.option, undefined);
+});

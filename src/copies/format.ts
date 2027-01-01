@@ -9,9 +9,10 @@ export class CopyError extends Error {}
 type Check = (value: unknown) => boolean;
 const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
-const shape = (fields: Record<string, Check>): Check => (v) =>
-  record(v) && Object.keys(v).length === Object.keys(fields).length &&
-  Object.entries(fields).every(([key, check]) => Object.hasOwn(v, key) && check(v[key]));
+/** Exactly these fields. `optional` ones may be left out, as copies made before them do. */
+const shape = (fields: Record<string, Check>, optional: Record<string, Check> = {}): Check => (v) =>
+  record(v) && Object.entries(fields).every(([key]) => Object.hasOwn(v, key)) &&
+  Object.entries(v).every(([key, value]) => (Object.hasOwn(fields, key) ? fields[key](value) : Object.hasOwn(optional, key) && optional[key](value)));
 const oneOf = (...values: string[]): Check => (v) => typeof v === 'string' && values.includes(v);
 const nullable = (check: Check): Check => (v) => v === null || check(v);
 const array = (check: Check): Check => (v) => Array.isArray(v) && v.every(check);
@@ -49,10 +50,15 @@ const account = shape({
   broker, source: oneOf('typed', 'connected'), asOf: dateOrMoment,
   cash: array(shape({ currency, amount: finite })), holdings: array(holding),
 });
+const tradeOption = shape({
+  underlying: nullable(text), code: nullable(text), symbol: nullable(text), kind: oneOf('put', 'call'),
+  strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0, expiry: validDay,
+  multiplier: (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+});
 const trade = shape({
   id: text, broker, holding: text, form: nullable(form), at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
-});
+}, { option: tradeOption, how: oneOf('assigned', 'exercised', 'expired') });
 const dividend = shape({
   id: text, broker, holding: text, paidOn: validDay, gross: finite, withheld: finite, currency, country: nullable(text),
 });

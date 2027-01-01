@@ -2,13 +2,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useDataMode } from '@/api/mode';
 import { useCalendar, useOptionsBook, usePremiumIncome, useWheels } from '@/api/queries';
 import type { Currency, OpenOption, PremiumIncome, SampleOptionsBook, StrategyKind, WheelCycle } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { Find } from '@/components/find/Find';
 import { EventRow } from '@/components/EventRow';
+import { RealIncome } from '@/components/income/RealIncome';
+import { RealWheel } from '@/components/income/RealWheel';
 import { IconButton } from '@/components/IconButton';
 import { MonthBars } from '@/components/MonthBars';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -42,12 +43,10 @@ export default function Options() {
 function OptionsScreen({ initial, code }: { initial: View_; code?: string }) {
   const insets = useSafeAreaInsets();
   const [view, setView] = useState(initial);
-  const mode = useDataMode();
   const book = useOptionsBook();
   const income = usePremiumIncome();
   const wheels = useWheels();
   const calendar = useCalendar();
-  const later = mode === 'real' && (view === 'income' || view === 'wheel');
   const active = view === 'positions' ? book : view === 'income' ? income : wheels;
 
   return (
@@ -71,17 +70,18 @@ function OptionsScreen({ initial, code }: { initial: View_; code?: string }) {
       <PortfolioSegments options={['positions', 'income', 'wheel', 'find'] as const} value={view} onChange={setView} labels={{ positions: 'Positions', income: 'Income', wheel: 'Wheel', find: 'Find' }} />
 
       {view === 'find' && <Find initialCode={code} />}
-      {later && <NotAvailable message={view === 'income' ? 'Option income for your accounts is coming later.' : 'Wheel history for your accounts is coming later.'} />}
-      {view !== 'find' && !later && active.isPending && <Loading />}
-      {view !== 'find' && !later && active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} error={active.error} onRetry={() => active.refetch()} />}
+      {view !== 'find' && active.isPending && <Loading />}
+      {view !== 'find' && active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} error={active.error} onRetry={() => active.refetch()} />}
 
       {view === 'positions' && book.data && (
         book.data.openPositions
           ? <OpenPositions positions={book.data.openPositions} />
           : <Positions book={book.data} upcoming={(calendar.data ?? []).filter((e) => e.affects.length).slice(0, 3)} />
       )}
-      {!later && view === 'income' && income.data && <Income income={income.data} />}
-      {!later && view === 'wheel' && wheels.data && <Wheel cycles={wheels.data} currency={book.data?.currency ?? income.data?.currency ?? 'USD'} />}
+      {view === 'income' && income.data && ('kind' in income.data ? <RealIncome income={income.data} /> : <Income income={income.data} />)}
+      {view === 'wheel' && wheels.data && ('kind' in wheels.data
+        ? <RealWheel wheels={wheels.data} />
+        : <Wheel cycles={wheels.data} currency={book.data?.currency ?? (income.data && 'currency' in income.data ? income.data.currency : 'USD')} />)}
     </ScrollView>
   );
 }
