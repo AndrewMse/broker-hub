@@ -31,7 +31,27 @@ test('two identical trades in one file both count, and adding the file again add
 
 test('trades the connection already has are not added twice, even reported in parts', () => {
   const s = readActivityStatement(file);
-  const connection = [4, 6].map((q, i) => sale({ id: `100${i}`, holding: 'ibkr:265598', at: '2026-03-02T10:00:00', qty: -q }));
+  const connection = [4, 6].map((q, i) => sale({ id: `100${i}`, holding: 'ibkr:265598', at: '2026-03-02T10:00:00', qty: -q, price: 200, realized: [479.6, 719.4][i] }));
   const preview = previewImport(s, connection, [{ ...s.dividends[0] }]);
   assert.deepEqual([preview.newTrades.length, preview.tradesAlreadyThere, preview.newDividends.length], [2, 1, 0]);
+});
+
+test('import saves every trade the book doesn’t have, and counts the saved ones truly', () => {
+  const s = readActivityStatement(file);
+  // The same day and holding, but another sale
+  const other = sale({ id: '2001', holding: 'ibkr:265598', at: '2026-03-02T11:00:00', qty: -20, price: 210, realized: 500 });
+  const preview = previewImport(s, [other], []);
+  assert.deepEqual([preview.newTrades.length, preview.tradesAlreadyThere], [3, 0]);
+});
+
+test('a dividend with a small letter in its code is read, and every skipped row is counted', () => {
+  const rows = [
+    'Dividends,Data,USD,2026-06-01,NOVOb(DK0062498333) Cash Dividend DKK 1.00 per Share (Ordinary Dividend),7',
+    'Dividends,Data,USD,2026-06-02,Something without a number,5',
+    'Dividends,Data,USD,,AAPL(US0378331005) Cash Dividend,5',
+    'Withholding Tax,Data,USD,2026-06-03,Withholding @ 20% on Credit Interest,-1,',
+  ];
+  const s = readActivityStatement(`${file}Dividends,Header,Currency,Date,Description,Amount\n${rows.slice(0, 3).join('\n')}\nWithholding Tax,Header,Currency,Date,Description,Amount,Code\n${rows[3]}\n`);
+  assert.deepEqual(s.dividends.map((d) => [d.name, d.gross, d.country]).at(-1), ['NOVOb', 7, 'DK']);
+  assert.deepEqual([s.skipped.unreadable, s.skipped.otherPayments], [2, 2]);
 });

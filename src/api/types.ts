@@ -725,7 +725,9 @@ export type TaxGap =
   | { code: 'carriedUnchecked'; years: number[] }
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
   | { code: 'carriedAndCass'; contribution: number }
-  | { code: 'secondarySources' };
+  | { code: 'secondarySources' }
+  /** A statement and the connection list these days differently */
+  | { code: 'tradesToCheck'; items: { broker: BrokerId; holding: string; on: string }[] };
 
 /** Amounts left out for lack of an exchange rate, in their own currency. */
 export interface TaxLeftOut {

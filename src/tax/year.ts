@@ -15,7 +15,7 @@ import type {
 import type { BookAccount, BookDividend } from '../book/types.ts';
 import { lastBusinessDay } from './dates.ts';
 import { cassSteps, rulesFor, treatyRates, type YearRules } from './rules.ts';
-import { fromStatement, resultsOf, type Result, type TaxTrade } from './trades.ts';
+import { resultsOf, tradesToCheck, type Result, type TaxTrade } from './trades.ts';
 
 /** One year's figures in lei from the saved book. Pure: rates and today's date are passed in. */
 
@@ -126,7 +126,7 @@ function coverage(data: YearData): Extract<TaxGap, { code: 'coverage' }>[] {
         if (!s.trades || own.some((t) => t.at.slice(0, 10) >= s.from && t.at.slice(0, 10) <= s.to)) spans.push({ from: s.from, to: s.to, statement: true });
       }
     }
-    const connected = own.filter((t) => !fromStatement(t.id)).map((t) => t.at.slice(0, 10)).sort();
+    const connected = own.filter((t) => !t.id.startsWith('csv:')).map((t) => t.at.slice(0, 10)).sort();
     if (account?.source === 'connected') {
       const to = account.asOf.slice(0, 10);
       // Neither connection reaches back further, but earlier refreshes may have saved older trades
@@ -282,6 +282,8 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   /* ---------- What is missing ---------- */
 
   const covered = coverage(data);
+  // Only what can touch this year: a day in it, or a thing sold in it
+  const unsure = tradesToCheck(data.trades).filter((u) => u.on.startsWith(String(data.year)) || mine.some((r) => r.holding === u.holding));
   const count = (broker: BrokerId, test: (r: Result) => boolean) => mine.filter((r) => r.broker === broker && test(r)).length;
   const unknownKinds = new Map<string, Extract<TaxGap, { code: 'unknownKind' }>['items'][number]>();
   for (const r of mine.filter((r) => r.kind === null)) {
@@ -315,10 +317,12 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   if (usOver) gaps.push({ code: 'usOverWithheld' });
   if (unchecked.length) gaps.push({ code: 'carriedUnchecked', years: unchecked });
   if (rules.secondary) gaps.push({ code: 'secondarySources' });
+  if (unsure.length) gaps.push({ code: 'tradesToCheck', items: unsure });
 
   // A missing sale or part of the year could be a loss as well as a gain
   const eitherWay =
     mine.some((r) => r.amount === null) ||
+    unsure.length > 0 ||
     [...left.values()].some((l) => l.what === 'gain' || l.what === 'loss') ||
     covered.some((c) => c.status === 'part' || c.status === 'none');
   const onlyMore = xtb || other === null || (hasEtoro && !etoroTyped) || left.size > 0;

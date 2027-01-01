@@ -1,5 +1,5 @@
 import type { BrokerId, CountryRule, RealTaxResult, TaxInputs, TaxKind } from '../api/types.ts';
-import { isCancel, withoutCancelled } from '../book/cancelled.ts';
+import { isCancel, matchSources, withoutCancelled } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade } from '../book/types.ts';
 import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
 
@@ -16,24 +16,14 @@ export type Result = Omit<RealTaxResult, 'lei'> & {
 const brokerCountry: Record<BrokerId, string> = { ibkr: 'IE', etoro: 'CY', xtb: 'RO' };
 const tiny = 1e-6;
 
-export const fromStatement = (id: string) => id.startsWith('csv:');
-
-/**
- * A statement and the connection can both report a trade, and a statement adds up the parts the
- * connection lists one by one. So per thing, day and direction, only one of the two is counted: the
- * one with more in it, the connection when equal. Identical trades from one source all count.
- */
+/** Each trade once, though a statement and the connection may both list it. See `matchSources`. */
 export function countedTrades<T extends BookTrade>(trades: T[]): T[] {
-  const groups = new Map<string, { file: T[]; connection: T[] }>();
-  for (const t of trades) {
-    const key = [t.broker, t.holding, t.at.slice(0, 10), Math.sign(t.qty), t.currency].join('|');
-    const group = groups.get(key) ?? { file: [], connection: [] };
-    (fromStatement(t.id) ? group.file : group.connection).push(t);
-    groups.set(key, group);
-  }
-  const size = (list: T[]) => list.reduce((s, t) => s + Math.abs(t.qty), 0);
-  return [...groups.values()].flatMap(({ file, connection }) => (size(connection) >= size(file) - tiny ? connection : file));
+  const { copies } = matchSources(trades);
+  return trades.filter((t) => !copies.has(t));
 }
+
+/** The days on which a statement and the connection can't be squared */
+export const tradesToCheck = (trades: TaxTrade[]) => matchSources(withoutCancelled(trades)).unsure;
 
 const kindOfForm: Record<BookHolding['form'], TaxKind | null> = { share: 'share', etf: 'fund', cfd: 'cfd', option: 'option', crypto: 'crypto', bond: null, other: null };
 

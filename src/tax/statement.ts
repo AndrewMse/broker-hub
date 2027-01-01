@@ -1,5 +1,6 @@
 import type { TaxKind } from '../api/types.ts';
 import type { BookDividend } from '../book/types.ts';
+import { matchSources } from '../book/cancelled.ts';
 import { majorCurrency, unitsPerMajor } from '../prices/parse.ts';
 import { countedDividends } from './year.ts';
 import { countedTrades, type TaxTrade } from './trades.ts';
@@ -162,12 +163,23 @@ export function readActivityStatement(text: string): ImportedStatement {
   const taxedBy = new Map<BookDividend, string>();
   for (const [name, isTax] of [['Dividends', false], ['Withholding Tax', true]] as const) {
     for (const r of sections[name] ?? []) {
-      const m = /^\s*([A-Z0-9][A-Z0-9. ]*?)\s*\(([A-Z]{2}[A-Z0-9]{9}\d)\)/.exec(r.Description ?? '');
+      // Totals add up the rows above them
+      if (/total/i.test(r.Currency ?? '')) continue;
+      const description = r.Description ?? '';
+      const m = /^\s*([^()]+?)\s*\(([A-Z]{2}[A-Z0-9]{9}\d)\)/.exec(description);
       const amount = number(r.Amount);
-      // Totals have no date; tax on interest names no stock
-      if (!m || !amount) continue;
-      if (/return of capital|stock dividend|liquidation/i.test(r.Description)) {
+      if (amount === 0) continue;
+      if (/return of capital|stock dividend|liquidation/i.test(description)) {
         if (!isTax) out.skipped.otherPayments++;
+        continue;
+      }
+      // Tax is also taken from interest, which names no stock
+      if (!m && isTax && /interest/i.test(description)) {
+        out.skipped.otherPayments++;
+        continue;
+      }
+      if (!m || amount === null) {
+        out.skipped.unreadable++;
         continue;
       }
       const raw = r.Currency ?? '';
@@ -201,13 +213,20 @@ export interface StatementPreview {
   dividendsAlreadyThere: number;
 }
 
-/** What saving would add. Nothing is saved here. */
+/**
+ * What saving would add. Nothing is saved here. Every row of the file that isn't surely saved already,
+ * under its own number or as the same trade, is saved: a doubtful one too, so that it stays in sight.
+ */
 export function previewImport(statement: ImportedStatement, trades: TaxTrade[], dividends: BookDividend[]): StatementPreview {
   const own = trades.filter((t) => t.broker === 'ibkr');
   const saved = new Set(own.map((t) => t.id));
-  // With what is saved put first as "connection", only what the file has beyond it is counted
-  const counted = new Set(countedTrades([...own.map((t) => ({ ...t, id: `saved:${t.id}` })), ...statement.trades]).map((t) => t.id));
-  const newTrades = statement.trades.filter((t) => !saved.has(t.id) && counted.has(t.id));
+  // Rows saved under the same number are matched first, so that their twin isn't taken for them
+  const rows = [...statement.trades].sort((a, b) => Number(saved.has(b.id)) - Number(saved.has(a.id)));
+  // What is saved stands in for the connection, whatever it came from
+  const held = countedTrades(own).map((t) => ({ ...t, id: `saved:${t.id}` }));
+  const { copies, unsure } = matchSources([...held, ...rows]);
+  const doubtful = (t: TaxTrade) => unsure.some((u) => u.holding === t.holding && u.on === t.at.slice(0, 10));
+  const newTrades = statement.trades.filter((t) => !saved.has(t.id) && (!copies.has(t) || doubtful(t)));
 
   const known = dividends.filter((d) => d.broker === 'ibkr');
   const ids = new Set(known.map((d) => d.id));

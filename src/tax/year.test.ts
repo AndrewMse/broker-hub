@@ -231,3 +231,45 @@ test('a cancelled sale leaves no gain, and what was bought keeps its average', (
   // Without the trade it undoes, only the broker's own figures are used
   assert.deepEqual(resultsOf([bought, back, sold], held, 'issuer', emptyInputs()).map((r) => [r.amount, r.basis]), [[-80, 'broker'], [40, 'broker']]);
 });
+
+const ids = (trades: ReturnType<typeof sale>[]) => countedTrades(trades).map((t) => t.id);
+const sell = (id: string, qty: number, price: number, realized: number, at = '2026-03-02T10:00:00') => sale({ id, qty, price, realized, at });
+
+test('a file and the connection: matching trades count once, everything else is kept', () => {
+  // Two different sales on one day, one known to each source
+  assert.deepEqual(ids([sell('a', -1, 100, 1000), sell('csv:b:1', -1, 120, 500, '2026-03-02T15:00:00')]), ['a', 'csv:b:1']);
+  // The same figures at another time with another result are another trade
+  assert.deepEqual(ids([sell('a', -1, 100, 1000), sell('csv:b:1', -1, 100, 500, '2026-03-02T15:20:00')]), ['a', 'csv:b:1']);
+  // A row that adds up two executions, beside a third sale only the file has
+  assert.deepEqual(
+    ids([sell('a', -4, 100, 40), sell('b', -6, 110, 60), sell('csv:ab:1', -10, 106, 100), sell('csv:c:1', -3, 90, 7, '2026-03-02T16:00:00')]),
+    ['a', 'b', 'csv:c:1'],
+  );
+  assert.equal(gap(run({ trades: [sell('a', -4, 100, 40), sell('b', -6, 110, 60), sell('csv:ab:1', -10, 106, 100)] }), 'tradesToCheck'), undefined);
+  // A clock set to another zone is no second trade
+  assert.deepEqual(ids([sell('a', -1, 100, 10), sell('csv:a:1', -1, 100, 10, '2026-03-02T15:00:00')]), ['a']);
+});
+
+test('what can’t be decided between a file and the connection is shown to check', () => {
+  for (const trades of [
+    // Same figures, another time, nothing to tell them apart
+    [sell('a', -1, 100, 10), sell('csv:a:1', -1, 100, 10, '2026-03-02T10:20:00')],
+    // Same trade by its figures, but the two results differ
+    [sell('a', -1, 100, 1000), sell('csv:a:1', -1, 100, 500)],
+    // The file's total may hold the connection's part
+    [sell('a', -4, 100, 40), sell('csv:a:1', -10, 106, 100)],
+  ]) {
+    const f = run({ trades });
+    assert.equal(f.results.length, 1);
+    assert.deepEqual(gap(f, 'tradesToCheck')?.items, [{ broker: 'ibkr', holding: 'ibkr:1', on: '2026-03-02' }]);
+    assert.equal(f.cass.certainty, 'unknown');
+  }
+});
+
+test('a sale the connection cancelled leaves nothing, with a copy of it in the file', () => {
+  const trades = [sell('x', -10, 100, 50), sell('x:cancel', 10, 100, -50), sell('csv:x:1', -10, 100, 50)];
+  assert.deepEqual(run({ trades }).results, []);
+  // One execution of a summed row cancelled: the other one stays
+  const parts = [sell('a', -4, 100, 40), sell('b', -6, 110, 60), sell('b:cancel', 6, 110, -60), sell('csv:ab:1', -10, 106, 100)];
+  assert.deepEqual(run({ trades: parts }).results.map((r) => r.amount), [40]);
+});

@@ -96,6 +96,10 @@ export function describeGap(gap: TaxGap): string {
       return 'The US kept more than 10% of a dividend. Only 10% counts. Your broker can correct this.';
     case 'carriedUnchecked':
       return `The app couldn’t check whether earlier losses were already used in ${gap.years.join(', ')}.`;
+    case 'tradesToCheck': {
+      const days = [...new Set(gap.items.map((i) => longDate(i.on)))];
+      return `Your statement and your connection list trades differently on ${days.slice(0, 3).join(', ')}${days.length > 3 ? ` and ${days.length - 3} more days` : ''}. They may be counted twice or left out. Check them with your broker.`;
+    }
     case 'carriedAndCass':
       return `It isn’t settled whether earlier losses also lower CASS. If they do, it would be ${lei(gap.contribution)}.`;
   }
@@ -125,7 +129,7 @@ export function splitGaps(year: KnownYear) {
 export function taxStatus(year: KnownYear): 'estimate' | 'atLeast' | 'check' | 'unknown' {
   if (year.cass.certainty === 'unknown') return 'unknown';
   const codes = new Set(splitGaps(year).toCheck.map((gap) => gap.code));
-  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'treatyUnknown'] as const;
+  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'treatyUnknown', 'tradesToCheck'] as const;
   if (either.some((code) => codes.has(code))) return 'check';
   return codes.has('etoroNoDividends') || year.leftOut.length ? 'atLeast' : 'estimate';
 }
