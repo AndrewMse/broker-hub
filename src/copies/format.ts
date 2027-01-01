@@ -34,13 +34,14 @@ const dateOrMoment: Check = (v) => validDay(v) ||
     Number.isFinite(Date.parse(v)));
 
 const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite });
+const form = oneOf('share', 'etf', 'cfd', 'option', 'crypto', 'bond', 'other');
 const option = shape({
   kind: oneOf('put', 'call'), strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
   expiry: validDay, multiplier: (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
 });
 const holding = shape({
   id: text, broker, code: nullable(text), isin: nullable(text), name: text,
-  form: oneOf('share', 'etf', 'cfd', 'option', 'crypto', 'bond', 'other'),
+  form,
   qty: finite, currency, lots: array(lot), moneyIn: nullable(finite), option: nullable(option),
   stated: nullable(shape({ price: finite, on: dateOrMoment })),
 });
@@ -49,7 +50,7 @@ const account = shape({
   cash: array(shape({ currency, amount: finite })), holdings: array(holding),
 });
 const trade = shape({
-  id: text, broker, holding: text, at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
+  id: text, broker, holding: text, form: nullable(form), at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
 });
 const dividend = shape({
