@@ -3,18 +3,22 @@ import { useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NotAvailableError } from '@/api/errors';
+import { useDataMode } from '@/api/mode';
 import { useBrokerAccounts, useMarkets } from '@/api/queries';
 import type { AssetClass, Broker, BrokerId, MarketRow } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { Icon } from '@/components/Icon';
 import { FormPill } from '@/components/Pill';
-import { ScreenHeader } from '@/components/ScreenHeader';
+import { SampleLabel } from '@/components/SampleLabel';
+import { StockTabs } from '@/components/stock/StockControls';
 import { Segmented } from '@/components/Segmented';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { percent, price } from '@/lib/format';
 import { color, font, radius, space } from '@/theme/tokens';
+import { Watchlist } from '@/watchlist/Watchlist';
+import type { ReactNode } from 'react';
 
 const classes: { id: AssetClass; label: string }[] = [
   { id: 'index', label: 'Indexes' },
@@ -30,6 +34,21 @@ type BrokerFilter = 'all' | BrokerId;
 
 export default function Markets() {
   const insets = useSafeAreaInsets();
+  const mode = useDataMode();
+  const [view, setView] = useState<'Sample markets' | 'Watchlist'>('Sample markets');
+  const top = (
+    <View style={{ gap: space.m }}>
+      <Text variant="title" accessibilityRole="header" style={{ paddingVertical: space.s }}>Markets</Text>
+      {mode === 'sample' && <StockTabs options={['Sample markets', 'Watchlist']} value={view} onChange={setView} />}
+    </View>
+  );
+  const paddingTop = insets.top + 8;
+  if (mode === 'finding') return <View style={{ paddingTop, paddingHorizontal: space.gutter }}>{top}<Loading /></View>;
+  if (mode === 'sample' && view === 'Sample markets') return <SampleMarkets top={top} paddingTop={paddingTop} />;
+  return <Watchlist top={top} paddingTop={paddingTop} />;
+}
+
+function SampleMarkets({ top, paddingTop }: { top: ReactNode; paddingTop: number }) {
   const markets = useMarkets();
   const accounts = useBrokerAccounts();
   const [assetClass, setAssetClass] = useState<AssetClass>('index');
@@ -55,11 +74,12 @@ export default function Markets() {
     <FlatList
       data={rows}
       keyExtractor={(r) => r.instrument.id}
-      contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: space.gutter, paddingBottom: 32, gap: space.m }}
+      contentContainerStyle={{ paddingTop, paddingHorizontal: space.gutter, paddingBottom: 32, gap: space.m }}
       keyboardDismissMode="on-drag"
       ListHeaderComponent={
         <View style={{ gap: space.l, marginBottom: space.xs }}>
-          <ScreenHeader title="Markets" />
+          {top}
+          <SampleLabel />
           {!(markets.error instanceof NotAvailableError) && (
             <View
             style={{
