@@ -1,0 +1,222 @@
+/** Changes to the saved account. Each function edits a fresh copy inside one transaction. Pure. */
+import { applyFill, fee, round4 } from './book.ts';
+import { amountText, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today } from './instruments.ts';
+import { closeKey, dataFor, termsFactor, type Market } from './market.ts';
+import { describeOrder, isExpired } from './rules.ts';
+import type { Fill, Instrument, Limits, NoticeCode, PracticeOrder, PracticeState, Problem, StockTerms } from './types.ts';
+
+export const startingCashRange = { min: 100, max: 100_000_000, usual: 100_000 };
+
+export const defaultLimits: Limits = {
+  on: true,
+  orderAmount: 25_000,
+  positionQty: 1_000,
+  dailyLoss: 5_000,
+  stockShare: 0.2,
+  invested: 1.5,
+  direction: 1,
+};
+
+export const emptyState = (startingCash = startingCashRange.usual): PracticeState => ({
+  version: 1,
+  startingCash,
+  cash: startingCash,
+  nextSeq: 1,
+  positions: [],
+  stocks: [],
+  orders: [],
+  fills: [],
+  splits: [],
+  rolls: [],
+  notes: [],
+  notices: [],
+  totals: [],
+  limits: { ...defaultLimits },
+  paused: false,
+});
+
+export const isLive = (o: PracticeOrder) => o.status === 'waiting' || o.status === 'pending';
+
+export function notice(state: PracticeState, now: Date, code: NoticeCode, symbol: string, message: string) {
+  state.notices.push({ id: `n${state.nextSeq++}`, at: now.toISOString(), code, symbol, message });
+  if (state.notices.length > 50) state.notices.splice(0, state.notices.length - 50);
+}
+
+export function termsFor(state: PracticeState, symbol: string, now: Date): StockTerms {
+  let terms = state.stocks.find((s) => s.symbol === symbol);
+  if (!terms) {
+    terms = { symbol, splitsThrough: today(now), checkedOn: today(now), frozen: null };
+    state.stocks.push(terms);
+  }
+  return terms;
+}
+
+/** Forgets the terms of stocks with nothing held and nothing waiting, so a later purchase starts afresh. */
+export function tidy(state: PracticeState) {
+  state.stocks = state.stocks.filter(
+    (s) => state.positions.some((p) => p.instrument.symbol === s.symbol) || state.orders.some((o) => isLive(o) && o.instrument.symbol === s.symbol),
+  );
+}
+
+export function cancelOrder(state: PracticeState, order: PracticeOrder, why: Problem | null, now: Date) {
+  order.status = 'cancelled';
+  order.problem = why;
+  if (why) notice(state, now, 'cancelled', order.instrument.symbol, `Your order to ${describeOrder(order)} was cancelled. ${why.message}`);
+}
+
+export function cancelExpired(state: PracticeState, now: Date, except: string | null) {
+  for (const order of state.orders) {
+    const i = order.instrument;
+    if (isLive(order) && order.id !== except && i.kind === 'option' && isExpired(i.expiry, now)) {
+      cancelOrder(state, order, { code: 'expired', message: 'The option has expired.' }, now);
+    }
+  }
+}
+
+export const splitStrike = (strike: number, ratio: number) => Math.round((strike / ratio) * 1e6) / 1e6;
+
+export function splitInstrument(i: Instrument, ratio: number): Instrument {
+  return i.kind === 'option' ? { ...i, strike: splitStrike(i.strike, ratio) } : i;
+}
+
+function freeze(state: PracticeState, terms: StockTerms, date: string, ratio: number, now: Date, message: string, except: string | null) {
+  terms.frozen = { date, ratio };
+  for (const order of state.orders) {
+    if (isLive(order) && order.id !== except && order.instrument.symbol === terms.symbol) {
+      cancelOrder(state, order, { code: 'frozen', message }, now);
+    }
+  }
+  notice(state, now, 'frozen', terms.symbol, message);
+}
+
+/**
+ * Applies the stock's splits dated up to `upTo`. Whole ones change quantities, prices and strikes
+ * together; any other freezes the stock. True when something happened to the stock.
+ */
+export function syncSplits(state: PracticeState, market: Market, symbol: string, upTo: string, now: Date, except: string | null): boolean {
+  const terms = state.stocks.find((s) => s.symbol === symbol);
+  const data = dataFor(market, symbol);
+  if (!terms || !data || terms.frozen) return false;
+  const day = today(now);
+  // Yahoo's history goes back a year, so a longer gap can hide a split
+  if (daysBetween(terms.checkedOn, day) > 360 && state.positions.some((p) => p.instrument.symbol === symbol)) {
+    freeze(state, terms, day, 1, now, `${symbol} is frozen: it was too long to check for splits. Close it at the latest price to trade it again.`, except);
+    return true;
+  }
+  terms.checkedOn = day;
+  let changed = false;
+  const due = data.splits.filter((s) => s.date > terms.splitsThrough && s.date <= upTo && s.date <= day && s.ratio > 0 && s.ratio !== 1);
+  for (const { date, ratio } of due.sort((a, b) => (a.date < b.date ? -1 : 1))) {
+    changed = true;
+    if (!(Number.isInteger(ratio) && ratio > 1)) {
+      freeze(state, terms, date, ratio, now, `${symbol} split in a way that can’t be applied, so it is frozen. You can close it at the latest price.`, except);
+      break;
+    }
+    for (const p of state.positions) {
+      if (p.instrument.symbol !== symbol) continue;
+      p.instrument = splitInstrument(p.instrument, ratio);
+      p.qty *= ratio;
+      p.average /= ratio;
+    }
+    for (const order of state.orders) {
+      if (isLive(order) && order.id !== except && order.instrument.symbol === symbol) {
+        cancelOrder(state, order, { code: 'split', message: `${symbol} split, so its price and strikes changed.` }, now);
+      }
+    }
+    state.splits.push({ seq: state.nextSeq++, at: now.toISOString(), symbol, date, ratio });
+    terms.splitsThrough = date;
+    notice(state, now, 'split', symbol, `${symbol} split: one share became ${amountText(ratio)}. Your shares, contracts, average price and strikes were adjusted.`);
+  }
+  return changed;
+}
+
+export type NewFill = Omit<Fill, 'seq' | 'at' | 'realized'>;
+
+export function book(state: PracticeState, fill: NewFill, now: Date): Fill {
+  const key = keyOf(fill.instrument);
+  const at = state.positions.findIndex((p) => keyOf(p.instrument) === key);
+  const signed = fill.side === 'buy' ? fill.qty : -fill.qty;
+  const before = state.positions[at];
+  const next = applyFill(before?.qty ?? 0, before?.average ?? 0, signed, fill.price);
+  const multiplier = multiplierOf(fill.instrument);
+  if (next.qty === 0) {
+    if (at >= 0) state.positions.splice(at, 1);
+  } else if (before) {
+    before.qty = next.qty;
+    before.average = next.average;
+  } else {
+    state.positions.push({ instrument: fill.instrument, qty: next.qty, average: next.average });
+  }
+  state.cash += -signed * fill.price * multiplier - fill.fee;
+  const booked: Fill = { ...fill, seq: state.nextSeq++, at: now.toISOString(), realized: next.realized * multiplier };
+  state.fills.push(booked);
+  return booked;
+}
+
+/** An order filling now, at this price per share */
+export function fillOrder(state: PracticeState, order: PracticeOrder, price: number, now: Date) {
+  termsFor(state, order.instrument.symbol, now);
+  order.status = 'filled';
+  order.problem = null;
+  book(
+    state,
+    {
+      effectiveOn: today(now),
+      orderId: order.id,
+      link: order.id,
+      source: 'order',
+      instrument: order.instrument,
+      side: order.side,
+      qty: order.qty,
+      price: round4(price),
+      fee,
+    },
+    now,
+  );
+  const key = `trade:${order.id}`;
+  if (order.reason && !state.notes.some((n) => n.key === key)) state.notes.push({ key, reason: order.reason, note: '' });
+}
+
+/** The close for the option's own day, or its proven last session. Null: still waiting. */
+export function usableClose(market: Market, symbol: string, expiry: string) {
+  const found = market.closes.get(closeKey(symbol, expiry));
+  // A week covers the longest shutdown; anything older isn't that option's last session
+  if (!found || found.date > expiry || daysBetween(found.date, expiry) > 7 || !(found.close > 0)) return null;
+  return found;
+}
+
+/**
+ * Settles one expired option at the close of its last session. False when the close isn't known
+ * yet. Expiry skips the limits and the pause, and has no fee or slippage.
+ */
+export function settle(state: PracticeState, market: Market, key: string, now: Date): boolean {
+  const position = state.positions.find((p) => keyOf(p.instrument) === key);
+  if (!position || position.instrument.kind !== 'option') return true;
+  const i = position.instrument;
+  const data = dataFor(market, i.symbol);
+  const found = usableClose(market, i.symbol, i.expiry);
+  if (!data || !found) return false;
+  // Yahoo divides old closes by later splits: undo that to compare with the strike as it stands
+  const close = round4(found.close * termsFactor(state, data, i.symbol, now));
+  const qty = Math.abs(position.qty);
+  const short = position.qty < 0;
+  const past = (i.right === 'call' ? close - i.strike : i.strike - close) >= 0.01 - 1e-9;
+  const shares: Instrument = { kind: 'share', symbol: i.symbol };
+  const heldShares = state.positions.find((p) => keyOf(p.instrument) === i.symbol)?.qty ?? 0;
+  const assigned = short && past && (i.right === 'put' || heldShares >= 100 * qty - 1e-9);
+  const link = `${assigned ? 'assign' : 'expiry'}-${state.nextSeq}`;
+  const base = { effectiveOn: i.expiry, orderId: null, link, source: assigned ? ('assignment' as const) : ('expiry' as const), fee: 0 };
+  const name = instrumentName(i);
+
+  // Cash for what is past the strike: a held option, or a sold call without the shares behind it
+  const price = !assigned && (!short || past) ? round4(Math.max(0, i.right === 'call' ? close - i.strike : i.strike - close)) : 0;
+  book(state, { ...base, instrument: i, side: short ? 'buy' : 'sell', qty, price }, now);
+  if (assigned) {
+    const side = i.right === 'put' ? 'buy' : 'sell';
+    book(state, { ...base, instrument: shares, side, qty: 100 * qty, price: i.strike }, now);
+    notice(state, now, 'assigned', i.symbol, `${name} was assigned: you ${side === 'buy' ? 'bought' : 'sold'} ${quantityText(shares, 100 * qty)} at $${amountText(i.strike)}.`);
+  } else {
+    notice(state, now, 'expired', i.symbol, price > 0 ? `${name} expired and was settled in cash at $${amountText(price)} a share.` : `${name} expired worth nothing.`);
+  }
+  return true;
+}
