@@ -92,7 +92,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
   const list: StockExposure[] = [...stocks]
     .map(([id, s]) => {
       const gross = s.shares + s.cfd;
-      const total = gross + (s.options ?? 0);
+      const total = s.options === null ? null : gross + s.options;
       return {
         instrument: instrumentOf(id, s.parts),
         sector: unknown,
@@ -103,14 +103,14 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
         options: s.options,
         funds: 0,
         total,
-        share: net !== null && net > 0 ? total / net : null,
+        share: total !== null && net !== null && net > 0 ? total / net : null,
         gross,
         viaFunds: [],
       };
     })
-    .sort((a, b) => b.total - a.total);
+    .sort((a, b) => (b.total ?? b.gross) - (a.total ?? a.gross));
 
-  const equity = counted || !all.length ? list.reduce((s, x) => s + x.total, 0) + otherEquity : null;
+  const equity = counted || !all.length ? list.reduce((s, x) => s + (x.total ?? x.gross), 0) + otherEquity : null;
   const buckets = (m: Map<string, number>): ExposureBucket[] =>
     [...m]
       .filter(([, value]) => Math.abs(value) >= 0.005)

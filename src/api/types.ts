@@ -93,6 +93,8 @@ export interface Holding {
   quantity: number;
   unitLabel: string;
   valueBase: number | null;
+  /** Why the value isn't known */
+  missing?: 'price' | 'rate' | 'value';
   costBase: number | null;
   option?: OptionTerms;
 }
@@ -142,6 +144,8 @@ export interface BrokerAccount extends BrokerData {
   value: number | null;
   cash: number | null;
   valueBase: number | null;
+  /** Cash balances not counted because there's no exchange rate */
+  cashLeftOut?: number;
   holdingsCount: number;
   instrumentsOffered: number | null;
   onlyHere: number | null;
@@ -319,7 +323,8 @@ export interface StockExposure {
   /** Null when there is an option on this stock whose effect can't be estimated */
   options: number | null;
   funds: number;
-  total: number;
+  /** Null when a part of it can't be estimated */
+  total: number | null;
   /** Share of net liquidation value */
   share: number | null;
   /** Before options: shares + CFDs + funds */

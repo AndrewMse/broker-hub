@@ -188,9 +188,9 @@ function exposure(accounts: BookAccount[], base: Currency): Exposure {
       };
       if (h.form === 'cfd') s.cfd += value;
       else s.shares += value;
-      s.total += value;
+      s.total = s.total! + value;
       s.gross += value;
-      s.share = net ? s.total / net : null;
+      s.share = net ? s.total! / net : null;
       stocks.set(key, s);
       add(sector, s.sector, value);
       add(country, s.country, value);
@@ -201,8 +201,8 @@ function exposure(accounts: BookAccount[], base: Currency): Exposure {
     if (s) s.options = null;
   }
 
-  const list = [...stocks.values()].sort((a, b) => b.total - a.total);
-  const equity = list.reduce((s, x) => s + x.total, 0) + otherEquity;
+  const list = [...stocks.values()].sort((a, b) => b.total! - a.total!);
+  const equity = list.reduce((s, x) => s + x.total!, 0) + otherEquity;
   const buckets = (m: Map<string, number>): ExposureBucket[] =>
     [...m].map(([label, value]) => ({ label, value, share: equity ? value / equity : 0 })).sort((a, b) => b.value - a.value);
   return {

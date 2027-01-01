@@ -24,7 +24,7 @@ import { LoadError, Loading } from '@/components/States';
 import { SwitchTabs } from '@/components/SwitchTabs';
 import { TaxCard } from '@/components/tax/TaxCard';
 import { Text } from '@/components/Text';
-import { dataDate, money, moneyOrUnknown, optionLabel, percent, quantity } from '@/lib/format';
+import { missingValue, dataDate, money, moneyOrUnknown, optionLabel, percent, quantity } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
 import { buildOverview, type LeftOutItem, type OverviewBrokerCard, type OverviewTaxSection } from '@/logic/overview';
 import { color, flagPalette, radius, space } from '@/theme/tokens';
@@ -89,7 +89,7 @@ export default function Overview() {
 
   // What the total leaves out, the chart leaves out too
   const chartLeavesOut = view?.leftOutCount
-    ? 'Holdings without a price aren’t in the chart, just as they aren’t in the total.'
+    ? 'Holdings without a known value aren’t in the chart, just as they aren’t in the total.'
     : view?.cashLeftOutCount
       ? 'Cash without an exchange rate isn’t in the chart, just as it isn’t in the total.'
       : null;
@@ -137,7 +137,7 @@ export default function Overview() {
   const leftOutSummary = view
     ? [
         view.leftOutCount > 0 &&
-          (view.leftOutCount === 1 ? '1 holding without a price' : `${view.leftOutCount} holdings without a price`),
+          (view.leftOutCount === 1 ? '1 holding without a known value' : `${view.leftOutCount} holdings without a known value`),
         view.cashLeftOutCount > 0 &&
           (view.cashLeftOutCount === 1 ? '1 cash balance without an exchange rate' : `${view.cashLeftOutCount} cash balances without an exchange rate`),
       ]
@@ -667,9 +667,9 @@ function BrokerOverviewBlock({
             gap: 10,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: stacked ? 0 : 1, alignSelf: stacked ? 'stretch' : 'auto' }}>
             <BrokerDisc broker={broker} size={32} />
-            <View style={{ flexShrink: 1, gap: 2 }}>
+            <View style={{ flex: stacked ? 1 : undefined, flexShrink: 1, gap: 2 }}>
               <Text variant="body" weight="semibold">
                 {broker.name}
               </Text>
@@ -718,8 +718,8 @@ function BrokerOverviewBlock({
         {card.leftOut > 0 && (
           <Text variant="small" weight="regular" tone="loss">
             {card.leftOut === 1
-              ? '1 holding without a price isn’t in this subtotal.'
-              : `${card.leftOut} holdings without a price aren’t in this subtotal.`}
+              ? '1 holding without a known value isn’t in this subtotal.'
+              : `${card.leftOut} holdings without a known value aren’t in this subtotal.`}
           </Text>
         )}
       </View>
@@ -877,7 +877,7 @@ function LeftOutRow({ item, first }: { item: LeftOutItem; first: boolean }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${item.instrument.name} at ${item.broker.name}, ${qtyText}, no price`}
+      accessibilityLabel={`${item.instrument.name} at ${item.broker.name}, ${qtyText}, ${missingValue([h])}`}
       onPress={() => router.push({ pathname: '/instrument/[id]', params: { id: item.instrument.id } })}
       style={({ pressed }) => ({
         minHeight: 48,
@@ -890,11 +890,11 @@ function LeftOutRow({ item, first }: { item: LeftOutItem; first: boolean }) {
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <BrokerDisc broker={item.broker} size={22} />
-        <Text variant="secondary" weight="medium" style={{ flex: 1 }} numberOfLines={2}>
+        <Text variant="secondary" weight="medium" style={{ flex: 1 }}>
           {item.instrument.name}
         </Text>
         <Text variant="small" tone="loss">
-          No price
+          {missingValue([h])}
         </Text>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingLeft: 30 }}>

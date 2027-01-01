@@ -1,4 +1,4 @@
-import type { Currency, Form } from '@/api/types';
+import type { Currency, Form, Holding } from '@/api/types';
 
 /** Real holdings can be in a currency that isn't one of the display ones. */
 type AnyCurrency = Currency | (string & {});
@@ -13,7 +13,7 @@ const moneyCache = new Map<string, Intl.NumberFormat>();
 
 export function money(value: number, currency: AnyCurrency, opts: { decimals?: number; sign?: boolean } = {}) {
   const decimals = opts.decimals ?? (Math.abs(value) >= 100_000 ? 0 : 2);
-  const key = `${currency}:${decimals}:${opts.sign}`;
+  const key = `${currency}:${decimals}`;
   let f = moneyCache.get(key);
   if (!f) {
     f = new Intl.NumberFormat('en-US', {
@@ -21,12 +21,20 @@ export function money(value: number, currency: AnyCurrency, opts: { decimals?: n
       currency,
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
-      signDisplay: opts.sign ? 'exceptZero' : 'auto',
     });
     moneyCache.set(key, f);
   }
-  return f.format(value);
+  if (!opts.sign) return f.format(value);
+  // By hand: the phone's JavaScript ignores `signDisplay`
+  const rounded = Number(value.toFixed(decimals));
+  return rounded === 0 ? f.format(0) : `${rounded > 0 ? '+' : ''}${f.format(value)}`;
 }
+
+/** What stands in for a value that isn't known, and why. */
+export const missingValue = (holdings: Pick<Holding, 'missing'>[]) => {
+  const why = new Set(holdings.map((h) => h.missing ?? 'price'));
+  return why.size > 1 || why.has('value') ? 'Value unknown' : why.has('rate') ? 'No exchange rate' : 'No price';
+};
 
 export function percent(fraction: number, decimals = 1) {
   const v = (fraction * 100).toFixed(decimals);

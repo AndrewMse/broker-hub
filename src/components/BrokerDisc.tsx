@@ -18,7 +18,7 @@ export function BrokerDisc({ broker, size = 18, dimmed }: { broker: Broker; size
         borderColor: color.surface,
       }}
     >
-      <Text style={{ fontFamily: font.semibold, fontSize: size * 0.42, lineHeight: size * 0.5, color: dimmed ? color.inkMuted : '#fff' }}>
+      <Text allowFontScaling={false} style={{ fontFamily: font.semibold, fontSize: size * 0.42, lineHeight: size * 0.5, color: dimmed ? color.inkMuted : '#fff' }}>
         {broker.monogram}
       </Text>
     </View>
