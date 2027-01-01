@@ -170,17 +170,18 @@ export function exDates(instrumentId: string, from: string, to: string): string[
 }
 
 /**
- * Romanian tax parameters. Rates changed in the 2025 fiscal package; check them each year.
- * Minimum wage is the gross monthly figure the CASS thresholds are based on.
+ * Romanian tax parameters for the sample data: a copy of the figures in `src/tax/rules.ts`, which a test
+ * keeps the same. Minimum wage is the gross monthly figure on 1 January the CASS steps are based on.
  */
 export const roTax = {
-  capitalGains: 0.1,
-  dividends: { 2025: 0.1, 2026: 0.16 } as Record<number, number>,
+  capitalGains: { 2025: 0.1, 2026: 0.16, 2027: 0.16 } as Record<number, number>,
+  dividends: { 2025: 0.1, 2026: 0.16, 2027: 0.16 } as Record<number, number>,
   cass: 0.1,
   cassMultiples: [6, 12, 24],
-  minimumWageRon: { 2025: 4050, 2026: 4325 } as Record<number, number>,
-  /** Years a net loss can be carried forward */
-  lossCarryYears: 7,
+  minimumWageRon: { 2025: 4050, 2026: 4050, 2027: 4325 } as Record<number, number>,
+  /** Years a net loss can be carried forward, and the share of a year's net gain it can offset */
+  lossCarryYears: 5,
+  lossCarryShare: 0.7,
 };
 
 export const countryCurrency: Record<string, string> = {
