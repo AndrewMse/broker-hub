@@ -3,7 +3,7 @@ import type { Market } from '../book/market.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { valueOf } from '../book/value.ts';
 import { dayIn, lastSellDay, zoneOf } from './dates.ts';
-import { countryOf, kindOf } from './trades.ts';
+import { averagePrice, countryOf, kindOf, resultsOf } from './trades.ts';
 import { computeYear, leiRate, round2, type YearData } from './year.ts';
 
 /** "What if I close a losing position before the year ends?" at Interactive Brokers and eToro. Pure. */
@@ -19,8 +19,12 @@ export interface LosingPosition {
   /** Units or contracts held, negative when sold short */
   qty: number;
   currency: string;
-  /** What closing all of it would lose at today's price, on the average price paid, in lei. Positive. */
+  /** What closing `units` of it would lose at today's price, on the cost the tax year uses, in lei. Positive. */
   loss: number;
+  /** How much of it to close for that loss: all of it, unless a part alone loses more */
+  units: number;
+  /** "average": the average price paid. "broker": the broker's oldest purchases first, as the history isn't whole. */
+  basis: 'average' | 'broker';
   /** The last day a sale still counts for this year */
   lastDay: string;
   /** Calls you sold that would be left without the shares: buy them back first */
@@ -36,7 +40,11 @@ export type Excluded =
   | 'crypto'
   | 'tooLate'
   /** Something about this country's year isn't known, so nothing is suggested */
-  | 'unknownFigures';
+  | 'unknownFigures'
+  /** The broker shows a loss, but on the average price the tax uses it would be a gain */
+  | 'notALoss'
+  /** Closing it wouldn't lower this year's tax or CASS */
+  | 'savesNothing';
 
 export interface Outcome {
   taxDue: number;
@@ -78,6 +86,10 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
   const base = computeYear(data);
   if (!base) return null;
 
+  const lowers = (f: RealTaxFigures) =>
+    f.totals.taxDue <= base.totals.taxDue && f.cass.contribution <= base.cass.contribution &&
+    f.totals.taxDue + f.cass.contribution < base.totals.taxDue + base.cass.contribution;
+
   // Countries whose gain isn't fully known. "*": all of them.
   const blocked = new Set<string>();
   for (const r of base.results) {
@@ -88,7 +100,13 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
   }
   if (base.gaps.some((g) => g.code === 'coverage' && (g.status === 'part' || g.status === 'none'))) blocked.add('*');
 
+  // Things a statement and the connection list differently, and the countries their sales count in
+  const unsure = new Set(base.gaps.flatMap((g) => (g.code === 'tradesToCheck' ? g.items.map((i) => i.holding) : [])));
+  if (unsure.size) for (const r of resultsOf(data.trades, data.accounts, data.rule, data.inputs)) if (unsure.has(r.holding)) blocked.add(r.country);
+
   const positions: LosingPosition[] = [];
+  /** For each position, the result in lei of closing `n` units today, and where that result bends */
+  const closing = new Map<string, { lei: (n: number) => number; steps: number[] }>();
   const excluded: CloseLoss['excluded'] = [];
   const calls = data.accounts.flatMap((a) => a.holdings).filter((h) => h.option?.kind === 'call' && h.qty < 0);
   for (const account of data.accounts as BookAccount[]) {
@@ -101,18 +119,40 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
       if (!h.qty || (h.option && h.option.expiry < today)) continue;
       const multiplier = h.option?.multiplier ?? 1;
       const { price } = valueOf(account, h, market);
-      const covered = h.lots.length > 0 && Math.abs(h.lots.reduce((s, l) => s + l.qty, 0) - h.qty) <= 1e-6 * Math.max(1, Math.abs(h.qty));
       if (price === null) {
         skip('unknownPrice');
         continue;
       }
-      if (!covered) {
+      const size = Math.abs(h.qty);
+      const side = Math.sign(h.qty);
+      const covered = h.lots.length > 0 && Math.abs(h.lots.reduce((s, l) => s + l.qty, 0) - h.qty) <= 1e-6 * Math.max(1, size);
+      const kind = kindOf({ broker: h.broker, holding: h.id } as YearData['trades'][number], data.accounts, data.inputs);
+      // The cost the tax year would use: the average when the history is whole, else the broker's lots
+      const average = kind ? averagePrice(data.trades, data.accounts, data.inputs, h) : null;
+      if (average === null && !covered) {
         skip('unknownCost');
         continue;
       }
-      const result = (h.qty * price - h.lots.reduce((s, l) => s + l.qty * l.price, 0)) * multiplier;
-      if (result >= 0) continue;
-      const kind = kindOf({ broker: h.broker, holding: h.id } as YearData['trades'][number], data.accounts, data.inputs);
+      // Oldest first, as the broker counts a part sale
+      const lots = [...h.lots].sort((a, b) => (a.boughtOn ?? '').localeCompare(b.boughtOn ?? ''));
+      const costOf = (n: number) => {
+        if (average !== null) return average * n;
+        let left = n;
+        return lots.reduce((cost, l) => {
+          const take = Math.min(left, Math.abs(l.qty));
+          left -= take;
+          return cost + take * l.price;
+        }, 0);
+      };
+      const result = (n: number) => side * (n * price - costOf(n)) * multiplier;
+      let sum = 0;
+      const steps = average !== null ? [size] : lots.map((l, i) => (i === lots.length - 1 ? size : Math.min(size, (sum += Math.abs(l.qty)))));
+      const units = steps.reduce((best, n) => (result(n) <= result(best) ? n : best), steps[0]);
+      if (!(result(units) < -1e-9)) {
+        // A holding in profit isn't listed, unless the broker makes it look like a loss
+        if (covered && side * (h.qty * side * price - h.lots.reduce((s, l) => s + Math.abs(l.qty) * l.price, 0)) < 0) skip('notALoss');
+        continue;
+      }
       if (!kind) {
         skip('unknownKind');
         continue;
@@ -123,14 +163,23 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
       }
       const rate = leiRate(data, h.currency, data.year);
       const country = countryFor(h, kind, data);
-      const lastDay = kind === 'share' && h.qty > 0 ? lastSellDay(data.year, h.currency) : `${data.year}-12-31`;
+      // A fund sold later may only count next year, which isn't settled
+      const lastDay = (kind === 'share' || kind === 'fund') && h.qty > 0 ? lastSellDay(data.year, h.currency) : `${data.year}-12-31`;
       if (rate === null) skip('noRate');
       else if (country === '?') skip('unknownCountry');
       else if (today > lastDay || today.slice(0, 4) !== String(data.year)) skip('tooLate');
-      else if (blocked.has('*') || blocked.has(country)) skip('unknownFigures');
+      else if (blocked.has('*') || blocked.has(country) || unsure.has(h.id)) skip('unknownFigures');
       else {
+        const lei = (n: number) => round2(result(n) * rate);
+        // The same year worked out with the sale and without it
+        if (!lowers(computeYear({ ...data, extra: [{ country, lei: lei(units) }] })!)) {
+          skip('savesNothing');
+          continue;
+        }
+        closing.set(key, { lei, steps: steps.filter((n) => n <= units) });
         const uncoversCalls = h.qty > 0 && !h.option && h.code !== null && calls.some((c) => c.broker === h.broker && c.code === h.code);
-        positions.push({ key, broker: h.broker, holding: h.id, name: h.name, code: h.code, kind, country, qty: h.qty, currency: h.currency, loss: round2(-result * rate), lastDay, uncoversCalls });
+        const basis = average !== null ? ('average' as const) : ('broker' as const);
+        positions.push({ key, broker: h.broker, holding: h.id, name: h.name, code: h.code, kind, country, qty: h.qty, currency: h.currency, loss: -lei(units), units, basis, lastDay, uncoversCalls });
       }
     }
   }
@@ -142,12 +191,23 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
   for (const p of positions) {
     const need = left.get(p.country) ?? 0;
     if (need <= 0) continue;
-    const units = Math.abs(p.qty);
-    const each = p.loss / units;
-    // Whole units, unless only a fraction is held
-    const n = Math.min(units, Math.ceil(need / each - 1e-9));
+    const { lei, steps } = closing.get(p.key)!;
+    // Between two steps the loss grows evenly, so the amount that is enough can be worked out
+    let from = 0;
+    let lost = 0;
+    let n = p.units;
+    for (const to of steps) {
+      const total = -lei(to);
+      if (total >= need) {
+        // Whole units, unless only a fraction is held
+        n = Math.min(to, Math.ceil(from + ((need - lost) * (to - from)) / (total - lost) - 1e-9));
+        break;
+      }
+      from = to;
+      lost = total;
+    }
     toZero[p.key] = n;
-    left.set(p.country, need - n * each);
+    left.set(p.country, need + lei(n));
   }
 
   const chosen: Record<string, number> = {};
@@ -155,7 +215,7 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
     const n = Math.min(Math.max(0, picks[p.key] || 0), Math.abs(p.qty));
     if (!n) return [];
     chosen[p.key] = n;
-    return [{ country: p.country, lei: -round2((p.loss * n) / Math.abs(p.qty)) }];
+    return [{ country: p.country, lei: closing.get(p.key)!.lei(n) }];
   });
   const then = computeYear({ ...data, extra })!;
   const before = outcome(base);
