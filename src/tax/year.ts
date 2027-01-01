@@ -44,7 +44,7 @@ export function leiRate(data: Pick<YearData, 'inputs' | 'rate'>, currency: strin
 const emptyDividends = (): RealTaxDividends => ({ gross: 0, withheld: 0, tax: 0, credit: 0, due: 0, treatyRate: null });
 const emptyCountry = (country: string): RealTaxCountry => ({
   country, gains: 0, losses: 0, net: 0, options: 0, sales: 0, unknown: 0,
-  carriedUsed: 0, taxable: 0, tax: 0, newLoss: 0, lossLeft: 0, dividends: emptyDividends(),
+  carriedUsed: 0, taxable: 0, tax: 0, newLoss: 0, lossLeft: 0, dividends: emptyDividends(), carryUnknown: false,
 });
 
 /** Net gain of one country in a year, for working out how much of an old loss it used up */
@@ -59,6 +59,8 @@ function netOf(results: Result[], data: YearData, year: number, country: string)
 function carry(data: YearData, results: Result[], netNow: Map<string, number>) {
   const carried: CarriedLoss[] = [];
   const unchecked = new Set<number>();
+  const unknownYears = new Set<number>();
+  const unknownIn = new Set<string>();
   const byCountry = new Map<string, TaxInputs['losses']>();
   for (const l of data.inputs.losses) {
     const from = l.leftAtStartOf ?? l.year + 1;
@@ -69,11 +71,28 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>) {
   for (const [country, list] of byCountry) {
     const vintages = list
       .sort((a, b) => a.year - b.year)
-      .map((l) => ({ loss: l, from: l.leftAtStartOf ?? l.year + 1, left: l.amount, before: 0, now: 0 }));
+      .map((l) => ({ loss: l, from: l.leftAtStartOf ?? l.year + 1, left: l.amount, before: 0, now: 0, unknown: false }));
     for (let year = Math.min(...vintages.map((v) => v.from)); year <= data.year; year++) {
       const rules = rulesFor(year);
       const usable = vintages.filter((v) => v.from <= year && year - v.loss.year <= (rules ?? rulesFor(data.year)!).lossCarry.years && v.left > 0);
       if (!usable.length) continue;
+      // A sale that can't be turned into lei, or placed in a country, may or may not have used the loss
+      const doubtful =
+        year < data.year &&
+        results.some(
+          (r) =>
+            r.countYear === year && r.kind !== 'crypto' && (r.country === country || r.country === '?') &&
+            (r.amount === null || r.country === '?' || leiRate(data, r.currency, year) === null),
+        );
+      if (doubtful) {
+        unknownYears.add(year);
+        unknownIn.add(country);
+        for (const v of vintages) {
+          if (v.left > 0) v.unknown = true;
+          v.left = 0;
+        }
+        break;
+      }
       const known = year === data.year || results.some((r) => r.countYear === year && r.amount !== null);
       if (!rules || !known) {
         unchecked.add(year);
@@ -98,10 +117,15 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>) {
         usedNow: v.now,
         left: v.left,
         lastYear: v.loss.year + rulesFor(data.year)!.lossCarry.years,
+        ...(v.unknown && { unknown: true }),
       });
     }
   }
-  return { carried: carried.sort((a, b) => a.lossYear - b.lossYear || a.country.localeCompare(b.country)), unchecked: [...unchecked].sort() };
+  return {
+    carried: carried.sort((a, b) => a.lossYear - b.lossYear || a.country.localeCompare(b.country)),
+    unchecked: [...unchecked].sort(),
+    unknown: unknownIn.size ? { code: 'carriedUnknown' as const, years: [...unknownYears].sort(), countries: [...unknownIn].sort() } : null,
+  };
 }
 
 interface Span {
@@ -242,14 +266,15 @@ export function computeYear(data: YearData): RealTaxFigures | null {
 
   for (const c of countries.values()) c.net = round2(c.gains - c.losses);
   const netNow = new Map([...countries.values()].map((c) => [c.country, c.net]));
-  const { carried, unchecked } = carry(data, all, netNow);
+  const { carried, unchecked, unknown: carryGap } = carry(data, all, netNow);
 
   const treatyUnknown: string[] = [];
   let usOver = false;
-  for (const code of new Set(carried.filter((l) => l.left > 0 || l.usedNow > 0).map((l) => l.country))) country(code);
+  for (const code of new Set(carried.filter((l) => l.left > 0 || l.usedNow > 0 || l.unknown).map((l) => l.country))) country(code);
   for (const c of countries.values()) {
     const own = carried.filter((l) => l.country === c.country);
     c.carriedUsed = round2(own.reduce((s, l) => s + l.usedNow, 0));
+    c.carryUnknown = own.some((l) => l.unknown);
     if (c.country === '?') {
       // Not known to be the same country, so no loss is set against a gain
       c.taxable = c.gains;
@@ -330,6 +355,7 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   if (other === null) gaps.push({ code: 'otherIncomeNotTyped' });
   if (treatyUnknown.length) gaps.push({ code: 'treatyUnknown', countries: treatyUnknown.sort() });
   if (usOver) gaps.push({ code: 'usOverWithheld' });
+  if (carryGap) gaps.push(carryGap);
   if (unchecked.length) gaps.push({ code: 'carriedUnchecked', years: unchecked });
   if (rules.secondary) gaps.push({ code: 'secondarySources' });
   if (unsure.length) gaps.push({ code: 'tradesToCheck', items: unsure });

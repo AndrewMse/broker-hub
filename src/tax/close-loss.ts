@@ -72,7 +72,11 @@ export interface CloseLoss {
   unusedLoss: number;
 }
 
-const outcome = (f: RealTaxFigures): Outcome => ({ taxDue: f.totals.taxDue, cass: f.cass.contribution, certainty: f.cass.certainty });
+const outcome = (f: RealTaxFigures): Outcome => ({
+  taxDue: f.totals.taxDue,
+  cass: f.cass.contribution,
+  certainty: f.countries.some((c) => c.carryUnknown) ? 'unknown' : f.cass.certainty,
+});
 
 function countryFor(h: BookHolding, kind: TaxKind, data: YearData) {
   const sameStock = data.accounts.flatMap((a) => a.holdings).find((o) => h.option && h.code && o.code === h.code && o.isin);
@@ -98,6 +102,7 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
     // It could be crypto, whose gain a share loss can't reduce
     if (r.kind === null && r.broker === 'etoro') blocked.add(r.country);
   }
+  for (const c of base.countries) if (c.carryUnknown) blocked.add(c.country);
   if (base.gaps.some((g) => g.code === 'coverage' && (g.status === 'part' || g.status === 'none'))) blocked.add('*');
 
   // Things a statement and the connection list differently, and the countries their sales count in

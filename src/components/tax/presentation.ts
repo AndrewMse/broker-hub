@@ -104,6 +104,8 @@ export function describeGap(gap: TaxGap): string {
       const days = [...new Set(gap.items.map((i) => longDate(i.on)))];
       return `Your statement and your connection list trades differently on ${days.slice(0, 3).join(', ')}${days.length > 3 ? ` and ${days.length - 3} more days` : ''}. They may be counted twice or left out. Check them with your broker.`;
     }
+    case 'carriedUnknown':
+      return `What’s left of your earlier losses in ${gap.countries.map(countryName).join(', ')} isn’t known, because a sale in ${gap.years.join(', ')} has no result, country or exchange rate. The tax is worked out without them, so it could be lower. Fill in what’s missing, or enter what was left of the loss after that year.`;
     case 'carriedAndCass':
       return `It isn’t settled whether earlier losses also lower CASS. If they do, it would be ${lei(gap.contribution)}.`;
   }
@@ -133,7 +135,7 @@ export function splitGaps(year: KnownYear) {
 export function taxStatus(year: KnownYear): 'estimate' | 'atLeast' | 'check' | 'unknown' {
   if (year.cass.certainty === 'unknown') return 'unknown';
   const codes = new Set(splitGaps(year).toCheck.map((gap) => gap.code));
-  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'treatyUnknown', 'tradesToCheck'] as const;
+  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck'] as const;
   if (either.some((code) => codes.has(code))) return 'check';
   return codes.has('etoroNoDividends') || year.leftOut.length ? 'atLeast' : 'estimate';
 }

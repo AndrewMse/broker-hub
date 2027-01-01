@@ -671,6 +671,8 @@ export interface RealTaxCountry {
   /** Still usable after this year, this year's loss included */
   lossLeft: number;
   dividends: RealTaxDividends;
+  /** How much of an earlier loss is left for this country isn't known */
+  carryUnknown: boolean;
 }
 
 export interface CarriedLoss {
@@ -683,6 +685,8 @@ export interface CarriedLoss {
   left: number;
   /** The last year it can be used */
   lastYear: number;
+  /** An earlier year's gains can't be worked out, so how much is left isn't known. `left` is then 0. */
+  unknown?: boolean;
 }
 
 export type TaxCertainty = 'estimate' | 'atLeast' | 'unknown';
@@ -732,6 +736,8 @@ export type TaxGap =
   | { code: 'treatyUnknown'; countries: string[] }
   /** The US kept clearly more than 10% */
   | { code: 'usOverWithheld' }
+  /** A gain of these years can't be worked out, so what is left of a loss isn't known. None of it is used. */
+  | { code: 'carriedUnknown'; years: number[]; countries: string[] }
   /** A typed loss may already have been used in these years, which the app has no trades for */
   | { code: 'carriedUnchecked'; years: number[] }
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */

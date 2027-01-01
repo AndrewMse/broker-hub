@@ -294,3 +294,19 @@ test('a file with unreadable rows never covers its dates', () => {
   const f = run({ accounts: [account({ source: 'typed' })], today: '2027-01-02', inputs: typed({ statements: damaged }) });
   assert.deepEqual([gap(f, 'coverage')?.status, gap(f, 'coverage')?.unreadable, f.cass.certainty], ['part', 3, 'unknown']);
 });
+
+test('a carried loss is not known when an earlier year’s gain can’t be worked out', () => {
+  const inputs = typed({ losses: [{ year: 2024, country: 'US', amount: 10000, leftAtStartOf: null }] });
+  const earlier = sale({ at: '2025-03-02', currency: 'USD', realized: 10000 });
+  const now = sale({ currency: 'RON', realized: 10000 });
+  const rate = (currency: string) => (currency === 'RON' ? 1 : 4);
+  assert.equal(run({ trades: [earlier, now], inputs, rate }).totals.gainsTax, 1600);
+  for (const [why, trades, rates] of [
+    ['no rate', [earlier, now], (_: string, year: number) => (year === 2025 ? null : 4)],
+    ['unknown result', [{ ...earlier, realized: null }, now], rate],
+  ] as const) {
+    const f = run({ trades: [...trades], inputs, rate: rates });
+    assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown, country(f, 'US').carryUnknown], [1600, true, true], why);
+    assert.deepEqual(gap(f, 'carriedUnknown'), { code: 'carriedUnknown', years: [2025], countries: ['US'] }, why);
+  }
+});

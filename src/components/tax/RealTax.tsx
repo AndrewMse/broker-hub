@@ -162,7 +162,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
                 ))}
               {edit && gap.code === 'etoroNoDividends' && <TaxAction label="Enter eToro dividends" onPress={() => edit('dividends')} />}
               {edit && gap.code === 'otherIncomeNotTyped' && <TaxAction label="Answer other income" onPress={() => edit('other')} />}
-              {edit && gap.code === 'carriedUnchecked' && <TaxAction label="Check your declared losses" onPress={() => edit('loss')} />}
+              {edit && (gap.code === 'carriedUnchecked' || gap.code === 'carriedUnknown') && <TaxAction label="Check your declared losses" onPress={() => edit('loss')} />}
               {edit && gap.code === 'coverage' && gap.broker === 'ibkr' && (
                 <TaxAction label="Add a statement" onPress={() => router.push('/tax/statement')} />
               )}
@@ -219,8 +219,10 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
         ))}
         {year.carried.map((loss) => (
           <Text key={`${loss.country}:${loss.lossYear}`} variant="secondary">
-            {countryName(loss.country)}, loss from {loss.lossYear}: {lei(loss.usedBefore)} used before {year.year}, {lei(loss.usedNow)} used in {year.year},{' '}
-            {lei(loss.left)} left, usable through {loss.lastYear}.
+            {countryName(loss.country)}, loss from {loss.lossYear}:{' '}
+            {loss.unknown
+              ? `how much is left isn’t known. Usable through ${loss.lastYear}.`
+              : `${lei(loss.usedBefore)} used before ${year.year}, ${lei(loss.usedNow)} used in ${year.year}, ${lei(loss.left)} left, usable through ${loss.lastYear}.`}
           </Text>
         ))}
         {crypto.sales > 0 && (
