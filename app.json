@@ -27,7 +27,13 @@
       "expo-status-bar",
       "expo-font",
       "expo-sqlite",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Broker Hub uses Face ID to unlock the app and show your figures."
+        }
+      ]
     ],
     "scheme": "brokerhub",
     "experiments": {
