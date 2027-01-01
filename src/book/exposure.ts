@@ -4,6 +4,7 @@ import { optionDelta } from './greeks.ts';
 import { groupKeys } from './groups.ts';
 import type { Market } from './market.ts';
 import { instrumentOf, portfolioOf, valueAccounts } from './portfolio.ts';
+import { oldShares } from './splits.ts';
 import type { BookAccount, BookHolding } from './types.ts';
 import { convert, type Valued } from './value.ts';
 
@@ -22,12 +23,14 @@ function closing(date: string) {
 }
 
 /** The shares an option position moves like, times the price: null without enough to go on. */
-function optionEffect(h: BookHolding, market: Market, now: Date): number | null {
+function optionEffect(account: BookAccount, h: BookHolding, market: Market, now: Date): number | null {
   const o = h.option!;
   const facts = h.code ? market.facts.get(h.code) : undefined;
   const years = (closing(o.expiry) - now.getTime()) / yearMs;
   if (!facts || facts.listing.currency !== h.currency || !facts.volatility1y || !(facts.price > 0) || !(o.strike > 0) || !(years > 0)) return null;
-  return optionDelta(o.kind, facts.price, o.strike, years, facts.volatility1y) * h.qty * o.multiplier * facts.price;
+  // The agreed price may still be from before a split
+  const spot = facts.price * oldShares(account, h, market.facts);
+  return optionDelta(o.kind, spot, o.strike, years, facts.volatility1y) * h.qty * o.multiplier * spot;
 }
 
 export function exposureOf(accounts: BookAccount[], base: Currency, market: Market, now: Date): Exposure {
@@ -55,7 +58,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
   for (const v of all) {
     const h = v.holding;
     if (h.option) {
-      const effect = convert(optionEffect(h, market, now), h.currency, market);
+      const effect = convert(optionEffect(accounts.find((a) => a.broker === h.broker)!, h, market, now), h.currency, market);
       const s = stock(v);
       if (effect === null) {
         s.options = null;
