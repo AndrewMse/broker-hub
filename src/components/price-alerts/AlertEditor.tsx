@@ -80,7 +80,7 @@ function Form({ code, alert, facts, currency, onDone }: { code: string; alert?: 
           ))}
         </View>
       )}
-      {typed.ok && confirmed?.forText === text.trim() && <Text variant="secondary">Read as {price(typed.value, currency)}.</Text>}
+      {typed.ok && text !== shown && confirmed?.forText === text.trim() && <Text variant="secondary">Read as {price(typed.value, currency)}.</Text>}
       {splitSince ? <Text variant="secondary">{code} has split its shares since you chose this price, so leaving it unchanged cancels the alert.</Text>
         : old ? <Text variant="secondary">
           {before ? 'This price is old, so a new price or direction can’t be saved yet.' : 'This price is old, so the alert won’t be compared until there is a newer one.'}
