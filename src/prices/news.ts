@@ -22,7 +22,9 @@ export function httpsArticle(value: unknown): value is string {
 export function readNews(value: unknown, code: string, now: number): Result<Story[]> {
   const rows = (value as { news?: unknown } | null)?.news;
   if (!Array.isArray(rows) || rows.length > 20) return { ok: false, problem: 'unreadable' };
-  const stories = rows.flatMap((row): Story[] => {
+  // Videos and the like are left out; only a story that can't be read counts against the answer
+  const wanted = rows.filter((row) => !row || typeof row !== 'object' || row.type === 'STORY' || typeof row.type !== 'string');
+  const stories = wanted.flatMap((row): Story[] => {
     if (!row || typeof row !== 'object' || row.type !== 'STORY') return [];
     const id = text(row.uuid, 100);
     const title = text(row.title, 500);
@@ -33,5 +35,5 @@ export function readNews(value: unknown, code: string, now: number): Result<Stor
         time < 946684800 || time * 1000 > now + 300_000) return [];
     return [{ id, code, title, source, url, at: new Date(time * 1000).toISOString() }];
   });
-  return stories.length || !rows.length ? { ok: true, value: stories } : { ok: false, problem: 'unreadable' };
+  return stories.length || !wanted.length ? { ok: true, value: stories } : { ok: false, problem: 'unreadable' };
 }

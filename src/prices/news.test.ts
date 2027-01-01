@@ -17,8 +17,22 @@ test('Yahoo search news sends only the listing code and keeps successful stocks'
   } });
   const result = await prices.news(['AAPL', 'MSFT', 'invalid code']);
   assert.ok(result.ok);
-  assert.equal(result.value.length, 2);
-  assert.equal(result.value[0].code, 'AAPL');
+  assert.equal(result.value.stories.length, 2);
+  assert.equal(result.value.stories[0].code, 'AAPL');
+  assert.deepEqual(result.value.failed, ['MSFT', 'invalid code']);
+});
+
+test('a stock with only videos, or nothing, has no stories rather than an unreadable answer', () => {
+  const video = { ...JSON.parse(fixture).news[0], type: 'VIDEO' };
+  assert.deepEqual(readNews({ news: [video] }, 'AAPL', now), { ok: true, value: [] });
+  assert.deepEqual(readNews({ news: [] }, 'TLV.RO', now), { ok: true, value: [] });
+  assert.deepEqual(readNews({ news: [null] }, 'AAPL', now), { ok: false, problem: 'unreadable' });
+  assert.deepEqual(readNews({}, 'AAPL', now), { ok: false, problem: 'unreadable' });
+});
+
+test('when every stock fails, the answer is the failure', async () => {
+  const prices = createPrices({ now: () => now, fetch: async () => { throw new Error('no network'); } });
+  assert.deepEqual(await prices.news(['AAPL', 'MSFT']), { ok: false, problem: 'offline' });
 });
 
 test('bad dates, unsafe links and missing fields are skipped, and entities are decoded', () => {

@@ -66,5 +66,6 @@ export interface Prices {
   closeOn(code: string, date: string): Promise<Result<{ date: string; close: number }>>;
   rate(from: string, to: string): Promise<Result<{ rate: number; at: string }>>;
   leiFor(currency: string, year: number): Promise<Result<{ average: number; from: string; to: string }>>;
-  news(codes: string[]): Promise<Result<Story[]>>;
+  /** Stocks whose stories couldn't be had are named in `failed`. When all of them fail, so does the answer. */
+  news(codes: string[]): Promise<Result<{ stories: Story[]; failed: string[] }>>;
 }

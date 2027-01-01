@@ -1,5 +1,5 @@
-import { askYahoo } from '../watchlist/requests.ts';
 import { maxNewsSize, readNews } from './news.ts';
+import { askYahoo } from './pace.ts';
 import { closeFrom, factsOf, majorCurrency, quoteOf, readChart, readSearch, inZone, unitsPerMajor, type Chart } from './parse.ts';
 import type { Prices, Problem, Result } from './types.ts';
 
@@ -144,15 +144,17 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
     },
 
     async news(requested) {
-      const answers = await Promise.all([...new Set(requested)].map(async (code) => {
+      const codesAsked = [...new Set(requested)];
+      const answers = await Promise.all(codesAsked.map(async (code) => {
         if (!codes.test(code)) return fail('notFound');
         const url = `${base}/v1/finance/search?q=${encodeURIComponent(code)}&quotesCount=0&newsCount=6`;
         const answer = await get(url, true);
         return answer.ok ? readNews(answer.value, code, now()) : answer;
       }));
-      const good = answers.filter((answer) => answer.ok);
+      const failed = codesAsked.filter((_, i) => !answers[i].ok);
       const failure = answers.find((answer) => !answer.ok);
-      return !good.length && failure ? failure : { ok: true, value: good.flatMap((answer) => answer.value) };
+      if (failure && failed.length === codesAsked.length) return failure;
+      return { ok: true, value: { stories: answers.flatMap((answer) => (answer.ok ? answer.value : [])), failed } };
     },
   };
 }
