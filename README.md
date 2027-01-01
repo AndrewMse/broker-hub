@@ -85,6 +85,17 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 | **Tax (Romania)** | An estimate per year and country: gains, losses carried forward, dividend tax after what was withheld abroad, and how close you are to each CASS step. A helper lists the figures for the yearly declaration (Declarația Unică). See [Tax](#tax). |
 | **Close a loss** | What selling a losing holding before the year ends would do to this year's tax. Only sales that lower your tax or CASS are listed. Nothing is sold. |
 | **Reminders** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
+| **App lock** | Off by default. Asks for Face ID, Touch ID or the phone's passcode when the app opens and after more than a minute away. See [App lock](#app-lock). |
+
+## App lock
+
+Turn it on in Settings. Turning it on or off needs the same check.
+
+- It locks when the app starts and after more than a minute in the background. A link opened while locked shows its screen after unlocking.
+- With the lock on or off, the app switcher shows a blank screen with the app's name.
+- If the phone's passcode is removed afterwards, the app stays locked until a passcode is set again. Nothing is deleted.
+- The choice stays on the phone and isn't part of a copy.
+- Expo Go can't use Face ID, so on an iPhone with Face ID it asks for the passcode. A development build is needed to use Face ID.
 
 ## Screenshots
 
@@ -157,7 +168,7 @@ src/
     tax/                  Declaration helper, typed-in figures, older statements
     close-loss.tsx        What closing a loss would change
     trade.tsx             Buy/sell preview sheet
-    settings.tsx          Display currency, tax country rule, alerts, copies
+    settings.tsx          Display currency, tax country rule, lock, alerts, copies
     connect/              Connecting Interactive Brokers and eToro
     account/[broker].tsx  Typing in an account
   api/
@@ -171,6 +182,7 @@ src/
   watchlist/              Stocks you follow, and the stock page's data
   news/                   Headlines for what you hold and follow
   price-alerts/           Saved alerts and the check that settles them
+  lock/                   The optional app lock and the cover for the app switcher
   find/, income/          Comparing options to sell, and what closed ones made
   whatif/, worth/         A fall or rise in prices, and what deserves a look
   practice/, journal/     The practice account, and notes on trades
