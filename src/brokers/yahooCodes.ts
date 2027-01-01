@@ -24,6 +24,9 @@ const ibkrSuffix: Record<string, { suffix: string; currencies: string[] }> = {
   TSE: { suffix: '.TO', currencies: ['CAD'] },
 };
 
+/** The currencies an exchange's shares trade in, null when it isn't known here */
+export const currenciesAt = (exchange: string): string[] | null => (us.includes(exchange) ? ['USD'] : (ibkrSuffix[exchange]?.currencies ?? null));
+
 export function yahooFromIbkr(symbol: string | null, exchange: string | null, currency: string): string | null {
   if (!symbol || !exchange) return null;
   // A share class is written "BRK B" at IBKR and "BRK-B" at Yahoo

@@ -1,5 +1,5 @@
 import type { BrokerId, DividendPair, RealTaxYear, TaxGap, TaxInputs, TaxKind, TradePair } from '../../api/types.ts';
-import type { BookData } from '../../book/types.ts';
+import type { BookData, BookDividend } from '../../book/types.ts';
 import { dayIn } from '../../tax/dates.ts';
 
 /** The words and choices of the tax screens. No figures are worked out here. */
@@ -72,6 +72,15 @@ export function entryLine(row: TradePair['rows'][number], currency: string) {
 export const dividendLine = (pair: DividendPair) =>
   `${figure(pair.gross)} ${pair.currency} on ${longDate(pair.on)}, listed as ${pair.names[0] || 'no name'} in your statement and ${pair.names[1] || 'no name'} in your connection.`;
 
+/** What a file changes about a saved dividend */
+export function correctionLine(before: BookDividend, after: BookDividend) {
+  const on = longDate(after.paidOn);
+  if (after.gross === before.gross && after.withheld === before.withheld) return `${on}: the file doesn’t agree with what’s saved. It will be shown to check.`;
+  const paid = after.gross === before.gross ? '' : `dividend ${figure(before.gross)} becomes ${figure(after.gross)} ${after.currency}`;
+  const tax = after.withheld === before.withheld ? '' : `tax withheld ${figure(before.withheld)} becomes ${figure(after.withheld)} ${after.currency}`;
+  return `${on}: ${[paid, tax].filter(Boolean).join(', ')}.${after.unsure ? ' It may be counted already, so it will be shown to check.' : ''}`;
+}
+
 export function describeGap(gap: TaxGap): string {
   switch (gap.code) {
     case 'xtbNotIncluded':
@@ -93,12 +102,33 @@ export function describeGap(gap: TaxGap): string {
         : '';
       if (gap.status === 'none') return `${broker}: no sales history for this year.`;
       if (gap.from === null) return `${broker}: it isn’t known which dates the sales history covers. Update the account, or add a statement.${lost}`;
+      if (gap.late) {
+        const year = Number(gap.late.to.slice(0, 4));
+        const days = gap.late.from === gap.late.to ? longDate(gap.late.to) : `${longDate(gap.late.from)} to ${longDate(gap.late.to)}`;
+        return `${broker}: shares sold in the last days of ${year} count in ${year + 1}, and the history doesn’t cover ${days}. Add the statement for ${year}.${lost}`;
+      }
       const span = `${longDate(gap.from!)} to ${longDate(gap.to!)}${gap.statement ? ', with a statement' : ''}`;
       const what = gap.status === 'whole' ? 'the whole year' : gap.status === 'soFar' ? 'the year so far' : 'only part of the year';
       return `${broker}: history covers ${what}, ${span}.${lost}`;
     }
-    case 'brokerFigures':
-      return `${sales(gap.count)} ${gap.count === 1 ? 'uses' : 'use'} the broker’s own gain or loss, because the full purchase history is missing. The tax office counts the average price paid.`;
+    case 'brokerFigures': {
+      const { count, assigned = 0, order = 0 } = gap;
+      const because = (n: number) => `${sales(n)} ${n === 1 ? 'uses' : 'use'} the broker’s own gain or loss, because`;
+      return [
+        ...(count > assigned + order ? [`${because(count - assigned - order)} the full purchase history is missing.`] : []),
+        ...(assigned ? [`${because(assigned)} the shares came from an option that can’t be matched to them.`] : []),
+        ...(order ? [`${because(order)} it isn’t known whether you bought or sold first that day.`] : []),
+        'The tax office counts the average price paid.',
+      ].join(' ');
+    }
+    case 'assignedAlone':
+      return `${gap.count === 1 ? 'An option' : `${gap.count} options`} ended in buying or selling shares, but those shares aren’t in the history. The money from ${gap.count === 1 ? 'it' : 'them'} isn’t counted. Add a statement for that year.`;
+    case 'assignedPremium':
+      return 'When an option ends in buying or selling shares, its money counts with the shares, in the year they’re sold. It isn’t settled whether it counts in the year you got it instead.';
+    case 'dividendsUnclear':
+      return `${gap.items.length === 1 ? 'A dividend has' : `${gap.items.length} dividends have`} a tax correction that doesn’t fit what’s saved: ${gap.items
+        .map((d) => `${longDate(d.on)}, ${figure(d.gross)} ${d.currency} with ${figure(d.withheld)} ${d.currency} tax withheld`)
+        .join('; ')}. Add the statement for the year it was paid in, and compare it with your broker’s.`;
     case 'unknownCountry':
       return `The country is unknown for ${gap.count === 1 ? '1 sale or dividend' : `${gap.count} sales or dividends`}.`;
     case 'unknownKind':
@@ -145,7 +175,8 @@ export function splitGaps(year: KnownYear) {
     if (gap.code === 'xtbNotIncluded' || gap.code === 'secondarySources' || gap.code === 'cassDividends') continue;
     // A currency with no average matters only when an amount was left out for it
     const fine =
-      (gap.code === 'coverage' && (gap.status === 'whole' || gap.status === 'soFar')) ||
+      (gap.code === 'coverage' && (gap.status === 'whole' || gap.status === 'soFar') && !gap.unreadable) ||
+      gap.code === 'assignedPremium' ||
       (gap.code === 'etoroNoDividends' && gap.typed) ||
       (gap.code === 'missingRate' && !year.leftOut.length);
     (fine ? covered : toCheck).push(gap);
@@ -160,7 +191,7 @@ export function splitGaps(year: KnownYear) {
 export function taxStatus(year: KnownYear): 'estimate' | 'atLeast' | 'check' | 'unknown' {
   if (year.cass.certainty === 'unknown') return 'unknown';
   const codes = new Set(splitGaps(year).toCheck.map((gap) => gap.code));
-  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck', 'dividendsToCheck'] as const;
+  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck', 'dividendsToCheck', 'coverage', 'assignedAlone', 'dividendsUnclear'] as const;
   if (either.some((code) => codes.has(code))) return 'check';
   return codes.has('etoroNoDividends') || year.leftOut.length ? 'atLeast' : 'estimate';
 }
@@ -218,6 +249,7 @@ export function unsettled(year: KnownYear) {
     `${ruleName[year.rule]} counts for gains. It isn’t settled which should.`,
     ...(year.leiRates.length ? [rateNote] : []),
     ...(cass ? [describeGap(cass)] : []),
+    ...year.gaps.filter((g) => g.code === 'assignedPremium').map(describeGap),
   ];
 }
 
