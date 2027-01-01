@@ -4,7 +4,7 @@ import { Section } from '@/components/Section';
 import { Stat, StatGrid } from '@/components/Stat';
 import { Text } from '@/components/Text';
 import type { RealIncome as Income } from '@/income/income';
-import { dataDate, money, price, shortDate } from '@/lib/format';
+import { dataDate, price, shortDate } from '@/lib/format';
 import { space } from '@/theme/tokens';
 import { AfterLines, Note, Notes, Row, signed, total } from './parts';
 
