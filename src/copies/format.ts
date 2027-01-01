@@ -60,9 +60,11 @@ const trade = shape({
   id: text, broker, holding: text, form: nullable(form), at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
 }, { name: text, option: tradeOption, how: oneOf('assigned', 'exercised', 'expired') });
+const reportDay: Check = (v) => v === '' || validDay(v);
+const paymentRow = shape({ gross: finite, withheld: finite, from: reportDay, to: reportDay }, { on: validDay });
 const dividend = shape({
   id: text, broker, holding: text, paidOn: validDay, gross: finite, withheld: finite, currency, country: nullable(text),
-}, { name: text });
+}, { name: text, rows: array(paymentRow), unsure: (v) => v === true });
 const dayTotal = shape({ day: validDay, currency, total: finite, changed: bool });
 const bookShape = shape({ accounts: array(account), trades: array(trade), dividends: array(dividend), totals: array(dayTotal) });
 const unique = <T>(items: T[], key: (item: T) => string) => new Set(items.map(key)).size === items.length;
