@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StockFacts } from '../prices/types.ts';
-import { estimate, payoff, pickStrike, roll, strikeFacts, strikes, supports } from './calculations.ts';
+import { estimate, payoff, pickStrike, roll, strikeFacts, strikes, supports, usable } from './calculations.ts';
 import { expiries } from './dates.ts';
 
 const now = new Date('2026-12-26T12:00:00Z');
@@ -75,4 +75,18 @@ test('roll counts the original sale only in break-even and preserves unknown amo
   assert.equal(roll('put', 2, 95, null, 6, 2).total, null);
   assert.equal(roll('put', 2, 95, 5, 6, null).effective, null);
   assert.equal(roll('put', 2, 95, 0, 0, 0).total, 0);
+});
+
+test('an estimate under one cent is said, and nothing is built on the floor', () => {
+  // A $50 put on a $100 stock with eight days left
+  const soon = '2027-01-08';
+  const at = new Date('2026-12-31T21:00:00Z');
+  const value = estimate(facts, 'put', 50, soon, at)!;
+  assert.equal(value.price, 0.01);
+  assert.equal(value.belowFloor, true);
+  assert.equal(usable(value), null);
+  assert.equal(usable(null), null);
+  const real = estimate(facts, 'put', 95, expiry, now)!;
+  assert.equal(real.belowFloor, false);
+  assert.equal(usable(real), real.price);
 });

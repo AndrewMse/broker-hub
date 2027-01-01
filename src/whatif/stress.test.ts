@@ -71,3 +71,46 @@ test('typed amounts', () => {
   assert.equal(moveFrom(100, true), null);
   assert.equal(moveFrom(0, false), null);
 });
+
+test('a broker price below what using the option would bring is out of date: not moved, and said', () => {
+  const call = option('c', 'call', 50, -1, { stated: { price: 10, on: '2026-12-29' } });
+  const list = [account([call], 10_000)];
+  const got = stressOf(list, 'USD', market, now, -0.1, null);
+  assert.equal(got.totalNow, 9000);
+  assert.equal(got.change, 0);
+  assert.equal(got.totalAfter, 9000);
+  assert.deepEqual(got.biggest, []);
+  // After the fall it would still cost 4,000 to close, and only 1,000 is counted
+  assert.deepEqual(got.still, [{ name: 'Acme call', why: 'stalePrice', short: { using: 4000, counted: 1000, currency: 'USD', sold: true } }]);
+  assert.equal(got.past[0].already, true);
+});
+
+test('an option left unmoved says when using it after the move would come to more', () => {
+  const put = option('p', 'put', 90, 1);
+  const noHistory: Market = { ...market, facts: new Map([['ACME', { ...facts, volatility1y: null } as StockFacts]]) };
+  const got = stressOf([account([put])], 'USD', noHistory, now, -0.2, null);
+  assert.deepEqual(got.still, [{ name: 'Acme put', why: 'noEstimate', short: { using: 1000, counted: 300, currency: 'USD', sold: false } }]);
+});
+
+test('a moved option is never worth less than using it then would bring', () => {
+  for (const move of [-0.9, -0.5, -0.1, 0.1, 0.5, 3]) {
+    for (const [kind, strike, qty] of [['put', 90, -1], ['call', 110, -1], ['put', 90, 1], ['call', 110, 1]] as const) {
+      const got = stressOf([account([option('o', kind, strike, qty)])], 'USD', market, now, move, null);
+      const after = (3 * 100 * qty) + got.change!;
+      const using = Math.max(0, kind === 'put' ? strike - 100 * (1 + move) : 100 * (1 + move) - strike) * 100;
+      assert.ok(after * Math.sign(qty) >= using - 1e-6, `${kind} ${qty} ${move}`);
+    }
+  }
+});
+
+test('from the New York close on the expiry day an option is expired, not assignable', () => {
+  const ending = option('a', 'call', 90, -1, { option: { kind: 'call', strike: 90, expiry: '2026-12-30', multiplier: 100 }, stated: { price: 12, on: '2026-12-29' } });
+  const later = option('b', 'call', 95, -1, { stated: { price: 12, on: '2026-12-29' } });
+  const list = [account([holding({ id: 's', form: 'share', qty: 100 }), ending, later])];
+  const open = stressOf(list, 'USD', market, new Date('2026-12-30T20:59:00Z'), 0.1, null);
+  assert.deepEqual(open.past.map((p) => p.key), ['ibkr:a', 'ibkr:b']);
+  const closed = stressOf(list, 'USD', market, new Date('2026-12-30T21:00:00Z'), 0.1, null);
+  // The expired call no longer holds on to the shares either
+  assert.deepEqual(closed.past.map((p) => [p.key, p.held]), [['ibkr:b', 100]]);
+  assert.deepEqual(closed.still, [{ name: 'Acme call', why: 'expired' }]);
+});

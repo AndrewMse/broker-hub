@@ -21,6 +21,9 @@ export function expiryMoment(expiry: string): Date {
   return new Date(inZone(summer / 1000, newYork).time === 16 * 3600 ? summer : summer + 60 * 60 * 1000);
 }
 
+/** From 16:00 in New York on the expiry date. A date that can't be read is never taken as passed. */
+export const hasExpired = (expiry: string, now: Date) => Number.isFinite(Date.parse(expiry)) && expiryMoment(expiry) <= now;
+
 /** Years until expiry; 0 from the moment it expires. */
 export const yearsLeft = (expiry: string, now: Date) => Math.max(0, (expiryMoment(expiry).getTime() - now.getTime()) / yearMs);
 
@@ -52,6 +55,8 @@ export interface OptionEstimate {
   /** Chance of ending past the strike, as a fraction */
   chance: number;
   years: number;
+  /** The estimate itself is under `lowestPrice`, and `price` is only that floor */
+  belowFloor: boolean;
 }
 
 /** Null when there isn't enough to go on. Never a guess. */
@@ -63,7 +68,7 @@ export function estimateOption({ right, strike, expiry, spot, volatility, now }:
   if (years <= 0) {
     const value = Math.max(0, call ? spot - strike : strike - spot);
     const past = value > 0 ? 1 : 0;
-    return { price: value, delta: call ? past : -past || 0, chance: past, years: 0 };
+    return { price: value, delta: call ? past : -past || 0, chance: past, years: 0, belowFloor: false };
   }
   if (volatility === null || !(volatility > 0) || !Number.isFinite(volatility)) return null;
   const spread = volatility * Math.sqrt(years);
@@ -75,5 +80,6 @@ export function estimateOption({ right, strike, expiry, spot, volatility, now }:
     delta: call ? normal(d1) : normal(d1) - 1,
     chance: call ? normal(d2) : normal(-d2),
     years,
+    belowFloor: value < lowestPrice,
   };
 }

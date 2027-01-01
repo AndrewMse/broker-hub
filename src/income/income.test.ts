@@ -49,7 +49,7 @@ test('assignment, expiry and rolls are read from what the broker says', () => {
 test('income by month counts results, and unknown months are not shown as 0', () => {
   const got = income();
   assert.deepEqual(got.months.map((m) => m.month)[0], '2026-02');
-  assert.deepEqual(got.months.find((m) => m.month === '2026-05'), { month: '2026-05', calls: 98, puts: 0, other: 0 });
+  assert.deepEqual(got.months.find((m) => m.month === '2026-05'), { month: '2026-05', calls: 98, puts: 0, other: 0, total: 98, partial: false });
   assert.equal(got.last12m, 297);
   assert.equal(got.thisMonth, 0);
 });
@@ -136,4 +136,36 @@ test('no history is unknown income, never 0', () => {
   const [stock] = income([], [shares(), open]).stocks;
   assert.equal(stock.income, null);
   assert.equal(stock.after!.after, null);
+});
+
+test('a period with no usable result is unknown, not 0', () => {
+  const euro = trade('9', '2026-12-01T10:00:00', 1, 0.5, { currency: 'EUR', realized: 60, option: { ...put, underlying: 'ibkr:9', code: 'EU.DE', symbol: 'EU' } });
+  const noRate = income([trades[0], euro]);
+  assert.deepEqual([noRate.thisMonth, noRate.thisYear, noRate.last12m], [null, null, null]);
+  assert.equal(noRate.months.at(-1)!.total, null);
+  // A month the history reaches with no trades is still 0
+  assert.equal(noRate.months.at(-2)!.total, 0);
+
+  // The sale that opened it is not a result
+  const closed = income([trade('a', '2026-12-01T10:00:00', -1, 2), trade('b', '2026-12-02T10:00:00', 1, 1, { realized: null })]);
+  assert.deepEqual([closed.thisMonth, closed.thisYear, closed.last12m], [null, null, null]);
+  assert.equal(closed.stocks[0].income, null);
+  assert.deepEqual(closed.partial, { thisMonth: false, thisYear: false, last12m: false });
+});
+
+test('some known and some unknown is the known part, marked partial', () => {
+  const got = income(trades.map((t) => (t.id === '7' ? { ...t, realized: null } : t)));
+  assert.deepEqual([got.thisYear, got.last12m, got.thisMonth], [98, 98, 0]);
+  assert.deepEqual(got.partial, { thisMonth: false, thisYear: true, last12m: true });
+  const june = got.months.find((m) => m.month === '2026-06')!;
+  assert.deepEqual([june.total, june.partial], [null, false]);
+  const both = income([...trades, trade('8', '2026-05-06T10:00:00', 1, 1, { realized: null })]);
+  const may = both.months.find((m) => m.month === '2026-05')!;
+  assert.deepEqual([may.total, may.partial], [98, true]);
+});
+
+test('a sold option past the New York close on its expiry day is no longer open', () => {
+  const open = shares({ id: 'ibkr:p', form: 'option', qty: -1, option: { kind: 'put', strike: 80, expiry: '2026-12-30', multiplier: 100 } });
+  assert.equal(income([], [open]).open.length, 1);
+  assert.equal(optionBook([ibkr([open])], [], new Date('2026-12-30T21:00:00Z')).stocks.length, 0);
 });

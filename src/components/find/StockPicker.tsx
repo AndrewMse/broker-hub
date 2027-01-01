@@ -32,7 +32,7 @@ export function StockPicker({ accounts, onPick }: { accounts: BookAccount[]; onP
         <Field label="Stock name or code" value={text} onChange={(value) => { setText(value); setSubmitted(''); }} />
         <Choices>
           {text.trim().length > 0 && <Choice onPress={() => setSubmitted(text.trim())}>Search Yahoo</Choice>}
-          {validCode(cleanCode(text)) && <Choice onPress={() => pick(cleanCode(text))}>Use code {cleanCode(text)}</Choice>}
+          {validCode(cleanCode(text)) && <Choice onPress={() => pick(cleanCode(text))}>Use {cleanCode(text)} as the code</Choice>}
         </Choices>
         {!!submitted && (
           search.isPending ? <Text>Searching…</Text> :

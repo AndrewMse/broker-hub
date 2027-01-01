@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { Panel } from '@/components/Section';
 import { Text } from '@/components/Text';
-import { amount, estimate, sharesPerContract, strikeFacts, strikes } from '@/find/calculations';
+import { amount, estimate, sharesPerContract, strikeFacts, strikes, usable } from '@/find/calculations';
 import type { Right } from '@/logic/options';
 import type { StockFacts } from '@/prices/types';
 import type { BookAccount } from '@/book/types';
-import { Choice, Choices, dollars, fraction, noHistory, NumberField, stack, useNumberField } from './Controls';
+import { Choice, Choices, dollars, fraction, nextToNothing, noHistory, nothing, NumberField, stack, useNumberField } from './Controls';
 import { Payoff } from './Payoff';
 
 export function Strikes({ facts, right, expiry, now, accounts }: {
@@ -25,17 +25,21 @@ export function Strikes({ facts, right, expiry, now, accounts }: {
       <Sale key={chosen ?? 'custom'} facts={facts} right={right} expiry={expiry} now={now} strike={chosen} sharesHeld={sharesHeld} />
       {list.map((strike) => {
         const value = estimate(facts, right, strike, expiry, now);
-        const details = value && strikeFacts(right, facts.price, strike, value.price);
+        const premium = usable(value);
+        const details = premium === null ? null : strikeFacts(right, facts.price, strike, premium);
         return (
           <Panel key={strike} style={{ paddingVertical: 12, gap: 4 }}>
             <Text weight="semibold">{dollars(strike)} agreed price</Text>
-            <Text>Estimate · {dollars(value?.price ?? null)} per share · {dollars(details?.income ?? null)} per contract</Text>
+            {value?.belowFloor
+              ? <Text>Estimate · {nothing} per share. {nextToNothing}</Text>
+              : <Text>{details ? `Estimate · ${dollars(premium)} per share · ${dollars(details.income)} per contract` : 'Estimate · Unknown'}</Text>}
             <Text>Chance of finishing {right === 'put' ? 'below' : 'above'} · {value ? fraction(value.chance) : 'Unknown'}</Text>
             <Text>{right === 'put' ? `Cash needed · ${dollars(amount(strike))}` : 'Shares needed · 100 per contract'}</Text>
-            <Text>{right === 'call' ? 'Break-even if shares cost today’s price' : 'Break-even'} · {dollars(details?.breakEven ?? null)}</Text>
-            <Text>Income as a share of {right === 'put' ? 'cash needed' : 'today’s share value'} · {details ? fraction(details.incomeShare) : 'Unknown'}</Text>
             {right === 'call' && <Text>Agreed price · {distance((strike - facts.price) / facts.price, 'above', 'below')} today</Text>}
-            <Text>Break-even · {details ? distance(details.cushion, 'below', 'above') + ' today' : 'Unknown'}</Text>
+            {!value?.belowFloor && <>
+              <Text>{right === 'call' ? 'Break-even if shares cost today’s price' : 'Break-even'} · {dollars(details?.breakEven ?? null)}{details ? `, ${distance(details.cushion, 'below', 'above')} today` : ''}</Text>
+              <Text>Income as a share of {right === 'put' ? 'cash needed' : 'today’s share value'} · {details ? fraction(details.incomeShare) : 'Unknown'}</Text>
+            </>}
           </Panel>
         );
       })}
@@ -57,7 +61,7 @@ function Sale({ facts, right, expiry, now, strike, sharesHeld }: {
   const [combined, setCombined] = useState(false);
   const k = agreed.empty ? strike : agreed.value;
   const value = k === null ? null : estimate(facts, right, k, expiry, now);
-  const premium = typedPrice.empty ? value?.price ?? null : typedPrice.value;
+  const premium = typedPrice.empty ? usable(value) : typedPrice.value;
   const units = contracts.value === null ? null : contracts.value * sharesPerContract;
   const details = k !== null && premium !== null ? strikeFacts(right, facts.price, k, premium) : null;
 
@@ -68,7 +72,9 @@ function Sale({ facts, right, expiry, now, strike, sharesHeld }: {
         <NumberField label="Agreed price per share from your broker" field={agreed}
           fallback={k === null ? 'Choose a price above or type your own.' : `Using ${dollars(k)}.`} />
         <NumberField label="Option price per share from your broker" field={typedPrice}
-          fallback={value ? `Estimate · ${dollars(value.price)} per share` : 'Estimate unknown.'} />
+          fallback={value?.belowFloor ? `Estimate · ${nothing} per share. ${nextToNothing}`
+            : value ? `Estimate · ${dollars(value.price)} per share`
+            : k === null ? 'Choose an agreed price first.' : 'Estimate unknown.'} />
         <NumberField label="Number of contracts" field={contracts} />
         {right === 'call' && <>
           {sharesHeld > 0 && <Text>Your saved accounts show {sharesHeld} shares. Check how many are free to use at your broker.</Text>}
@@ -83,6 +89,9 @@ function Sale({ facts, right, expiry, now, strike, sharesHeld }: {
         {k !== null && <Text>Estimated chance of finishing {right === 'put' ? 'below' : 'above'} · {value ? fraction(value.chance) : 'Unknown'}</Text>}
         {details && <Text>Income as a share of {right === 'put' ? 'cash needed' : 'today’s share value'} · {fraction(details.incomeShare)}</Text>}
       </Panel>
+      {k !== null && premium === null && <Text variant="secondary">
+        No result at expiry to show without an option price. Type one from your broker above.
+      </Text>}
       {k !== null && premium !== null && contracts.value !== null && (!combined || cost.value !== null) &&
         <Payoff right={right} strike={k} premium={premium} contracts={contracts.value} basis={combined ? cost.value : null} spot={facts.price} />}
     </View>

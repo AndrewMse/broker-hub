@@ -10,6 +10,8 @@ import { AfterLines, Note, Notes, Row, signed, total } from './parts';
 
 const monthName = (month: string) => new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
+const partial = 'Partial: only the known results';
+
 /** Option income from your own trades. */
 export function RealIncome({ income }: { income: Income }) {
   const c = income.currency;
@@ -27,9 +29,9 @@ export function RealIncome({ income }: { income: Income }) {
   return (
     <>
       <StatGrid>
-        <Stat label="This month" value={total(income.thisMonth, c)} />
-        <Stat label="This year" value={total(income.thisYear, c)} />
-        <Stat label="Last 12 months" value={total(income.last12m, c)} />
+        <Stat label="This month" value={total(income.thisMonth, c)} note={income.partial.thisMonth ? partial : undefined} />
+        <Stat label="This year" value={total(income.thisYear, c)} note={income.partial.thisYear ? partial : undefined} />
+        <Stat label="Last 12 months" value={total(income.last12m, c)} note={income.partial.last12m ? partial : undefined} />
       </StatGrid>
 
       <Notes
@@ -68,19 +70,17 @@ export function RealIncome({ income }: { income: Income }) {
 
       {income.months.length > 0 && (
         <Section title="By month">
-          {[...income.months].reverse().map((m, i) => {
-            const amount = m.calls + m.puts + m.other;
-            return (
-              <Row key={m.month} first={i === 0}>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: space.m }}>
-                  <Text variant="secondary">{monthName(m.month)}</Text>
-                  <Text variant="secondary" weight="medium" tone={amount > 0 ? 'gain' : amount < 0 ? 'loss' : 'ink'}>
-                    {signed(amount, c)}
-                  </Text>
-                </View>
-              </Row>
-            );
-          })}
+          {[...income.months].reverse().map((m, i) => (
+            <Row key={m.month} first={i === 0}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: space.m }}>
+                <Text variant="secondary">{monthName(m.month)}</Text>
+                <Text variant="secondary" weight="medium" tone={m.total === null || m.total === 0 ? 'ink' : m.total > 0 ? 'gain' : 'loss'}>
+                  {total(m.total, c)}
+                </Text>
+              </View>
+              {m.partial && <Note warn>{partial}</Note>}
+            </Row>
+          ))}
         </Section>
       )}
 

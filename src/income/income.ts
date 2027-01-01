@@ -1,6 +1,6 @@
 import type { BrokerId, Currency } from '../api/types.ts';
 import { calendarDay } from '../book/answers/option-dates.ts';
-import type { OptionBook, OptionStock } from './events.ts';
+import type { OptionBook, OptionEvent, OptionStock } from './events.ts';
 
 /**
  * Option income from closed options: by month and per stock, and what the shares cost after it. Pure.
@@ -13,6 +13,10 @@ export interface IncomeMonth {
   puts: number;
   /** Options whose kind isn't known */
   other: number;
+  /** The known results added up. Null when there were results and none of them can be used. */
+  total: number | null;
+  /** Some results of the month aren't in `total` */
+  partial: boolean;
 }
 
 export interface AfterOptions {
@@ -47,6 +51,8 @@ export interface RealIncome extends Pick<OptionBook, 'from' | 'asOf' | 'notes'> 
   thisMonth: number | null;
   thisYear: number | null;
   last12m: number | null;
+  /** Which of those figures leave out results that aren't known or have no rate */
+  partial: { thisMonth: boolean; thisYear: boolean; last12m: boolean };
   /** Oldest first, the months the history reaches, at most twelve */
   months: IncomeMonth[];
   /** Last twelve months in currencies there is no rate for: not in the figures above */
@@ -61,6 +67,8 @@ export interface RealIncome extends Pick<OptionBook, 'from' | 'asOf' | 'notes'> 
 }
 
 const sum = (values: number[]) => values.reduce((s, v) => s + v, 0);
+/** Opening a position gives no result yet */
+const isResult = (e: OptionEvent) => e.what !== 'sold' && e.what !== 'bought';
 
 export function afterOptions(s: OptionStock, allTied: boolean): AfterOptions | null {
   const held = s.shares;
@@ -104,9 +112,11 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
   const end = book.asOf === null || book.asOf.slice(0, 7) > thisMonth ? thisMonth : book.asOf.slice(0, 7);
   const months: IncomeMonth[] = [];
   for (let m = first; m <= thisMonth; m = monthsBefore(m, -1)) {
-    if (start !== null && m >= start && m <= end) months.push({ month: m, calls: 0, puts: 0, other: 0 });
+    if (start !== null && m >= start && m <= end) months.push({ month: m, calls: 0, puts: 0, other: 0, total: 0, partial: false });
   }
   const byMonth = new Map(months.map((m) => [m.month, m]));
+  // How many closed options each month could add up, and how many it couldn't
+  const counts = new Map(months.map((m) => [m.month, { known: 0, missing: 0 }]));
 
   const unconverted = new Map<string, number>();
   let unknownResults = 0;
@@ -115,21 +125,38 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
     for (const e of s.options) {
       const month = e.on.slice(0, 7);
       const line = byMonth.get(month);
+      const count = counts.get(month);
       if (e.result === null) {
         if (month >= first) unknownResults += 1;
+        if (count) count.missing += 1;
         continue;
       }
-      if (!line || e.result === 0) continue;
+      if (!line || !count || !isResult(e)) continue;
+      if (e.result === 0) {
+        count.known += 1;
+        continue;
+      }
       if (e.feeUnknown) feeUnknown = true;
       const rate = s.currency === currency ? 1 : rates.get(s.currency);
       if (rate === undefined) {
         unconverted.set(s.currency, (unconverted.get(s.currency) ?? 0) + e.result);
+        count.missing += 1;
         continue;
       }
+      count.known += 1;
       line[e.option?.kind === 'call' ? 'calls' : e.option?.kind === 'put' ? 'puts' : 'other'] += e.result * rate;
     }
   }
-  const total = (list: IncomeMonth[]) => (list.length ? sum(list.map((m) => m.calls + m.puts + m.other)) : null);
+  const period = (list: IncomeMonth[]) => {
+    const known = sum(list.map((m) => counts.get(m.month)!.known));
+    const missing = sum(list.map((m) => counts.get(m.month)!.missing));
+    const total = !list.length || (missing && !known) ? null : sum(list.map((m) => m.calls + m.puts + m.other));
+    return { total, partial: missing > 0 && known > 0 };
+  };
+  for (const m of months) Object.assign(m, period([m]));
+  const inMonth = period(months.filter((m) => m.month === thisMonth));
+  const inYear = period(months.filter((m) => m.month.startsWith(thisMonth.slice(0, 4))));
+  const in12m = period(months);
 
   return {
     kind: 'real',
@@ -137,9 +164,10 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
     from: book.from,
     asOf: book.asOf,
     notes: book.notes,
-    thisMonth: total(months.filter((m) => m.month === thisMonth)),
-    thisYear: total(months.filter((m) => m.month.startsWith(thisMonth.slice(0, 4)))),
-    last12m: total(months),
+    thisMonth: inMonth.total,
+    thisYear: inYear.total,
+    last12m: in12m.total,
+    partial: { thisMonth: inMonth.partial, thisYear: inYear.partial, last12m: in12m.partial },
     months,
     unconverted: [...unconverted].map(([c, amount]) => ({ currency: c, amount })),
     unknownResults,
@@ -149,13 +177,16 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
       .filter((s) => s.options.length || s.open.length)
       .map((s) => {
         const known = s.options.flatMap((e) => (e.result === null ? [] : [e.result]));
+        const unknownCount = s.options.length - known.length;
+        // Opening trades are no result: with only those beside an unknown one, there is no figure
+        const usable = known.length > 0 && (!unknownCount || s.options.some((e) => e.result !== null && isResult(e)));
         return {
           key: s.key,
           broker: s.broker,
           name: s.name,
           currency: s.currency,
-          income: known.length ? sum(known) : null,
-          unknownResults: s.options.length - known.length,
+          income: usable ? sum(known) : null,
+          unknownResults: unknownCount,
           feeUnknown: s.options.some((e) => e.feeUnknown && e.result !== 0),
           after: afterOptions(s, allTied(book, s.broker)),
         };

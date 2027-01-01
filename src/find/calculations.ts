@@ -26,6 +26,9 @@ export function estimate(facts: StockFacts, right: Right, strike: number, expiry
   return value && value.years > 0 ? value : null;
 }
 
+/** The estimate to work anything out from. Null when there is none, or it is only the one cent floor. */
+export const usable = (value: { price: number; belowFloor: boolean } | null) => (value && !value.belowFloor ? value.price : null);
+
 export function pickStrike(facts: StockFacts, right: Right, expiry: string, now: Date, most = 0.2) {
   const step = strikeStep(facts.price);
   const put = right === 'put';

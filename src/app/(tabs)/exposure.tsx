@@ -190,7 +190,7 @@ function StockRow({ s, currency, limit, real, incomplete }: { s: StockExposure; 
           {real && <Text variant="small" weight="regular" tone="inkMuted">{s.country.toLowerCase() === 'unknown' ? 'Country unknown' : s.country} · {s.instrument.currency || 'Currency unknown'}</Text>}
         </View>
         <View style={{ alignItems: 'flex-end', gap: 2 }}>
-          <Text variant="body">{money(s.total, currency, { decimals: 0 })}</Text>
+          <Text variant="body">{moneyOrUnknown(s.total, currency, { decimals: 0 })}</Text>
           <Text variant="small" tone={over ? 'loss' : 'inkMuted'}>
             {share === null ? unknown : `${(share * 100).toFixed(1)}%`}
           </Text>

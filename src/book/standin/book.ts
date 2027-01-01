@@ -22,6 +22,7 @@ export function standInAccounts(now: Date): BookAccount[] {
       broker: 'ibkr',
       source: 'connected',
       asOf: yesterday,
+      covered: [{ from: day(now, -366), to: yesterday }],
       cash: [
         { currency: 'EUR', amount: 1500 },
         { currency: 'USD', amount: 320 },
@@ -37,6 +38,7 @@ export function standInAccounts(now: Date): BookAccount[] {
       broker: 'etoro',
       source: 'connected',
       asOf: today,
+      covered: [{ from: day(now, -364), to: today }],
       cash: [{ currency: 'USD', amount: 410 }],
       holdings: [
         holding({ id: 'standin-etoro-aapl', broker: 'etoro', code: 'AAPL', isin: 'US0378331005', name: 'Apple', form: 'share', qty: 2.5, currency: 'USD', lots: [lot('2025-09-15', 2.5, 228)], stated: { price: 250.4, on: today } }),

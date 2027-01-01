@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { useBookAccounts } from '@/api/queries';
 import { StockButton } from '@/components/stock/StockControls';
 import { Text } from '@/components/Text';
-import { sameLine, strikeAlert, strikesFrom, type PriceAlert } from '@/price-alerts/model';
+import { covered, strikeAlert, strikesFrom, type PriceAlert } from '@/price-alerts/model';
 import { addAlerts, newAlertId } from '@/price-alerts/store';
 import { prices } from '@/prices';
 import { askYahoo } from '@/prices/pace';
@@ -20,7 +20,7 @@ export function StrikeAlerts({ alerts }: { alerts: PriceAlert[] }) {
   const accounts = useBookAccounts();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const missing = strikesFrom(accounts.data ?? [], today()).filter((strike) => !alerts.some((a) => sameLine(a, strike)));
+  const missing = strikesFrom(accounts.data ?? [], today()).filter((strike) => !covered(alerts, strike));
 
   async function add() {
     setBusy(true);

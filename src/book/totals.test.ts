@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Prices, Problem, Quote, StockFacts } from '../prices/types.ts';
+import { exposureOf } from './exposure.ts';
 import { brokerAccountsOf, portfolioOf } from './portfolio.ts';
 import { todaysTotals } from './totals.ts';
 import type { BookAccount, BookHolding } from './types.ts';
@@ -51,4 +52,30 @@ test('nothing known is unknown, never 0, and real zero cash is 0', async () => {
   const unknownBroker = brokerAccountsOf([{ ...unpriced, broker: 'ibkr', holdings: [{ ...unpriced.holdings[0], broker: 'ibkr' }] }, empty], 'USD', market, now);
   assert.equal(subtotalOf(unknownBroker), null);
   assert.equal(subtotalOf(brokerAccountsOf([empty], 'USD', market, now)), 0);
+});
+
+test('a missing exchange rate or split lookup saves nothing, but a code Yahoo doesn’t know doesn’t stop the chart', async () => {
+  const lei = { ...apple, id: 'l', code: null, currency: 'RON' };
+  assert.equal(await usd([typed([apple, lei])], { rate: 'notFound' }), undefined);
+  assert.equal(await usd([typed([apple], [{ currency: 'RON', amount: 5 }])], { rate: 'notFound' }), undefined);
+  assert.equal(await usd([typed([apple], [{ currency: 'RON', amount: 0 }])], { rate: 'notFound' }), 500);
+  // A new price with an old number of shares
+  assert.equal(await usd([typed([apple])], { facts: 'notFound' }), undefined);
+  // Neither found: the broker's own price, as always
+  assert.equal(await usd([typed([apple])], { quote: 'notFound', facts: 'notFound' }), 2000);
+});
+
+test('a holding says whether its price or its exchange rate is missing, and the broker counts its left-out cash', () => {
+  const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
+  const accounts = [typed([{ ...apple, currency: 'RON' }, { ...apple, id: 'b', code: 'MSFT', stated: null }], [{ currency: 'RON', amount: 5 }])];
+  const missing = portfolioOf(accounts, 'USD', market, now).groups.flatMap((g) => g.holdings).map((h) => h.missing);
+  assert.deepEqual(missing.sort(), ['price', 'rate']);
+  assert.equal(brokerAccountsOf(accounts, 'USD', market, now)[0].cashLeftOut, 1);
+});
+
+test('exposure of a stock with only an option that can’t be estimated is unknown, not 0', () => {
+  const put: BookHolding = { ...apple, form: 'option', qty: -1, option: { kind: 'put', strike: 150, expiry: '2027-03-19', multiplier: 100 } };
+  const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
+  const [row] = exposureOf([typed([put])], 'USD', market, now).stocks;
+  assert.deepEqual([row.total, row.share, row.options], [null, null, null]);
 });

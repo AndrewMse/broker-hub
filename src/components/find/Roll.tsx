@@ -4,13 +4,13 @@ import { Panel } from '@/components/Section';
 import { Text } from '@/components/Text';
 import type { BookAccount, BookHolding } from '@/book/types';
 import { brokerInfo } from '@/brokers/info';
-import { estimate, roll, sharesPerContract, supports } from '@/find/calculations';
+import { estimate, roll, sharesPerContract, supports, usable } from '@/find/calculations';
 import { expiries } from '@/find/dates';
 import { useFindFacts } from '@/find/queries';
 import { dataDate, shortDate } from '@/lib/format';
 import { expiryMoment } from '@/logic/options';
 import type { Right } from '@/logic/options';
-import { Choice, Choices, dollars, Events, Expiry, Field, noHistory, NumberField, stack, unsupported, useNumberField } from './Controls';
+import { Choice, Choices, dollars, Events, Expiry, Field, nextToNothing, noHistory, nothing, NumberField, stack, unsupported, useNumberField } from './Controls';
 import { StockPicker } from './StockPicker';
 
 export function Roll({ initial, accounts, pending, failed, now, today }: {
@@ -99,8 +99,10 @@ function RollNumbers({ code, right, oldExpiry, oldStrike, contracts, firstPrice,
   const next = useNumberField();
   const facts = query.data;
   const eligible = facts && supports(facts.listing);
-  const oldEstimate = eligible ? estimate(facts, right, oldStrike, oldExpiry, now)?.price ?? null : null;
-  const newEstimate = eligible && strike.value !== null ? estimate(facts, right, strike.value, expiry, now)?.price ?? null : null;
+  const oldValue = eligible ? estimate(facts, right, oldStrike, oldExpiry, now) : null;
+  const newValue = eligible && strike.value !== null ? estimate(facts, right, strike.value, expiry, now) : null;
+  const oldEstimate = usable(oldValue);
+  const newEstimate = usable(newValue);
   const result = eligible && expiry && strike.value !== null ? roll(right, contracts, strike.value,
     back.empty ? oldEstimate : back.value, next.empty ? newEstimate : next.value, original.empty ? firstPrice : original.value) : null;
 
@@ -120,9 +122,11 @@ function RollNumbers({ code, right, oldExpiry, oldStrike, contracts, firstPrice,
         <NumberField label="What you first received per share" field={original}
           fallback={firstPrice === null ? 'Unknown. Enter it to see the new break-even.' : `Saved account cost · ${dollars(firstPrice)} per share`} />
         <NumberField label="Buy-back price per share from your broker" field={back}
-          fallback={oldEstimate === null ? 'Estimate unknown.' : `Estimate · ${dollars(oldEstimate)} per share`} />
+          fallback={oldValue?.belowFloor ? `Estimate · ${nothing} per share. Buying it back should cost next to nothing.`
+            : oldEstimate === null ? 'Estimate unknown.' : `Estimate · ${dollars(oldEstimate)} per share`} />
         <NumberField label="New option price per share from your broker" field={next}
-          fallback={newEstimate === null ? 'Estimate unknown.' : `Estimate · ${dollars(newEstimate)} per share`} />
+          fallback={newValue?.belowFloor ? `Estimate · ${nothing} per share. ${nextToNothing}`
+            : newEstimate === null ? 'Estimate unknown.' : `Estimate · ${dollars(newEstimate)} per share`} />
         {result && <>
           <Text>Buy-back cost · {dollars(result.buyBack)}</Text>
           <Text>New option income · {dollars(result.newIncome)}</Text>

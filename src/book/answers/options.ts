@@ -1,5 +1,6 @@
 import type { Api } from '../../api/contract.ts';
 import type { Currency, OpenOption, RealOptionsBook } from '../../api/types.ts';
+import { hasExpired } from '../../logic/options.ts';
 import type { Book, BookAccount, BookHolding } from '../types.ts';
 import { optionDays } from './option-dates.ts';
 
@@ -37,7 +38,7 @@ export function openOptions(accounts: BookAccount[], currency: Currency, now: Da
     for (const h of options) {
       const daysToExpiry = optionDays(h, now);
       let cover: OpenOption['cover'] = null;
-      if (h.qty < 0 && h.option && daysToExpiry !== null && daysToExpiry >= 0) {
+      if (h.qty < 0 && h.option && daysToExpiry !== null && daysToExpiry >= 0 && !hasExpired(h.option.expiry, now)) {
         const units = Math.abs(h.qty) * h.option.multiplier;
         if (h.option.kind === 'put') {
           const required = units * h.option.strike;

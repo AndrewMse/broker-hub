@@ -14,6 +14,7 @@ const country: Check = (v) => typeof v === 'string' && /^[A-Z]{2}$/.test(v);
 const currency: Check = (v) => typeof v === 'string' && /^[A-Z]{3}$/.test(v) && v !== 'XXX';
 const day: Check = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v));
 const nullable = (check: Check): Check => (v) => v === null || check(v);
+const whole: Check = (v) => Number.isInteger(v) && (v as number) >= 0;
 const text: Check = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
 
 /** Rows of a list, no two with the same key. */
@@ -42,7 +43,11 @@ const checks: { [K in keyof TaxInputs]: Check } = {
     (i) => i.holding,
   ),
   statements: rows<TaxInputs['statements'][number]>(
-    shape({ from: day, to: day, trades: (v) => Number.isInteger(v) && (v as number) >= 0 }),
+    // `unreadable` only when there were any, so what was saved before still passes
+    (v) => {
+      const span = { from: day, to: day, trades: whole };
+      return shape(span)(v) || (shape({ ...span, unreadable: whole })(v) && (v as { unreadable: number }).unreadable > 0);
+    },
     (s) => `${s.from}:${s.to}`,
   ),
 };

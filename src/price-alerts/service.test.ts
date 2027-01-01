@@ -112,3 +112,44 @@ test('an alert removed or changed while turning on again is left as the owner pu
   assert.equal(await turning, 'gone');
   assert.deepEqual((await s.service.list()).map((a) => a.price), [400]);
 });
+
+const lines = async (s: ReturnType<typeof setup>) => (await s.service.list()).map((a) => [a.id, a.basis, a.until, a.status.is]);
+const reachedStatus = { is: 'reached' as const, price: 201, priceAt: '2026-12-30T20:00:00.000Z' };
+
+test('a rolled strike extends a waiting alert, and restarts one that has ended', async () => {
+  const s = setup();
+  const rolled = alert({ id: 'new', basis: '2026-12-31', until: '2027-03-05' });
+  await s.service.save(alert({ until: '2027-02-05' }));
+  assert.equal(await s.service.addMany([rolled]), 1);
+  assert.deepEqual(await lines(s), [['a', '2026-12-30', '2027-03-05', 'on']]);
+  assert.equal(await s.service.addMany([rolled]), 0);
+  for (const status of [reachedStatus, { is: 'expired' as const }, { is: 'split' as const, on: '2026-12-31' }]) {
+    await s.service.save(alert({ until: '2026-12-30', status }));
+    assert.equal(await s.service.addMany([rolled]), 1);
+    assert.deepEqual(await lines(s), [['a', '2026-12-31', '2027-03-05', 'on']]);
+  }
+  // Ran out before today's price without having been checked
+  await s.service.save(alert({ basis: '2026-10-01', until: '2026-12-30' }));
+  assert.equal(await s.service.addMany([rolled]), 1);
+  assert.deepEqual(await lines(s), [['a', '2026-12-31', '2027-03-05', 'on']]);
+});
+
+test('turning on again is refused while the same line waits, or with an old price', async () => {
+  const s = setup();
+  s.answer({ ok: true, value: facts(150) });
+  await s.service.save(alert({ status: reachedStatus }));
+  await s.service.save(alert({ id: 'b' }));
+  assert.equal(await s.service.turnOn('a'), 'waiting');
+  assert.deepEqual(await states(s), ['reached', 'on']);
+  await s.service.remove('b');
+  s.answer({ ok: true, value: facts(150, { day: '2026-12-24' }) });
+  assert.equal(await s.service.turnOn('a'), 'oldPrice');
+  assert.deepEqual(await states(s), ['reached']);
+
+  // Added while the price was on its way
+  s.answer({ ok: true, value: facts(150) });
+  const turning = s.service.turnOn('a');
+  await s.service.save(alert({ id: 'b' }));
+  assert.equal(await turning, 'waiting');
+  assert.deepEqual(await states(s), ['reached', 'on']);
+});

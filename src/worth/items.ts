@@ -3,7 +3,8 @@ import type { Market } from '../book/market.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { brokerInfo } from '../brokers/info.ts';
 import { calendarDaysOld, STALE_AFTER_DAYS } from '../logic/overview.ts';
-import { newYork } from '../logic/options.ts';
+import { hasExpired, newYork } from '../logic/options.ts';
+import { dayIn } from '../tax/dates.ts';
 
 /**
  * What deserves a look, most urgent first, one sentence each. It never says what to buy or sell.
@@ -50,12 +51,14 @@ function spotOf(h: BookHolding, market: Market) {
 export function worthALook({ accounts, market, now, declaration, lossDay, money, date }: WorthInput): WorthItem[] {
   const items: WorthItem[] = [];
   const add = (id: string, rank: number, days: number, to: WorthScreen, text: string) => items.push({ id, rank, days, to, text });
+  // Options trade by New York's calendar, tax dates follow Romania's
   const today = calendarDay(now, newYork);
+  const here = dayIn(now, 'Europe/Bucharest');
   const dividends = new Set<string>();
 
   const options = accounts
     .flatMap((a) => a.holdings)
-    .filter((h) => h.option && h.qty !== 0 && h.option.expiry >= today)
+    .filter((h) => h.option && h.qty !== 0 && !hasExpired(h.option.expiry, now))
     .sort((a, b) => a.option!.expiry.localeCompare(b.option!.expiry));
 
   for (const h of options) {
@@ -98,14 +101,14 @@ export function worthALook({ accounts, market, now, declaration, lossDay, money,
   }
 
   if (lossDay) {
-    const days = calendarDistance(today, lossDay.day);
+    const days = calendarDistance(here, lossDay.day);
     if (days >= 0 && days <= taxDays) {
       add('lossDay', days <= soonDays ? 2 : 7, days, 'closeLoss',
         `${days === 0 ? 'Today' : date(lossDay.day)} is the last day a sale counts for ${lossDay.year} tax, and closing a loss could lower yours.`);
     }
   }
   if (declaration) {
-    const days = calendarDistance(today, declaration.by);
+    const days = calendarDistance(here, declaration.by);
     if (days >= 0 && days <= taxDays) {
       add('declaration', days <= soonDays ? 2 : 7, days, 'declaration',
         `Your ${declaration.year} tax declaration is due ${days <= 1 ? when(days) : `on ${date(declaration.by)}`}.`);

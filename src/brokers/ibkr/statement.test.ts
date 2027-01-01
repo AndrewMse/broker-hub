@@ -158,3 +158,16 @@ test('an option trade says what it was on and how it was booked', () => {
   const bare = read(statement({ Trades: [row.replace('multiplier="100"', '')] }))!.trades[0];
   assert.equal(bare.option, undefined);
 });
+
+test('the dates the report really covers are kept, and later answers add to them', async () => {
+  const span = [{ from: '2026-01-01', to: '2026-12-30' }];
+  assert.deepEqual(read(statement())!.account.covered, span);
+  assert.deepEqual(read(statement().replace('fromDate="20260101" ', ''))!.account.covered, []);
+
+  const book = createSavedBook(memoryDatabase().db, () => new Date('2026-12-31T12:00:00Z'));
+  await book.save(read(statement().replace('fromDate="20260101"', 'fromDate="20261201"'))!.account);
+  await book.save({ ...read(statement())!.account, covered: [{ from: '2025-01-01', to: '2025-06-30' }] });
+  assert.deepEqual((await book.accounts())[0].covered, [{ from: '2025-01-01', to: '2025-06-30' }, { from: '2026-12-01', to: '2026-12-30' }]);
+  await book.save(read(statement())!.account);
+  assert.deepEqual((await book.accounts())[0].covered, [{ from: '2025-01-01', to: '2025-06-30' }, ...span]);
+});

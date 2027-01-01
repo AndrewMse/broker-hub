@@ -1,7 +1,7 @@
 import type { BrokerId } from '../api/types.ts';
-import { calendarDay } from '../book/answers/option-dates.ts';
 import { withoutCancelled } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade, TradeOption } from '../book/types.ts';
+import { hasExpired } from '../logic/options.ts';
 import { exchangeDay } from '../tax/dates.ts';
 import { countedTrades } from '../tax/trades.ts';
 
@@ -117,9 +117,9 @@ function shareFacts(held: BookHolding[], trades: BookTrade[]): SharesHeld | null
   };
 }
 
-function openSold(h: BookHolding, today: string): OpenSold[] {
+function openSold(h: BookHolding, now: Date): OpenSold[] {
   const o = h.option;
-  if (!o || !(h.qty < 0) || o.expiry < today) return [];
+  if (!o || !(h.qty < 0) || hasExpired(o.expiry, now)) return [];
   const covered = h.lots.length > 0 && Math.abs(h.lots.reduce((s, l) => s + l.qty, 0) - h.qty) <= tiny;
   return [{
     id: h.id,
@@ -148,7 +148,6 @@ function notesFor(accounts: BookAccount[], trades: BookTrade[]) {
 }
 
 export function optionBook(accounts: BookAccount[], allTrades: BookTrade[], now: Date): OptionBook {
-  const today = calendarDay(now, 'America/New_York');
   const trades = countedTrades(withoutCancelled(allTrades));
   const holdings = accounts.flatMap((a) => a.holdings);
   const holdingOf = new Map(holdings.map((h) => [`${h.broker}|${h.id}`, h]));
@@ -203,7 +202,7 @@ export function optionBook(accounts: BookAccount[], allTrades: BookTrade[], now:
   }
   for (const a of accounts) {
     for (const h of a.holdings) {
-      const open = openSold(h, today);
+      const open = openSold(h, now);
       if (open.length) stock(a.broker, h.currency, { underlying: null, code: h.code, symbol: null }).open.push(...open);
     }
   }

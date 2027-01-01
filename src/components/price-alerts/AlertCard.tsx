@@ -11,6 +11,8 @@ import { AlertEditor } from './AlertEditor';
 
 const refused = {
   stillThere: 'The price is still there, so it would go off at once. Edit it to choose another price.',
+  waiting: 'Another alert is already waiting for this price, so this one wasn’t turned on.',
+  oldPrice: 'The latest price from Yahoo is old, so it wasn’t turned on. Try again later.',
   noPrice: 'Couldn’t get a price from Yahoo, so it wasn’t turned on.',
   stopped: '',
   gone: '',
