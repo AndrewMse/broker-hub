@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import type { StockFacts } from '../prices/types.ts';
 import { alert, facts } from './fixtures.ts';
-import { decide, isAlerts, strikeAlert, strikesFrom, type PriceAlert } from './model.ts';
+import { covered, decide, editedAlert, isAlerts, strikeAlert, strikesFrom, type PriceAlert } from './model.ts';
 
 const now = Date.parse('2026-12-31T21:00:00Z');
 const is = (a: PriceAlert, f: StockFacts) => decide(a, f, now)?.status.is ?? null;
@@ -66,4 +66,49 @@ test('a strike becomes an alert only with a price in the same money and no split
   });
   assert.equal(strikeAlert({ ...strike, currency: 'EUR' }, facts(250), 'id'), 'noPrice');
   assert.equal(strikeAlert(strike, facts(60, { splits: [{ date: '2026-12-31', ratio: 4 }] }), 'id'), 'split');
+});
+
+test('a strike rolled to a later date is offered again, unless a waiting alert already lasts that long', () => {
+  const strike = { code: 'AAPL', direction: 'above' as const, price: 200, until: '2027-03-05' };
+  const old = alert({ until: '2027-02-05' });
+  const reached = { is: 'reached' as const, price: 201, priceAt: '2026-12-31T20:00:00.000Z' };
+  assert.equal(covered([], strike), false);
+  assert.equal(covered([old], strike), false);
+  assert.equal(covered([alert({ until: '2027-03-05' })], strike), true);
+  assert.equal(covered([alert()], strike), true);
+  for (const status of [reached, { is: 'expired' as const }, { is: 'split' as const, on: '2026-12-31' }, { is: 'tooOld' as const }]) {
+    assert.equal(covered([{ ...old, status }], strike), false);
+  }
+  // Already told about this very option
+  assert.equal(covered([alert({ until: '2027-03-05', status: reached })], strike), true);
+});
+
+test('saving the editor keeps the date of an unchanged line, and a new line needs a current price', () => {
+  const before = alert({ price: 150, basis: '2026-06-01', until: '2027-01-15' });
+  const line = { id: 'a', code: 'AAPL', direction: 'above' as const, price: 150 };
+  const split = facts(52, { splits: [{ date: '2026-12-31', ratio: 4 }] });
+  assert.equal(editedAlert(before, line, split, now), 'unchanged');
+  const reached = { ...before, status: { is: 'reached' as const, price: 151, priceAt: '2026-12-31T20:00:00.000Z' } };
+  assert.equal(editedAlert(reached, line, split, now), 'reached');
+  const stale = facts(52, { day: '2026-12-01' });
+  assert.equal(editedAlert(before, line, stale, now), 'unchanged');
+  assert.equal(editedAlert(before, { ...line, price: 40 }, stale, now), 'oldPrice');
+  assert.equal(editedAlert(before, { ...line, direction: 'below' }, stale, now), 'oldPrice');
+  assert.deepEqual(editedAlert(before, { ...line, price: 40 }, split, now), {
+    ...line, price: 40, name: 'Apple', currency: 'USD', basis: '2026-12-31', until: null, status: { is: 'on' },
+  });
+  // A stopped line's number means something else now, so typing it again sets it afresh
+  const stopped = { ...before, status: { is: 'split' as const, on: '2026-12-31' } };
+  assert.equal((editedAlert(stopped, line, split, now) as PriceAlert).basis, '2026-12-31');
+  assert.equal((editedAlert(undefined, line, stale, now) as PriceAlert).basis, '2026-12-01');
+});
+
+test('a copy with a date or time that doesn’t exist is refused', () => {
+  const reached = (priceAt: string) => alert({ status: { is: 'reached', price: 201, priceAt } });
+  for (const bad of [alert({ basis: '2026-99-99' }), alert({ until: '2026-02-31' }), alert({ status: { is: 'split', on: '2027-02-29' } }),
+    reached('abc'), reached('2026-12-31'), reached('2026-02-31T20:00:00.000Z'), reached('2026-12-31T25:00:00.000Z')]) {
+    assert.equal(isAlerts([bad]), false, JSON.stringify(bad));
+  }
+  assert.equal(isAlerts([reached(new Date(now).toISOString())]), true);
+  assert.equal(isAlerts([alert({ basis: '2028-02-29', until: '2028-02-29' })]), true);
 });

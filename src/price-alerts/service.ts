@@ -1,6 +1,6 @@
 import type { createDatabase, Reader, Schema, Tx } from '../lib/database.ts';
 import type { Result, StockFacts } from '../prices/types.ts';
-import { alertLimit, crosses, decide, isAlerts, isOldFor, priceDate, sameLine } from './model.ts';
+import { alertLimit, covered, crosses, decide, isAlerts, isOldFor, priceDate, sameLine } from './model.ts';
 import type { PriceAlert } from './model.ts';
 
 const schema: Schema = { name: 'priceAlerts', migrations: ['CREATE TABLE price_alerts (id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL)'] };
@@ -52,30 +52,35 @@ export function createPriceAlerts({ db, facts, now, enabled, notify }: Deps) {
       return true;
     }),
 
-    /** Skips lines that are already there, in any state. Returns how many were added. */
+    /**
+     * Adds the alerts of sold options, never a second waiting one for a line. A waiting alert that ends sooner is made to
+     * last longer, and an ended one starts again with the new date and expiry. Returns how many lines changed.
+     */
     addMany: (alerts: PriceAlert[]) => db.write(async (tx) => {
       const all = await readFrom(tx);
-      let added = 0;
+      let changed = 0;
       for (const alert of alerts) {
-        const same = all.find((a) => sameLine(a, alert));
-        if (same) {
-          // A later option at the same strike keeps the alert running for longer
-          if (same.until !== null && alert.until !== null && same.until < alert.until) await put(tx, Object.assign(same, { until: alert.until }));
-          continue;
-        }
-        if (all.length >= alertLimit) break;
-        await insert(tx, [alert]);
-        all.push(alert);
-        added++;
+        if (covered(all, alert)) continue;
+        const same = all.filter((a) => sameLine(a, alert));
+        const waiting = same.find((a) => a.status.is === 'on');
+        // One that ran out before today's price, unchecked, has ended too and needs a new date
+        const ran = waiting?.until != null && waiting.until < alert.basis;
+        const old = waiting ?? same[0];
+        if (!old && all.length >= alertLimit) continue;
+        const next = waiting && !ran ? { ...waiting, until: alert.until } : { ...alert, id: old?.id ?? alert.id };
+        await insert(tx, [next]);
+        if (old) all[all.indexOf(old)] = next;
+        else all.push(next);
+        changed++;
       }
-      return added;
+      return changed;
     }),
 
     /**
-     * Turns a reached alert on again, against today's price. Refused when it would go off at once,
-     * and stopped instead when the stock has split since the price was chosen.
+     * Turns a reached alert on again, against a current price. Refused when it would go off at once or the same line is
+     * already waiting, and stopped instead when the stock has split since the price was chosen.
      */
-    async turnOn(id: string): Promise<'on' | 'stillThere' | 'noPrice' | 'stopped' | 'gone'> {
+    async turnOn(id: string): Promise<'on' | 'stillThere' | 'waiting' | 'oldPrice' | 'noPrice' | 'stopped' | 'gone'> {
       const alert = (await db.read(readFrom)).find((a) => a.id === id);
       if (!alert) return 'gone';
       const found = await facts(alert.code);
@@ -84,8 +89,17 @@ export function createPriceAlerts({ db, facts, now, enabled, notify }: Deps) {
       if (next && next.status.is !== 'on' && next.status.is !== 'reached') {
         return (await replace(alert, next)) ? 'stopped' : 'gone';
       }
+      if (isOldFor(found.value, now().getTime())) return 'oldPrice';
+      if (!(found.value.price > 0)) return 'noPrice';
       if (crosses(alert.direction, alert.price, found.value.price)) return 'stillThere';
-      return (await replace(alert, { ...alert, basis: priceDate(found.value), status: { is: 'on' } })) ? 'on' : 'gone';
+      return db.write(async (tx) => {
+        const all = await readFrom(tx);
+        const current = all.find((a) => a.id === id);
+        if (!current || JSON.stringify(current) !== JSON.stringify(alert)) return 'gone';
+        if (all.some((a) => a.id !== id && a.status.is === 'on' && sameLine(a, current))) return 'waiting';
+        await put(tx, { ...current, basis: priceDate(found.value), status: { is: 'on' } });
+        return 'on';
+      });
     },
 
     remove: (id: string) => db.write(async (tx) => void (await tx.runAsync('DELETE FROM price_alerts WHERE id = ?', [id]))),

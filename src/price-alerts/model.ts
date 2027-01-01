@@ -1,4 +1,5 @@
 import type { BookAccount } from '../book/types.ts';
+import { validDay } from '../copies/format.ts';
 import { inZone } from '../prices/parse.ts';
 import type { StockFacts } from '../prices/types.ts';
 import { cleanCode, validCode } from '../watchlist/model.ts';
@@ -100,21 +101,51 @@ export function strikeAlert(strike: Strike, facts: StockFacts, id: string): Pric
 export const sameLine = (a: Pick<PriceAlert, 'code' | 'direction' | 'price'>, b: Pick<PriceAlert, 'code' | 'direction' | 'price'>) =>
   a.code === b.code && a.direction === b.direction && a.price === b.price;
 
+/**
+ * Whether a strike needs no new alert: one is waiting at least as long as the option runs, or the owner was already told
+ * about an option lasting that long. A roll to a later date is not covered by the old option's alert.
+ */
+export function covered(alerts: readonly PriceAlert[], line: Pick<PriceAlert, 'code' | 'direction' | 'price' | 'until'>) {
+  const lasts = (a: PriceAlert) => a.until !== null && line.until !== null && a.until >= line.until;
+  const same = alerts.filter((a) => sameLine(a, line));
+  const waiting = same.filter((a) => a.status.is === 'on');
+  return waiting.length ? waiting.some((a) => a.until === null || lasts(a)) : same.some((a) => a.status.is === 'reached' && lasts(a));
+}
+
+/**
+ * What saving the editor means for `before`, the alert as it was when the editor opened. An unchanged line is left alone,
+ * so a split since its date still stops it. A changed one takes a new date, which needs a current price.
+ */
+export function editedAlert(
+  before: PriceAlert | undefined, line: Pick<PriceAlert, 'id' | 'code' | 'direction' | 'price'>, facts: StockFacts, now: number,
+): PriceAlert | 'unchanged' | 'reached' | 'oldPrice' {
+  // A stopped line's number no longer means what it did, so typing it again sets it afresh
+  const kept = before && (before.status.is === 'on' || before.status.is === 'reached');
+  if (kept && before.price === line.price && before.direction === line.direction) return before.status.is === 'on' ? 'unchanged' : 'reached';
+  if (before && isOldFor(facts, now)) return 'oldPrice';
+  return {
+    ...line, name: facts.listing.name.slice(0, 200) || line.code, currency: facts.listing.currency ?? '',
+    basis: priceDate(facts), until: null, status: { is: 'on' },
+  };
+}
+
 type Check = (value: unknown) => boolean;
 const shape = (fields: Record<string, Check>): Check => (v) =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === Object.keys(fields).length &&
   Object.entries(fields).every(([key, check]) => Object.hasOwn(v, key) && check((v as Record<string, unknown>)[key]));
 const text = (limit: number): Check => (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= limit;
 const amount: Check = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
-const date: Check = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+/** A time of a real day, with its time zone */
+const moment: Check = (v) => typeof v === 'string' && validDay(v.slice(0, 10)) &&
+  /^.{10}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(v);
 const one = (value: string): Check => (v) => v === value;
 const statuses = [
-  shape({ is: one('on') }), shape({ is: one('reached'), price: amount, priceAt: text(40) }), shape({ is: one('split'), on: date }),
+  shape({ is: one('on') }), shape({ is: one('reached'), price: amount, priceAt: moment }), shape({ is: one('split'), on: validDay }),
   shape({ is: one('expired') }), shape({ is: one('tooOld') }),
 ];
 const isAlert = shape({
   id: text(80), code: (v) => typeof v === 'string' && validCode(v), name: text(200), currency: (v) => typeof v === 'string' && /^[A-Z]{3}$/.test(v),
-  direction: (v) => v === 'above' || v === 'below', price: amount, basis: date, until: (v) => v === null || date(v),
+  direction: (v) => v === 'above' || v === 'below', price: amount, basis: validDay, until: (v) => v === null || validDay(v),
   status: (v) => statuses.some((check) => check(v)),
 });
 
