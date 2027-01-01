@@ -6,6 +6,10 @@ import type { Book, BookAccount, BookData, BookDividend, BookTrade, DayTotal } f
 export interface SavedBook extends Book {
   /** Records today's total in each currency. True when this is the day's first. */
   saveTotals(totals: { currency: string; total: number }[]): Promise<boolean>;
+  /** Trades and dividends alone. Saved holdings stay; `account` is saved only if that broker has none. */
+  addHistory(account: BookAccount, trades: BookTrade[], dividends: BookDividend[]): Promise<void>;
+  /** `alongside` runs in the same transaction: a restore writes the other parts of a copy with it */
+  replace(data: BookData, alongside?: (tx: Tx) => Promise<void>): Promise<void>;
 }
 
 type Database = ReturnType<typeof createDatabase>;
@@ -149,7 +153,15 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
         ),
       })),
 
-    async replace(data) {
+    async addHistory(account, trades, dividends) {
+      check(account, trades, dividends);
+      await db.write(async (tx) => {
+        if (!(await tx.getFirstAsync('SELECT 1 AS x FROM book_accounts WHERE broker = ?', [account.broker]))) await writeAccount(tx, account);
+        await addHistory(tx, trades, dividends);
+      });
+    },
+
+    async replace(data, alongside) {
       for (const a of data.accounts) check(a, [], []);
       for (const t of data.trades) {
         known(t.broker);
@@ -170,6 +182,7 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
           await tx.runAsync('INSERT INTO book_totals (day, currency, total, changed) VALUES (?, ?, ?, ?)', [t.day, t.currency, t.total, t.changed ? 1 : 0]);
         }
         await markChanged(tx);
+        await alongside?.(tx);
       });
     },
 

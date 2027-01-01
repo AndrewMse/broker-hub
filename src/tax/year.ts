@@ -1,0 +1,348 @@
+import type {
+  BrokerId,
+  CarriedLoss,
+  CountryRule,
+  RealTaxCass,
+  RealTaxCountry,
+  RealTaxDividends,
+  RealTaxFigures,
+  RealTaxResult,
+  TaxCertainty,
+  TaxGap,
+  TaxInputs,
+  TaxLeftOut,
+} from '../api/types.ts';
+import type { BookAccount, BookDividend } from '../book/types.ts';
+import { lastBusinessDay } from './dates.ts';
+import { cassSteps, rulesFor, treatyRates, type YearRules } from './rules.ts';
+import { fromStatement, resultsOf, type Result, type TaxTrade } from './trades.ts';
+
+/** One year's figures in lei from the saved book. Pure: rates and today's date are passed in. */
+
+export interface YearData {
+  year: number;
+  rule: CountryRule;
+  accounts: BookAccount[];
+  trades: TaxTrade[];
+  dividends: BookDividend[];
+  inputs: TaxInputs;
+  /** Lei for one unit, the average over that year. Null when not to be had. Typed rates win over it. */
+  rate: (currency: string, year: number) => number | null;
+  /** The day it is in Romania */
+  today: string;
+  /** Sales that haven't happened, for "what if I close this": in lei already */
+  extra?: { country: string; lei: number }[];
+}
+
+export const round2 = (x: number) => Math.round(x * 100) / 100;
+
+export function leiRate(data: Pick<YearData, 'inputs' | 'rate'>, currency: string, year: number) {
+  if (currency === 'RON') return 1;
+  return data.inputs.rates.find((r) => r.year === year && r.currency === currency)?.rate ?? data.rate(currency, year);
+}
+
+const emptyDividends = (): RealTaxDividends => ({ gross: 0, withheld: 0, tax: 0, credit: 0, due: 0, treatyRate: null });
+const emptyCountry = (country: string): RealTaxCountry => ({
+  country, gains: 0, losses: 0, net: 0, options: 0, sales: 0, unknown: 0,
+  carriedUsed: 0, taxable: 0, tax: 0, newLoss: 0, lossLeft: 0, dividends: emptyDividends(),
+});
+
+/** Net gain of one country in a year, for working out how much of an old loss it used up */
+function netOf(results: Result[], data: YearData, year: number, country: string) {
+  const net = results
+    .filter((r) => r.countYear === year && r.country === country && r.kind !== 'crypto' && r.amount !== null)
+    .reduce((s, r) => s + r.amount! * (leiRate(data, r.currency, year) ?? 0), 0);
+  return round2(net);
+}
+
+/** Losses typed in, used up oldest first, up to the share of each later year's net gain. */
+function carry(data: YearData, results: Result[], netNow: Map<string, number>) {
+  const carried: CarriedLoss[] = [];
+  const unchecked = new Set<number>();
+  const byCountry = new Map<string, TaxInputs['losses']>();
+  for (const l of data.inputs.losses) {
+    const from = l.leftAtStartOf ?? l.year + 1;
+    const rules = rulesFor(data.year)!;
+    if (l.year >= data.year || data.year - l.year > rules.lossCarry.years || from > data.year) continue;
+    byCountry.set(l.country, [...(byCountry.get(l.country) ?? []), l]);
+  }
+  for (const [country, list] of byCountry) {
+    const vintages = list
+      .sort((a, b) => a.year - b.year)
+      .map((l) => ({ loss: l, from: l.leftAtStartOf ?? l.year + 1, left: l.amount, before: 0, now: 0 }));
+    for (let year = Math.min(...vintages.map((v) => v.from)); year <= data.year; year++) {
+      const rules = rulesFor(year);
+      const usable = vintages.filter((v) => v.from <= year && year - v.loss.year <= (rules ?? rulesFor(data.year)!).lossCarry.years && v.left > 0);
+      if (!usable.length) continue;
+      const known = year === data.year || results.some((r) => r.countYear === year && r.amount !== null);
+      if (!rules || !known) {
+        unchecked.add(year);
+        continue;
+      }
+      const net = year === data.year ? (netNow.get(country) ?? 0) : netOf(results, data, year, country);
+      let room = round2(Math.max(0, net) * rules.lossCarry.share);
+      for (const v of usable) {
+        const used = Math.min(room, v.left);
+        room = round2(room - used);
+        v.left = round2(v.left - used);
+        if (year === data.year) v.now = used;
+        else v.before = round2(v.before + used);
+      }
+    }
+    for (const v of vintages) {
+      carried.push({
+        lossYear: v.loss.year,
+        country,
+        typed: v.loss.amount,
+        usedBefore: v.before,
+        usedNow: v.now,
+        left: v.left,
+        lastYear: v.loss.year + rulesFor(data.year)!.lossCarry.years,
+      });
+    }
+  }
+  return { carried: carried.sort((a, b) => a.lossYear - b.lossYear || a.country.localeCompare(b.country)), unchecked: [...unchecked].sort() };
+}
+
+interface Span {
+  from: string;
+  to: string;
+}
+const dayMs = 86_400_000;
+const shift = (day: string, days: number) => new Date(Date.parse(`${day.slice(0, 10)}T00:00:00Z`) + days * dayMs).toISOString().slice(0, 10);
+
+/** Which part of the year the sales history covers, per connected broker. */
+function coverage(data: YearData): Extract<TaxGap, { code: 'coverage' }>[] {
+  const start = `${data.year}-01-01`;
+  const running = data.today <= `${data.year}-12-31`;
+  return (['ibkr', 'etoro'] as const).flatMap((broker): Extract<TaxGap, { code: 'coverage' }>[] => {
+    const account = data.accounts.find((a) => a.broker === broker);
+    const own = data.trades.filter((t) => t.broker === broker);
+    if (!account && !own.length) return [];
+    const spans: (Span & { statement: boolean })[] = [];
+    if (broker === 'ibkr') {
+      for (const s of data.inputs.statements) {
+        // A statement whose trades are no longer saved covers nothing
+        if (!s.trades || own.some((t) => t.at.slice(0, 10) >= s.from && t.at.slice(0, 10) <= s.to)) spans.push({ from: s.from, to: s.to, statement: true });
+      }
+    }
+    const connected = own.filter((t) => !fromStatement(t.id)).map((t) => t.at.slice(0, 10)).sort();
+    if (account?.source === 'connected') {
+      const to = account.asOf.slice(0, 10);
+      // Neither connection reaches back further, but earlier refreshes may have saved older trades
+      const reach = shift(to, broker === 'ibkr' ? -365 : -364);
+      spans.push({ from: connected[0] && connected[0] < reach ? connected[0] : reach, to, statement: false });
+    }
+    const merged: (Span & { statement: boolean })[] = [];
+    for (const s of spans.sort((a, b) => a.from.localeCompare(b.from))) {
+      const last = merged.at(-1);
+      // A weekend or a holiday between two is no gap
+      if (last && s.from <= shift(last.to, 4)) {
+        if (s.to > last.to) last.to = s.to;
+        last.statement ||= s.statement;
+      } else merged.push({ ...s });
+    }
+    const within = merged.filter((s) => s.to >= start && s.from <= `${data.year}-12-31`);
+    const best = within.at(-1);
+    const gap = { code: 'coverage' as const, broker: broker as BrokerId };
+    if (!best) return [{ ...gap, status: 'none' as const, from: null, to: null, statement: false }];
+    const from = within[0].from > start ? within[0].from : start;
+    const to = best.to < `${data.year}-12-31` ? best.to : `${data.year}-12-31`;
+    const fromStart = within.length === 1 && from <= start;
+    const status = !fromStart ? 'part' : to >= lastBusinessDay(data.year) ? 'whole' : running ? 'soFar' : 'part';
+    return [{ ...gap, status: status as 'whole' | 'soFar' | 'part', from, to, statement: best.statement }];
+  });
+}
+
+export function cassOf(rules: YearRules, parts: RealTaxCass['parts'], certainty: TaxCertainty): RealTaxCass {
+  const income = round2(parts.gains + parts.crypto + parts.dividends + (parts.other ?? 0));
+  const steps = cassSteps(rules);
+  const reached = steps.reduce((found, s, i) => (income >= s.from ? i : found), -1);
+  const next = steps[reached + 1];
+  return { income, parts, steps, reached, contribution: reached < 0 ? 0 : steps[reached].contribution, toNext: next ? round2(next.from - income) : null, certainty };
+}
+
+/** Null when the year has no rules. */
+export function computeYear(data: YearData): RealTaxFigures | null {
+  const rules = rulesFor(data.year);
+  if (!rules) return null;
+  const all = resultsOf(data.trades, data.accounts, data.rule, data.inputs);
+  const mine = all.filter((r) => r.countYear === data.year);
+
+  const countries = new Map<string, RealTaxCountry>();
+  const country = (code: string) => {
+    const found = countries.get(code) ?? emptyCountry(code);
+    countries.set(code, found);
+    return found;
+  };
+  const left = new Map<string, TaxLeftOut>();
+  const leaveOut = (what: TaxLeftOut['what'], currency: string, amount: number) => {
+    if (!amount) return;
+    const key = `${what}:${currency}`;
+    left.set(key, { what, currency, amount: round2((left.get(key)?.amount ?? 0) + amount) });
+  };
+
+  const crypto = { gains: 0, losses: 0, exempt: 0, taxable: 0, tax: 0, sales: 0, unknown: 0 };
+  const cryptoGains: number[] = [];
+  const results: RealTaxResult[] = mine.map(({ countYear: _, feeUnknown: __, ...r }) => {
+    const rate = r.amount === null ? null : leiRate(data, r.currency, data.year);
+    const lei = rate === null ? null : round2(r.amount! * rate);
+    const into = r.kind === 'crypto' ? crypto : country(r.country);
+    into.sales += 1;
+    if (r.amount === null) into.unknown += 1;
+    else if (lei === null) leaveOut(r.amount > 0 ? 'gain' : 'loss', r.currency, Math.abs(r.amount));
+    else {
+      if (lei > 0) into.gains = round2(into.gains + lei);
+      else into.losses = round2(into.losses - lei);
+      if (r.kind === 'crypto') {
+        if (lei > 0) cryptoGains.push(lei);
+      } else if (r.kind === 'option') country(r.country).options = round2(country(r.country).options + lei);
+    }
+    return { ...r, lei };
+  });
+  for (const e of data.extra ?? []) {
+    const c = country(e.country);
+    if (e.lei > 0) c.gains = round2(c.gains + e.lei);
+    else c.losses = round2(c.losses - e.lei);
+  }
+
+  // Dividends: the connection's and the statements', and what was typed for eToro
+  const dividends = [
+    ...countedDividends(data.dividends)
+      .filter((d) => d.broker !== 'xtb' && Number(d.paidOn.slice(0, 4)) === data.year)
+      .map((d) => ({ country: d.country ?? '?', currency: d.currency, gross: d.gross, withheld: d.withheld })),
+    ...data.inputs.dividends.filter((d) => d.year === data.year),
+  ];
+  for (const d of dividends) {
+    const rate = leiRate(data, d.currency, data.year);
+    if (rate === null) {
+      leaveOut('dividends', d.currency, d.gross);
+      leaveOut('withheld', d.currency, d.withheld);
+      continue;
+    }
+    const into = country(d.country).dividends;
+    into.gross = round2(into.gross + d.gross * rate);
+    into.withheld = round2(into.withheld + d.withheld * rate);
+  }
+
+  for (const c of countries.values()) c.net = round2(c.gains - c.losses);
+  const netNow = new Map([...countries.values()].map((c) => [c.country, c.net]));
+  const { carried, unchecked } = carry(data, all, netNow);
+
+  const treatyUnknown: string[] = [];
+  let usOver = false;
+  for (const code of new Set(carried.filter((l) => l.left > 0 || l.usedNow > 0).map((l) => l.country))) country(code);
+  for (const c of countries.values()) {
+    const own = carried.filter((l) => l.country === c.country);
+    c.carriedUsed = round2(own.reduce((s, l) => s + l.usedNow, 0));
+    if (c.country === '?') {
+      // Not known to be the same country, so no loss is set against a gain
+      c.taxable = c.gains;
+    } else {
+      c.taxable = round2(Math.max(0, c.net) - c.carriedUsed);
+      c.newLoss = round2(Math.max(0, -c.net));
+    }
+    c.tax = Math.round(c.taxable * rules.gainsRate);
+    c.lossLeft = round2(c.newLoss + own.filter((l) => l.lastYear > data.year).reduce((s, l) => s + l.left, 0));
+
+    const d = c.dividends;
+    const gross = Math.max(0, d.gross);
+    const withheld = Math.max(0, d.withheld);
+    d.treatyRate = treatyRates[c.country] ?? null;
+    d.tax = round2(gross * rules.dividendRate);
+    const cap = d.treatyRate === null ? d.tax : gross * d.treatyRate;
+    // Statements round to cents, so a hair over the treaty rate is still the treaty rate
+    d.credit = round2(Math.min(d.tax, withheld <= cap * 1.02 ? withheld : cap));
+    d.due = Math.round(d.tax - d.credit);
+    if (d.treatyRate === null && withheld > 0) treatyUnknown.push(c.country);
+    if (c.country === 'US' && withheld > gross * 0.12) usOver = true;
+  }
+
+  const smallOnly = crypto.gains <= rules.cryptoExempt.perYear;
+  crypto.exempt = smallOnly ? round2(cryptoGains.filter((g) => g < rules.cryptoExempt.perSale).reduce((s, g) => s + g, 0)) : 0;
+  crypto.taxable = round2(crypto.gains - crypto.exempt);
+  crypto.tax = Math.round(crypto.taxable * rules.cryptoRate);
+
+  const list = [...countries.values()].sort((a, b) => a.country.localeCompare(b.country));
+  const add = (f: (c: RealTaxCountry) => number) => round2(list.reduce((s, c) => s + f(c), 0));
+  const totals = {
+    net: add((c) => c.net),
+    taxable: add((c) => c.taxable),
+    gainsTax: add((c) => c.tax),
+    cryptoTax: crypto.tax,
+    dividendsGross: add((c) => c.dividends.gross),
+    withheld: add((c) => c.dividends.withheld),
+    dividendTaxDue: add((c) => c.dividends.due),
+    taxDue: 0,
+    newLosses: add((c) => c.newLoss),
+    lossesLeft: add((c) => c.lossLeft),
+  };
+  totals.taxDue = totals.gainsTax + totals.cryptoTax + totals.dividendTaxDue;
+
+  /* ---------- What is missing ---------- */
+
+  const covered = coverage(data);
+  const count = (broker: BrokerId, test: (r: Result) => boolean) => mine.filter((r) => r.broker === broker && test(r)).length;
+  const unknownKinds = new Map<string, Extract<TaxGap, { code: 'unknownKind' }>['items'][number]>();
+  for (const r of mine.filter((r) => r.kind === null)) {
+    const item = unknownKinds.get(r.holding) ?? { broker: r.broker, holding: r.holding, sales: 0, lastOn: r.on };
+    item.sales += 1;
+    if (r.on > item.lastOn) item.lastOn = r.on;
+    unknownKinds.set(r.holding, item);
+  }
+  const hasEtoro = data.accounts.some((a) => a.broker === 'etoro') || data.trades.some((t) => t.broker === 'etoro');
+  const etoroTyped = data.inputs.dividends.some((d) => d.year === data.year);
+  const other = data.inputs.otherIncome.find((o) => o.year === data.year)?.amount ?? null;
+  const xtb = data.accounts.some((a) => a.broker === 'xtb');
+  const currencies = [...new Set([...left.values()].map((l) => l.currency))].sort();
+
+  const gaps: TaxGap[] = [{ code: 'xtbNotIncluded', held: xtb }, ...covered];
+  if (hasEtoro) gaps.push({ code: 'etoroNoDividends', typed: etoroTyped });
+  for (const broker of ['ibkr', 'etoro'] as const) {
+    const results_ = count(broker, (r) => r.amount === null);
+    const fees = count(broker, (r) => r.feeUnknown);
+    if (results_) gaps.push({ code: 'unknownResult', broker, count: results_ });
+    if (fees) gaps.push({ code: 'unknownFee', broker, count: fees });
+  }
+  const fifo = mine.filter((r) => r.basis === 'broker' && r.amount !== null).length;
+  if (fifo) gaps.push({ code: 'brokerFigures', count: fifo });
+  const nowhere = mine.filter((r) => r.country === '?' && r.kind !== 'crypto').length + dividends.filter((d) => d.country === '?').length;
+  if (nowhere) gaps.push({ code: 'unknownCountry', count: nowhere });
+  if (unknownKinds.size) gaps.push({ code: 'unknownKind', items: [...unknownKinds.values()] });
+  if (currencies.length) gaps.push({ code: 'missingRate', currencies });
+  if (other === null) gaps.push({ code: 'otherIncomeNotTyped' });
+  if (treatyUnknown.length) gaps.push({ code: 'treatyUnknown', countries: treatyUnknown.sort() });
+  if (usOver) gaps.push({ code: 'usOverWithheld' });
+  if (unchecked.length) gaps.push({ code: 'carriedUnchecked', years: unchecked });
+  if (rules.secondary) gaps.push({ code: 'secondarySources' });
+
+  // A missing sale or part of the year could be a loss as well as a gain
+  const eitherWay =
+    mine.some((r) => r.amount === null) ||
+    [...left.values()].some((l) => l.what === 'gain' || l.what === 'loss') ||
+    covered.some((c) => c.status === 'part' || c.status === 'none');
+  const onlyMore = xtb || other === null || (hasEtoro && !etoroTyped) || left.size > 0;
+  const certainty: TaxCertainty = eitherWay ? 'unknown' : onlyMore ? 'atLeast' : 'estimate';
+  // Losses in one country don't lower another's gain here either
+  const parts = {
+    gains: add((c) => (c.country === '?' ? c.gains : Math.max(0, c.net))),
+    crypto: crypto.taxable,
+    dividends: add((c) => Math.max(0, c.dividends.gross)),
+    other,
+  };
+  const cass = cassOf(rules, parts, certainty);
+  const lower = cassOf(rules, { ...parts, gains: totals.taxable }, certainty).contribution;
+  if (lower !== cass.contribution) gaps.push({ code: 'carriedAndCass', contribution: lower });
+
+  return { countries: list, crypto, carried, totals, cass, results: results.sort((a, b) => b.on.localeCompare(a.on)), leftOut: [...left.values()], gaps };
+}
+
+/**
+ * A statement and the connection give a dividend the same id, unless the statement had no instrument
+ * number. Then the one from the statement is dropped when the connection has the same payment.
+ */
+export function countedDividends(dividends: BookDividend[]) {
+  const loose = (d: BookDividend) => d.holding.startsWith('ibkr:csv-');
+  const same = (a: BookDividend, b: BookDividend) => a.paidOn === b.paidOn && a.currency === b.currency && Math.abs(a.gross - b.gross) < 0.005;
+  return dividends.filter((d) => !loose(d) || !dividends.some((o) => !loose(o) && same(o, d)));
+}

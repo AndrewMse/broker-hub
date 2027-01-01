@@ -140,7 +140,15 @@ export default function Overview() {
               </Text>
             )}
 
-            {tax.data && (
+            {tax.data?.kind === 'real' && (
+              <Pressable accessibilityRole="button" onPress={() => router.push('/tax')} style={{ minHeight: 44, justifyContent: 'center' }}>
+                <Text variant="secondary" tone="inkMuted">
+                  Tax isn’t available with your real data yet.
+                </Text>
+              </Pressable>
+            )}
+
+            {tax.data && tax.data.kind !== 'real' && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Tax summary"

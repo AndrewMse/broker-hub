@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTaxYear } from '@/api/queries';
-import type { Currency, TaxCountry, TaxYear } from '@/api/types';
+import type { Currency, SampleTaxYear, TaxCountry } from '@/api/types';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { SampleLabel } from '@/components/SampleLabel';
 import { Panel, Section } from '@/components/Section';
@@ -23,7 +23,9 @@ export default function Tax() {
   const { countryRule, setCountryRule } = useSettings();
   const [year, setYear] = useState<(typeof years)[number]>('2026');
   const tax = useTaxYear(Number(year));
-  const t = tax.data;
+  // The screen for real figures is built separately
+  const real = tax.data?.kind === 'real';
+  const t = tax.data?.kind === 'real' ? undefined : tax.data;
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 4, paddingBottom: insets.bottom + 32, gap: space.xl }}>
@@ -37,6 +39,12 @@ export default function Tax() {
           <Segmented options={['issuer', 'broker'] as const} value={countryRule} onChange={setCountryRule} labels={{ issuer: 'The company', broker: 'The broker' }} style={{ flex: 1.6 }} />
         </View>
       </View>
+
+      {real && (
+        <Text variant="secondary" tone="inkMuted">
+          The tax screen for your own accounts isn’t ready yet.
+        </Text>
+      )}
 
       {tax.isPending && <Loading />}
       {tax.isError && <LoadError what="the tax summary" error={tax.error} onRetry={() => tax.refetch()} />}
@@ -123,7 +131,7 @@ export default function Tax() {
   );
 }
 
-function CountryCard({ c, currency, rates }: { c: TaxCountry; currency: Currency; rates: TaxYear['rates'] }) {
+function CountryCard({ c, currency, rates }: { c: TaxCountry; currency: Currency; rates: SampleTaxYear['rates'] }) {
   const hasGains = c.trades > 0;
   const hasDiv = c.dividends.gross > 0;
   return (
@@ -176,7 +184,7 @@ function Row({ label, value, note, tone, strong }: { label: string; value: strin
 }
 
 /** Health contribution meter: the three thresholds as ticks, your income as the fill. */
-function Cass({ t }: { t: TaxYear }) {
+function Cass({ t }: { t: SampleTaxYear }) {
   const { cass, currency } = t;
   const top = cass.tiers[cass.tiers.length - 1].threshold * 1.15;
   const fill = Math.min(1, cass.income / top);
@@ -213,7 +221,7 @@ function Cass({ t }: { t: TaxYear }) {
   );
 }
 
-function OptionResults({ t }: { t: TaxYear }) {
+function OptionResults({ t }: { t: SampleTaxYear }) {
   const [all, setAll] = useState(false);
   const list = all ? t.optionTrades : t.optionTrades.slice(0, 6);
   const net = t.optionTrades.reduce((s, x) => s + x.net, 0);
