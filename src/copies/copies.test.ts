@@ -114,6 +114,19 @@ test('no daily file for an empty book, a stand-in book or a mode switch during a
   assert.equal(disk.size, 0);
 });
 
+test('a daily file is kept for other data when there are no accounts', async () => {
+  const { book, disk, files } = fixture();
+  await book.replace(empty);
+  let list: string[] = [];
+  const part = { name: 'watchlist', label: 'watchlist', read: async () => list, check: () => true, empty: () => [] };
+  const service = createCopyService(files, { everything: book.everything, replace: async () => {} }, () => [part]);
+  await service.auto(start, day(start), () => true);
+  assert.equal(disk.size, 0);
+  list = ['AAPL'];
+  await service.auto(start, day(start), () => true);
+  assert.equal(disk.size, 1);
+});
+
 test('first saves the current state, then asks the atomic store to replace it once', async () => {
   const { book, disk, files } = fixture();
   const original = await book.everything();

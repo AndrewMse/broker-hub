@@ -18,7 +18,9 @@ export async function loadRealJournal() {
   const [all, inputs, own] = await Promise.all([book.everything(), tax.inputs(), notes().list()]);
   // The country rule only changes which country a sale counts for, which the journal doesn't show
   const results = resultsOf(all.trades, all.accounts, 'issuer', inputs);
-  return realJournal(results, all.accounts.flatMap((a) => a.holdings), own);
+  // What is held has the better name; what was sold is named by its trades
+  const sold = all.trades.flatMap((t) => (t.name ? [{ id: t.holding, broker: t.broker, code: null, name: t.name }] : []));
+  return realJournal(results, [...all.accounts.flatMap((a) => a.holdings), ...sold], own);
 }
 
 export async function saveRealNote(note: RealNote) {

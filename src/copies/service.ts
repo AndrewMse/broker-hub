@@ -64,8 +64,13 @@ export function createCopyService(files: CopyFiles, storage: CopyStorage, module
           return;
         }
         const data = await storage.everything();
-        if (!allowed() || !data.accounts.length) return;
-        const text = await snapshot(now, modules(), data);
+        const registered = modules();
+        const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+        // Without accounts there can still be a watchlist, alerts or a practice account to keep
+        const anything = data.accounts.length > 0 ||
+          (await Promise.all(registered.map(async (part) => !same(await part.read(), part.empty())))).some(Boolean);
+        if (!allowed() || !anything) return;
+        const text = await snapshot(now, registered, data);
         if (!allowed()) return;
         await files.publish(name, text);
         for (const old of (await dailyNames()).slice(7)) await files.remove(old);
