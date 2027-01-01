@@ -27,16 +27,17 @@ export function createPriceAlerts({ db, facts, now, enabled, notify }: Deps) {
     for (const alert of alerts) await put(tx, alert);
   };
 
+  /** Writes only if the alert is still as it was when the prices were asked for. */
+  const replace = (seen: PriceAlert, next: PriceAlert, allowed = () => true) => db.write(async (tx) => {
+    const current = (await readFrom(tx)).find((a) => a.id === seen.id);
+    if (!current || !allowed() || JSON.stringify(current) !== JSON.stringify(seen)) return false;
+    await put(tx, next);
+    return true;
+  });
+
   /** Saved first, told second: dying in between leaves the mark in the app, never two notifications. */
   async function settle(seen: PriceAlert, next: PriceAlert) {
-    const saved = await db.write(async (tx) => {
-      const current = (await readFrom(tx)).find((a) => a.id === seen.id);
-      // Changed, removed or already settled since the prices were asked for
-      if (!current || !enabled() || JSON.stringify(current) !== JSON.stringify(seen)) return false;
-      await put(tx, next);
-      return true;
-    });
-    if (saved && next.status.is === 'reached') await notify(next).catch(() => {});
+    if ((await replace(seen, next, enabled)) && next.status.is === 'reached') await notify(next).catch(() => {});
   }
 
   return {
@@ -81,12 +82,10 @@ export function createPriceAlerts({ db, facts, now, enabled, notify }: Deps) {
       if (!found.ok || found.value.listing.currency !== alert.currency) return 'noPrice';
       const next = decide({ ...alert, status: { is: 'on' } }, found.value, now().getTime());
       if (next && next.status.is !== 'on' && next.status.is !== 'reached') {
-        await db.write((tx) => put(tx, next));
-        return 'stopped';
+        return (await replace(alert, next)) ? 'stopped' : 'gone';
       }
       if (crosses(alert.direction, alert.price, found.value.price)) return 'stillThere';
-      await db.write((tx) => put(tx, { ...alert, basis: priceDate(found.value), status: { is: 'on' } }));
-      return 'on';
+      return (await replace(alert, { ...alert, basis: priceDate(found.value), status: { is: 'on' } })) ? 'on' : 'gone';
     },
 
     remove: (id: string) => db.write(async (tx) => void (await tx.runAsync('DELETE FROM price_alerts WHERE id = ?', [id]))),

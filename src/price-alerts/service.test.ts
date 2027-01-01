@@ -97,3 +97,18 @@ test('turning on again never compares across a split, or goes off at once', asyn
   assert.equal(await s.service.turnOn('a'), 'on');
   assert.deepEqual(await states(s), ['on']);
 });
+
+test('an alert removed or changed while turning on again is left as the owner put it', async () => {
+  const s = setup();
+  const reached = alert({ price: 300, status: { is: 'reached', price: 301, priceAt: '2026-12-31T20:00:00.000Z' } });
+  await s.service.save(reached);
+  let turning = s.service.turnOn('a');
+  await s.service.remove('a');
+  assert.equal(await turning, 'gone');
+  assert.deepEqual(await s.service.list(), []);
+  await s.service.save(reached);
+  turning = s.service.turnOn('a');
+  await s.service.save(alert({ price: 400 }));
+  assert.equal(await turning, 'gone');
+  assert.deepEqual((await s.service.list()).map((a) => a.price), [400]);
+});
