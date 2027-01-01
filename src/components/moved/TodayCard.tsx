@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { Text } from '@/components/Text';
 import { money } from '@/lib/format';
-import { partly } from '@/moved/moves';
+import { coinsOnly, leading, partly } from '@/moved/moves';
 import { useMoves } from '@/moved/queries';
 import { dayName, phoneDay } from '@/moved/words';
 import { color, radius } from '@/theme/tokens';
@@ -16,7 +16,8 @@ export function TodayCard() {
   if (data && !data.moves.held) return null;
 
   const today = phoneDay(new Date());
-  const [latest, ...older] = data?.moves.days ?? [];
+  const latest = data && leading(data.moves.days);
+  const others = data?.moves.days.filter((d) => d !== latest) ?? [];
   const title = latest ? dayName(latest.day, today) : 'Today';
   const failed = query.isError && !data;
 
@@ -37,6 +38,8 @@ export function TodayCard() {
         <Icon name="chevron-right" size={18} tint={color.inkMuted} />
       </View>
 
+      {latest && latest.day !== today && <Muted>Latest change</Muted>}
+
       {query.isPending && <ActivityIndicator color={color.accent} style={{ alignSelf: 'flex-start' }} accessibilityLabel="Loading" />}
       {failed && <Muted>Couldn’t work out what moved. Tap to try again.</Muted>}
 
@@ -53,12 +56,14 @@ export function TodayCard() {
               <MoveRow key={row.id} row={row} currency={data.currency} first={i === 0} brief />
             ))}
           </View>
-          {older.slice(0, 2).map((d) => (
+          {others.length > 0 && <Muted>Other days, not added in:</Muted>}
+          {others.slice(0, 2).map((d) => (
             <Muted key={d.day}>
-              Not in that figure, {dayName(d.day, today)}: {money(d.total, data.currency, { sign: true })}
+              {dayName(d.day, today)}
+              {coinsOnly(d) ? ', coins only' : ''}: {money(d.total, data.currency, { sign: true })}
             </Muted>
           ))}
-          {older.length > 2 && <Muted>Earlier days are on the next page.</Muted>}
+          {others.length > 2 && <Muted>More days are on the next page.</Muted>}
         </>
       )}
       {data && !latest && (

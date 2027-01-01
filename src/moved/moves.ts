@@ -138,3 +138,10 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
 
 /** Whether a day's total is everything that moved, as far as can be told */
 export const partly = (m: Moves) => m.options > 0 || m.left.length > 0;
+
+/**
+ * The day the card leads with: the latest with something other than coins. Coins alone have a newer
+ * day at weekends and on holidays, and would otherwise hide the last session's move.
+ */
+export const leading = (days: DayMove[]) => days.find((d) => d.rows.some((r) => !r.coin)) ?? days[0];
+export const coinsOnly = (d: DayMove) => d.rows.every((r) => r.coin);

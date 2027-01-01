@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { quoteOf, readChart } from '../prices/parse.ts';
 import type { StockFacts } from '../prices/types.ts';
-import { knownFrom, movesOf, partly } from './moves.ts';
+import { knownFrom, leading, movesOf, partly } from './moves.ts';
 import type { Known } from './types.ts';
 import { dayName, optionsLine, phoneDay } from './words.ts';
 
@@ -140,4 +140,11 @@ test('only today is called today', () => {
   assert.match(dayName('2027-01-08', '2027-01-09'), /Friday/);
   assert.equal(phoneDay(new Date(2027, 0, 9, 0, 5)), '2027-01-09');
   assert.match(optionsLine(2), /^2 options/);
+});
+
+test('a newer day of coins alone doesn’t lead', () => {
+  const map = new Map([['AAA', known()], ['BTC', known({ at: '2027-01-09T08:00:00Z', timezone: 'UTC', coin: true })]]);
+  const coin = holding({ id: 'b', code: 'BTC', name: 'Coin', form: 'crypto' });
+  assert.equal(leading(one([account([holding(), coin])], map).days).day, '2027-01-08');
+  assert.equal(leading(one([account([coin])], map).days).day, '2027-01-09');
 });
