@@ -379,3 +379,37 @@ test('listeners hear of changes only', async () => {
   assert.ok(heard > 0);
   stop();
 });
+
+test('an order being placed right now is not shown as unfinished, and neither is its roll', async () => {
+  const d = desk();
+  await d.limitsOff();
+  await d.filled(put(190), 'sell', 1);
+  const buy = await d.confirm(d.order(put(190), 'buy', 1, { closeOnly: true }));
+  const sell = await d.confirm(d.order(put(190, '2026-04-17'), 'sell', 1));
+  const order = await d.confirm(d.order(share('AAPL'), 'buy', 1));
+  const facts = d.world.prices.facts;
+  const seen: number[][] = [];
+  let looking = false;
+  // Looks at the page each time prices are asked for, as a refresh in the middle would
+  d.world.prices.facts = async (symbol) => {
+    if (!looking) {
+      looking = true;
+      const view = await d.practice.view();
+      seen.push([view.unfinished.length, view.rolls.length]);
+      looking = false;
+    }
+    return facts(symbol);
+  };
+  await d.practice.place(order);
+  await d.practice.startRoll({ id: 'r', buy, sell });
+  assert.ok(seen.length > 3, String(seen.length));
+  assert.deepEqual(seen.filter(([unfinished, rolls]) => unfinished || rolls), []);
+});
+
+test('an order saved but never run is shown as unfinished', async () => {
+  const d = desk();
+  const state = await d.state();
+  state.orders.push({ ...d.order(share('AAPL'), 'buy', 1), status: 'pending', at: d.now().toISOString(), problem: null });
+  await d.db.write((tx) => d.practice.part.write(tx, state));
+  assert.equal((await d.practice.view()).unfinished.length, 1);
+});

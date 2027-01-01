@@ -51,8 +51,14 @@ test('links carry what the order and roll pages need', () => {
 test('an unknown price is named, never counted as 0', () => {
   const positions = [position({}), position({ name: 'MSFT', price: null, unrealized: null })];
   assert.deepEqual(unpriced({ positions }), ['MSFT']);
-  assert.equal(missingNote(['MSFT']), 'Unknown, because there is no price now for MSFT.');
-  assert.equal(missingNote([]), null);
+  assert.equal(missingNote({ positions }), 'Unknown, because there is no price now for MSFT.');
+  assert.equal(missingNote({ positions: [position({})] }), null);
+  const waiting = position({ name: 'AAPL put', price: null, waitingForClose: true });
+  assert.deepEqual(unpriced({ positions: [waiting] }), []);
+  assert.equal(
+    missingNote({ positions: [positions[1], waiting] }),
+    'Unknown, because there is no price now for MSFT, and the closing price isn’t known yet for AAPL put, which expired.',
+  );
   assert.equal(resultFraction({ result: null, startingCash: 100_000 }), null);
   assert.equal(resultFraction({ result: 500, startingCash: 100_000 }), 0.005);
   assert.equal(resultFraction({ result: -1.15, startingCash: 100_000 }), 0);

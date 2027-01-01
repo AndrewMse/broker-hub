@@ -3,7 +3,7 @@ import { freeShares, held, totalsOf, waitingQty } from './book.ts';
 import { daysBetween, instrumentName, keyOf, multiplierOf, today } from './instruments.ts';
 import { closeKey, dataFor, oldSince, priceOf, sharePrice, type Market } from './market.ts';
 import { reopened, type Reopened } from './replay.ts';
-import { accountOf, isExpired, lossToday, valuesOf } from './rules.ts';
+import { accountOf, awaitingClose, isExpired, lossToday, valuesOf } from './rules.ts';
 import { closeInTerms, expiryOutcome, nextToSettle } from './state.ts';
 import type { DayTotal, Fill, Instrument, Limits, Notice, PracticeOrder, PracticeState, Roll, RollStep } from './types.ts';
 
@@ -153,7 +153,9 @@ export function viewOf(state: PracticeState, market: Market, now: Date): Practic
   const positions: PositionView[] = state.positions
     .map(({ instrument: i, qty, average }) => {
       const key = keyOf(i);
-      const price = priceOf(state, market, i, now);
+      // Expired: today's share price says nothing about how it ended
+      const waitingForClose = i.kind === 'option' && isExpired(i.expiry, now);
+      const price = waitingForClose ? null : priceOf(state, market, i, now);
       const spot = sharePrice(state, market, i.symbol, now);
       const multiplier = multiplierOf(i);
       return {
@@ -166,10 +168,10 @@ export function viewOf(state: PracticeState, market: Market, now: Date): Practic
         value: price === null ? null : qty * price * multiplier,
         unrealized: price === null ? null : qty * (price - average) * multiplier,
         sharePrice: spot,
-        pastStrike: i.kind !== 'option' || spot === null ? null : (i.right === 'call' ? spot - i.strike : i.strike - spot) >= 0.01 - 1e-9,
+        pastStrike: i.kind !== 'option' || spot === null || waitingForClose ? null : (i.right === 'call' ? spot - i.strike : i.strike - spot) >= 0.01 - 1e-9,
         daysLeft: i.kind !== 'option' ? null : daysBetween(day, i.expiry),
         sharesMissing: missing.get(key) ?? 0,
-        waitingForClose: i.kind === 'option' && isExpired(i.expiry, now),
+        waitingForClose,
         frozen: !!state.stocks.find((s) => s.symbol === i.symbol)?.frozen,
         byHand: byHandOf(state, market, i, qty, now),
         reopened: pairs.get(key) ?? null,
@@ -183,7 +185,7 @@ export function viewOf(state: PracticeState, market: Market, now: Date): Practic
       : [],
   );
 
-  const worth = valuesOf(state, market, now);
+  const worth = awaitingClose(state, now) ? null : valuesOf(state, market, now);
   const share = (value: number) => (worth && worth.total > 0 ? value / worth.total : null);
   const symbols = new Set([...state.positions.map((p) => p.instrument.symbol)]);
 

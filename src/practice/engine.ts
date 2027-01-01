@@ -12,6 +12,7 @@ import { instrumentName, keyOf, today, validInstrument } from './instruments.ts'
 import { closeKey, dataFor, noMarket, oldSince, priceOf, stockData, type Market } from './market.ts';
 import { historyCsv, trades, type Trade } from './replay.ts';
 import {
+  awaitingClose,
   checkWaiting,
   evaluate,
   isExpired,
@@ -118,6 +119,21 @@ export function createPractice({ db, prices, now }: Deps) {
   const listeners = new Set<() => void>();
   const tell = () => listeners.forEach((listener) => listener());
 
+  /** Ids of the orders and rolls being placed at this moment. Not saved: after a restart nothing is. */
+  const running = new Set<string>();
+
+  async function whileRunning<T>(ids: string[], task: () => Promise<T>): Promise<T> {
+    const mine = ids.filter((id) => !running.has(id));
+    for (const id of mine) running.add(id);
+    try {
+      return await task();
+    } finally {
+      for (const id of mine) running.delete(id);
+      // The page drew itself without these while they ran: let it look again
+      if (mine.length) tell();
+    }
+  }
+
   async function readFrom(from: Reader): Promise<PracticeState> {
     const row = await from.getFirstAsync<{ data: string }>('SELECT data FROM practice_state WHERE id = 1', []);
     return row ? (JSON.parse(row.data) as PracticeState) : emptyState();
@@ -174,7 +190,7 @@ export function createPractice({ db, prices, now }: Deps) {
 
   function recordTotal(state: PracticeState, market: Market) {
     const at = now();
-    if (!state.fills.length) return;
+    if (!state.fills.length || awaitingClose(state, at)) return;
     const worth = valuesOf(state, market, at);
     if (!worth) return;
     const day = today(at);
@@ -292,7 +308,9 @@ export function createPractice({ db, prices, now }: Deps) {
     return outcome;
   }
 
-  async function placeNow(input: OrderInput): Promise<Outcome> {
+  const placeNow = (input: OrderInput) => whileRunning([input.id], () => placeSaved(input));
+
+  async function placeSaved(input: OrderInput): Promise<Outcome> {
     const wrong = shapeProblem(input);
     if (wrong) {
       const existing = (await read()).orders.find((o) => o.id === input.id);
@@ -446,10 +464,10 @@ export function createPractice({ db, prices, now }: Deps) {
         }),
       ),
 
-    startRoll: (input: RollInput) => inTurn(() => startRollNow(input)),
+    startRoll: (input: RollInput) => inTurn(() => whileRunning([input.id, input.buy.id], () => startRollNow(input))),
 
     /** Sells after a buy back that went through. A new `sell.id` is needed once the last one was refused. */
-    resumeRoll: (rollId: string, sell: OrderInput) => inTurn(() => resumeRollNow(rollId, sell)),
+    resumeRoll: (rollId: string, sell: OrderInput) => inTurn(() => whileRunning([rollId], () => resumeRollNow(rollId, sell))),
 
     leaveRoll: (rollId: string) =>
       inTurn(() =>
@@ -536,9 +554,18 @@ export function createPractice({ db, prices, now }: Deps) {
 
     /** The practice page. Reads only; call `catchUp` to move things on. */
     view: async (): Promise<PracticeView> => {
+      // Taken on both sides of the read: a placement can start or end while it waits
+      const before = [...running];
       const state = await read();
+      const busy = new Set([...before, ...running]);
       const market = await gather(state);
-      return viewOf(state, market, now());
+      const view = viewOf(state, market, now());
+      // Being placed right now is not unfinished
+      return {
+        ...view,
+        unfinished: view.unfinished.filter((o) => !busy.has(o.id)),
+        rolls: view.rolls.filter((r) => !busy.has(r.roll.id)),
+      };
     },
 
     /** The saved account, without prices */

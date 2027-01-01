@@ -34,6 +34,10 @@ export const oldPrice = (symbol: string, day: string, nothing = 'Nothing was pla
 
 export const isExpired = (expiry: string, now: Date) => now.getTime() >= expiryMoment(expiry).getTime();
 
+/** Whether anything held has expired and waits for its closing price: what it is worth isn't known. */
+export const awaitingClose = (state: PracticeState, now: Date) =>
+  state.positions.some((p) => p.instrument.kind === 'option' && isExpired(p.instrument.expiry, now));
+
 /** Whether the stock still has an expired option waiting for its closing price. */
 export const unsettled = (state: PracticeState, symbol: string, now: Date) =>
   state.positions.some((p) => p.instrument.symbol === symbol && p.instrument.kind === 'option' && isExpired(p.instrument.expiry, now));

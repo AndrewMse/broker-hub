@@ -4,13 +4,13 @@ import { Text } from '@/components/Text';
 import { dataDate, percent } from '@/lib/format';
 import type { PracticeView } from '@/practice';
 import { color, radius, space } from '@/theme/tokens';
-import { chartSeries, missingNote, resultFraction, unpriced } from './present';
+import { chartSeries, missingNote, resultFraction } from './present';
 import { Card, Line, Title } from './ui';
 import { dollars, signed, toneOf } from './words';
 
 export function Summary({ view }: { view: PracticeView }) {
   const fraction = resultFraction(view);
-  const missing = missingNote(unpriced(view));
+  const missing = missingNote(view);
   const result = view.result === null ? 'Unknown' : `${signed(view.result)}${fraction === null ? '' : ` (${percent(fraction, 2)})`}`;
   return (
     <View style={{ backgroundColor: color.surface, borderRadius: radius.panel, borderWidth: 2, borderColor: color.accentMid, padding: space.l, gap: space.m }}>
@@ -29,9 +29,6 @@ export function Summary({ view }: { view: PracticeView }) {
         </Text>
       </View>
       {missing && <Text variant="secondary">{missing}</Text>}
-      {view.total !== null && view.positions.some((p) => p.waitingForClose) && (
-        <Text variant="secondary">An expired option is still counted at an estimate, until its closing price is known.</Text>
-      )}
       <View style={{ gap: space.s }}>
         <Line label="Result since the start" value={result} tone={toneOf(view.result)} />
         <Line label="Started with" value={dollars(view.startingCash)} />

@@ -114,7 +114,7 @@ async function run(seed: number, steps: number, seen: Map<string, number>) {
 
     const view = await d.balanced();
     const where = `seed ${seed}, step ${step}`;
-    assert.ok(view.total !== null || d.world.down, where);
+    assert.ok(view.total !== null || d.world.down || view.positions.some((p) => p.waitingForClose), where);
     if (!frozenClosed && view.setAside > 0 && !view.positions.some((p) => p.frozen)) {
       assert.ok(view.freeCash > -0.01, `${where}: ${view.freeCash} free with ${view.setAside} set aside`);
     }

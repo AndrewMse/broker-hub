@@ -43,7 +43,7 @@ export default function PracticePage() {
     setPulled(false);
   }, [refetch]);
   const view = query.data;
-  const unknownPrices = !!view && (view.positions.some((p) => p.price === null) || view.waiting.some((o) => o.price === null));
+  const unknownPrices = !!view && (view.positions.some((p) => p.price === null && !p.waitingForClose) || view.waiting.some((o) => o.price === null));
 
   return (
     <>

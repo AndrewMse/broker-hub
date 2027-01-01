@@ -28,12 +28,19 @@ export const isEmpty = (v: Pick<PracticeView, 'fills' | 'positions' | 'waiting' 
   !v.fills.length && !v.positions.length && !v.waiting.length && !v.unfinished.length && !v.rolls.length;
 
 /** What has no price now, by name: why a total is unknown, or a waiting order's price. */
-export function unpriced(v: { positions: Pick<PositionView, 'name' | 'price'>[] }) {
-  return v.positions.filter((p) => p.price === null).map((p) => p.name);
+export function unpriced(v: { positions: Pick<PositionView, 'name' | 'price' | 'waitingForClose'>[] }) {
+  return v.positions.filter((p) => p.price === null && !p.waitingForClose).map((p) => p.name);
 }
 
-export const missingNote = (names: string[]) =>
-  !names.length ? null : `Unknown, because there is no price now for ${names.join('; ')}.`;
+export function missingNote(v: { positions: Pick<PositionView, 'name' | 'price' | 'waitingForClose'>[] }) {
+  const names = unpriced(v);
+  const waiting = v.positions.filter((p) => p.waitingForClose).map((p) => p.name);
+  const why = [
+    ...(names.length ? [`there is no price now for ${names.join('; ')}`] : []),
+    ...(waiting.length ? [`the closing price isn’t known yet for ${waiting.join('; ')}, which expired`] : []),
+  ];
+  return why.length ? `Unknown, because ${why.join(', and ')}.` : null;
+}
 
 /** The result since the start as a fraction of the starting money. */
 export function resultFraction(v: Pick<PracticeView, 'result' | 'startingCash'>) {

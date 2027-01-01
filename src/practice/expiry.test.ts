@@ -427,3 +427,19 @@ test('a stock not looked at for a year is frozen rather than trusted', async () 
   await d.practice.catchUp();
   assert.ok((await d.practice.view()).positions[0].frozen);
 });
+
+test('while an expired option waits, its value and the total are unknown, not an estimate', async () => {
+  const d = desk();
+  await d.filled(put(190), 'sell', 1);
+  const recorded = (await d.state()).totals;
+  d.at(after);
+  d.world.stock('AAPL', 150);
+  await d.practice.catchUp();
+  const view = await d.practice.view();
+  const [waiting] = view.positions;
+  assert.deepEqual([waiting.price, waiting.value, waiting.unrealized, waiting.pastStrike], [null, null, null, null]);
+  assert.deepEqual([view.total, view.positionsValue, view.unrealized, view.result, view.usage.invested], [null, null, null, null, null]);
+  assert.equal(view.sold[0].buyBack, null);
+  // No total is written down for the day either
+  assert.deepEqual((await d.state()).totals, recorded);
+});
