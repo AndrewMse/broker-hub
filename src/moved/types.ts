@@ -1,0 +1,60 @@
+import type { BrokerId } from '../api/types.ts';
+
+/** A stock's latest price with the close before it. Saved on the phone for when Yahoo can't be reached. */
+export interface Known {
+  price: number;
+  /** ISO time of the price */
+  at: string;
+  previousClose: number | null;
+  /** The day of that close, on the exchange's calendar */
+  previousDay: string | null;
+  currency: string | null;
+  timezone: string;
+  coin: boolean;
+  splits: { date: string; ratio: number }[];
+}
+
+export type Why = 'noPrice' | 'noPrevious' | 'noRate' | 'currency' | 'mismatch' | 'split' | 'boughtSince';
+
+export interface Row {
+  id: string;
+  symbol: string;
+  name: string;
+  brokers: BrokerId[];
+  /** What it added (or took, when negative), in the currency asked for */
+  amount: number;
+  /** The stock's price change as a fraction. Null when the parts don't share one. */
+  change: number | null;
+  /** Some or all of it was bought that day, and counts from the price paid */
+  bought: boolean;
+  /** A purchase since the last close couldn't be placed, so everything counts from that close */
+  unplaced: boolean;
+  coin: boolean;
+}
+
+/** The moves of one day. Days are never added together. */
+export interface DayMove {
+  /** The day of the prices, on the exchange's calendar */
+  day: string;
+  total: number;
+  /** Biggest effect first */
+  rows: Row[];
+}
+
+export interface Left {
+  id: string;
+  name: string;
+  brokers: BrokerId[];
+  why: Why;
+}
+
+export interface Moves {
+  /** Newest first */
+  days: DayMove[];
+  /** Options held, whose change is never known */
+  options: number;
+  /** Everything else that couldn't be worked out */
+  left: Left[];
+  /** Holdings of all kinds */
+  held: number;
+}

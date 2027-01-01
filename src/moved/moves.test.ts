@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { BookAccount, BookHolding } from '../book/types.ts';
+import { quoteOf, readChart } from '../prices/parse.ts';
+import type { StockFacts } from '../prices/types.ts';
+import { knownFrom, movesOf, partly } from './moves.ts';
+import type { Known } from './types.ts';
+import { dayName, optionsLine, phoneDay } from './words.ts';
+
+// All invented
+
+const holding = (h: Partial<BookHolding> = {}): BookHolding => ({
+  id: 'a', broker: 'ibkr', code: 'AAA', isin: null, name: 'Invented A', form: 'share', qty: 10,
+  currency: 'USD', lots: [], moneyIn: null, option: null, stated: null, ...h,
+});
+const account = (holdings: BookHolding[], a: Partial<BookAccount> = {}): BookAccount => ({
+  broker: 'ibkr', source: 'connected', asOf: '2027-01-08', cash: [], holdings, ...a,
+});
+const known = (k: Partial<Known> = {}): Known => ({
+  price: 110, at: '2027-01-08T20:00:00Z', previousClose: 100, previousDay: '2027-01-07', currency: 'USD',
+  timezone: 'America/New_York', coin: false, splits: [], ...k,
+});
+const prices = (k: Partial<Known> = {}) => new Map([['AAA', known(k)]]);
+const rates = new Map([['USD', 0.9]]);
+const one = (accounts: BookAccount[], map = prices(), r = rates) => movesOf(accounts, map, r);
+
+test('quantity x change x rate, summed per stock across brokers', () => {
+  const m = one([account([holding()]), account([holding({ id: 'b', broker: 'etoro', qty: 5 })], { broker: 'etoro' })]);
+  assert.equal(m.days.length, 1);
+  assert.equal(m.days[0].rows.length, 1);
+  assert.equal(m.days[0].total, 135);
+  assert.deepEqual(m.days[0].rows[0].brokers, ['ibkr', 'etoro']);
+  assert.ok(Math.abs(m.days[0].rows[0].change! - 0.1) < 1e-9);
+  assert.equal(partly(m), false);
+});
+
+test('a short position and a CFD count with their sign and full size', () => {
+  const m = one([account([holding({ qty: -3, form: 'cfd', moneyIn: 20 })])]);
+  assert.equal(m.days[0].total, -27);
+});
+
+test('biggest effect first, down as well as up', () => {
+  const map = new Map([['AAA', known()], ['BBB', known({ price: 50 })]]);
+  const m = one([account([holding(), holding({ id: 'b', code: 'BBB', name: 'Invented B' })])], map);
+  assert.deepEqual(m.days[0].rows.map((r) => r.amount), [-450, 90]);
+});
+
+test('options and anything without a figure are left out, never counted as 0', () => {
+  const m = one(
+    [account([
+      holding({ id: 'o', option: { kind: 'put', strike: 1, expiry: '2027-02-01', multiplier: 100 }, qty: -1 }),
+      holding({ id: 'n', code: null, name: 'No code' }),
+      holding({ id: 'p', code: 'NOPREV', name: 'No close' }),
+      holding({ id: 'r', code: 'EUR', name: 'No rate', currency: 'EUR' }),
+      holding({ id: 'c', code: 'GBP', name: 'Other money' }),
+    ])],
+    new Map([['NOPREV', known({ previousClose: null })], ['EUR', known({ currency: 'EUR' })], ['GBP', known({ currency: 'GBP' })]]),
+  );
+  assert.equal(m.days.length, 0);
+  assert.equal(m.options, 1);
+  assert.deepEqual(m.left.map((l) => l.why).sort(), ['currency', 'noPrevious', 'noPrice', 'noRate']);
+  assert.equal(m.held, 5);
+  assert.equal(partly(m), true);
+});
+
+test('each day has its own total', () => {
+  const map = new Map([['AAA', known()], ['BBB', known({ at: '2027-01-11T12:00:00Z', previousDay: '2027-01-08', timezone: 'Europe/London' })]]);
+  const m = one([account([holding(), holding({ id: 'b', code: 'BBB', name: 'Invented B' })])], map);
+  assert.deepEqual(m.days.map((d) => [d.day, d.total]), [['2027-01-11', 90], ['2027-01-08', 90]]);
+});
+
+test('the day is the exchange’s, and coins have one at weekends', () => {
+  const map = new Map([['AAA', known({ at: '2027-01-08T23:30:00Z', timezone: 'Asia/Tokyo' })], ['BTC', known({ at: '2027-01-09T08:00:00Z', timezone: 'UTC', coin: true })]]);
+  const m = one([account([holding(), holding({ id: 'b', code: 'BTC', name: 'Coin', form: 'crypto' })])], map);
+  assert.deepEqual(m.days.map((d) => d.day), ['2027-01-09']);
+  assert.equal(m.days[0].rows.filter((r) => r.coin).length, 1);
+});
+
+test('a split since the close leaves the stock out', () => {
+  for (const date of ['2027-01-08', '2027-01-11']) {
+    const m = one([account([holding()])], prices({ splits: [{ date, ratio: 2 }], previousClose: 220 }));
+    assert.equal(m.days.length, 0);
+    assert.equal(m.left[0].why, 'split');
+  }
+});
+
+test('an unanswered split of typed shares is applied to both prices', () => {
+  const typed = account([holding()], { source: 'typed', asOf: '2026-12-01' });
+  const m = one([typed], prices({ splits: [{ date: '2026-12-15', ratio: 4 }] }));
+  assert.equal(m.days[0].total, 10 * 40 * 0.9);
+});
+
+test('a connected price far from the broker’s is left out', () => {
+  const m = one([account([holding({ stated: { price: 400, on: '2027-01-07' } })])]);
+  assert.equal(m.left[0].why, 'mismatch');
+});
+
+test('pence are turned into pounds for both prices', () => {
+  const chart = readChart({ chart: { result: [{
+    meta: { symbol: 'X.L', currency: 'GBp', exchangeTimezoneName: 'Europe/London', regularMarketPrice: 510, regularMarketTime: Date.parse('2027-01-08T16:00:00Z') / 1000 },
+    timestamp: [Date.parse('2027-01-07T08:00:00Z') / 1000, Date.parse('2027-01-08T08:00:00Z') / 1000],
+    indicators: { quote: [{ close: [500, 510] }] },
+  }] } });
+  assert.ok(chart.ok);
+  const quote = quoteOf(chart.value);
+  assert.ok(quote.ok);
+  const facts = { ...quote.value, points: [{ date: '2027-01-07', close: 5 }], splits: [] } as unknown as StockFacts;
+  const k = knownFrom(facts);
+  assert.equal(k.previousDay, '2027-01-07');
+  const m = movesOf([account([holding({ code: 'X.L', currency: 'GBP', qty: 100 })])], new Map([['X.L', k]]), new Map([['GBP', 1]]));
+  assert.ok(Math.abs(m.days[0].total - 10) < 1e-9);
+});
+
+test('shares bought that day move only from the price paid', () => {
+  const lots = [{ boughtOn: '2026-03-01', qty: 6, price: 50 }, { boughtOn: '2027-01-08', qty: 4, price: 108 }];
+  const m = one([account([holding({ lots })])], prices(), new Map([['USD', 1]]));
+  assert.equal(m.days[0].total, 6 * 10 + 4 * 2);
+  assert.equal(m.days[0].rows[0].bought, true);
+});
+
+test('all bought that day needs no earlier close', () => {
+  const m = one([account([holding({ lots: [{ boughtOn: '2027-01-08', qty: 10, price: 100 }] })])], prices({ previousClose: null, previousDay: null }));
+  assert.equal(m.days[0].total, 90);
+  assert.equal(m.days[0].rows[0].change, null);
+});
+
+test('shares bought after the latest price did not move with it', () => {
+  const m = one([account([holding({ lots: [{ boughtOn: '2027-01-09', qty: 10, price: 100 }] })])]);
+  assert.equal(m.left[0].why, 'boughtSince');
+});
+
+test('purchases that don’t add up count from the close, and say so', () => {
+  const m = one([account([holding({ lots: [{ boughtOn: '2027-01-08', qty: 4, price: 108 }] })])]);
+  assert.equal(m.days[0].total, 90);
+  assert.equal(m.days[0].rows[0].unplaced, true);
+});
+
+test('only today is called today', () => {
+  assert.equal(dayName('2027-01-08', '2027-01-08'), 'Today');
+  assert.match(dayName('2027-01-08', '2027-01-09'), /Friday/);
+  assert.equal(phoneDay(new Date(2027, 0, 9, 0, 5)), '2027-01-09');
+  assert.match(optionsLine(2), /^2 options/);
+});
