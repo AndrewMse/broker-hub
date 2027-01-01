@@ -218,3 +218,16 @@ test('a statement and the connection count a trade once; identical trades in one
   assert.deepEqual(countedTrades([row, ...parts]).map((t) => t.id), ['a', 'b']);
   assert.equal(countedTrades([sale({ id: 'csv:y:1' }), sale({ id: 'csv:y:2' })]).length, 2);
 });
+
+test('a cancelled sale leaves no gain, and what was bought keeps its average', () => {
+  const bought = sale({ at: '2026-01-05', qty: 10, price: 10, realized: 0 });
+  const held = [account({ holdings: [holding({ qty: 6 })] })];
+  const sold = sale({ at: '2026-03-02', qty: -4, price: 20, realized: 40 });
+  const wrong = sale({ id: 'x', at: '2026-02-02', qty: -4, price: 30, realized: 80 });
+  const back = sale({ id: 'x:cancel', at: '2026-02-03', qty: 4, price: 30, realized: -80 });
+  const plain = resultsOf([bought, sold], held, 'issuer', emptyInputs());
+  assert.deepEqual(plain.map((r) => [r.amount, r.basis]), [[40, 'average']]);
+  assert.deepEqual(resultsOf([bought, wrong, back, sold], held, 'issuer', emptyInputs()), plain);
+  // Without the trade it undoes, only the broker's own figures are used
+  assert.deepEqual(resultsOf([bought, back, sold], held, 'issuer', emptyInputs()).map((r) => [r.amount, r.basis]), [[-80, 'broker'], [40, 'broker']]);
+});

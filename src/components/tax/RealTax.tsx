@@ -13,7 +13,7 @@ import { rulesFor, taxRules } from '@/tax/rules';
 import { color, space } from '@/theme/tokens';
 import { useRomanianYear, useTaxRecords } from './hooks';
 import {
-  availableYears, brokerName, cassHeadline, countryLines, countryName, describeGap, hasForeignFigures, holdingName, kindName,
+  availableYears, brokerName, cassHeadline, countryLines, countryName, describeGap, hasForeignFigures, holdingName, kindName, namesOf,
   lei, leftOutLines, longDate, ruleName, shownCountries, splitGaps, taxHeadline, xtbNote, type KnownYear,
 } from './presentation';
 import { Choices, Line, TaxAction, TaxPage } from './ui';
@@ -79,7 +79,7 @@ export function RealTax() {
         <Text>Nothing to estimate yet. Add an Interactive Brokers or eToro account, or a statement.</Text>
       )}
       {shown?.known && something && (
-        <Figures key={shown.year} year={shown} held={all?.accounts.flatMap((a) => a.holdings) ?? []} edit={fresh ? edit : undefined} />
+        <Figures key={shown.year} year={shown} held={all ? namesOf(all) : []} edit={fresh ? edit : undefined} />
       )}
 
       <Section title="Which country counts for gains?" bare>

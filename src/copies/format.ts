@@ -37,7 +37,8 @@ const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite });
 const form = oneOf('share', 'etf', 'cfd', 'option', 'crypto', 'bond', 'other');
 const option = shape({
   kind: oneOf('put', 'call'), strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
-  expiry: validDay, multiplier: (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+  // Not always a whole number: some futures options count in fractions
+  expiry: validDay, multiplier: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
 });
 const holding = shape({
   id: text, broker, code: nullable(text), isin: nullable(text), name: text,
@@ -49,11 +50,15 @@ const account = shape({
   broker, source: oneOf('typed', 'connected'), asOf: dateOrMoment,
   cash: array(shape({ currency, amount: finite })), holdings: array(holding),
 });
-const trade = shape({
+const named = (fields: Record<string, Check>): Check => {
+  const [without, withName] = [shape(fields), shape({ ...fields, name: text })];
+  return (v) => without(v) || withName(v);
+};
+const trade = named({
   id: text, broker, holding: text, form: nullable(form), at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
 });
-const dividend = shape({
+const dividend = named({
   id: text, broker, holding: text, paidOn: validDay, gross: finite, withheld: finite, currency, country: nullable(text),
 });
 const dayTotal = shape({ day: validDay, currency, total: finite, changed: bool });

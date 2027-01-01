@@ -1,7 +1,7 @@
 import type { BrokerId } from '../api/types.ts';
 import type { BookHolding, Lot } from '../book/types.ts';
 import type { Listing } from '../prices/types.ts';
-import { readPositiveNumber, type ConfirmedNumber } from './numbers.ts';
+import { readNumber, readPositiveNumber, type ConfirmedNumber } from './numbers.ts';
 
 export const COMMON_CURRENCIES = ['RON', 'EUR', 'USD', 'GBP'] as const;
 
@@ -77,6 +77,8 @@ export interface HoldingDraft {
   moneyInConfirmed?: ConfirmedNumber | null;
   lots: LotDraft[];
   stated: BookHolding['stated'];
+  /** The saved quantity, kept while the purchases still add up to it: adding them again can differ in the last decimal */
+  keptQty?: number;
 }
 
 export interface LotFieldErrors {
@@ -121,7 +123,7 @@ export function validateHoldingDraft(
 
   const currencyCheck = validateCurrencyCode(draft.currency);
   if (!currencyCheck.ok) {
-    errors.currency = currencyCheck.message;
+    errors.currency = draft.currency.trim() ? currencyCheck.message : 'Choose the currency this is priced in.';
   }
 
   let moneyInValue: number | null = null;
@@ -176,7 +178,9 @@ export function validateHoldingDraft(
     return { ok: false, errors };
   }
 
-  const qty = builtLots.reduce((s, l) => s + l.qty, 0);
+  const added = builtLots.reduce((s, l) => s + l.qty, 0);
+  const kept = draft.keptQty;
+  const qty = kept !== undefined && Math.abs(added - kept) <= 1e-9 * Math.max(1, Math.abs(kept)) ? kept : added;
   const form: BookHolding['form'] = draft.exposureKind === 'cfd' ? 'cfd' : realFormFor(draft);
 
   const isin = draft.isin?.trim() || null;
@@ -246,7 +250,29 @@ export function draftFromHolding(h: BookHolding): HoldingDraft {
     moneyInConfirmed: h.moneyIn !== null ? { forText: moneyInText, value: h.moneyIn } : null,
     lots,
     stated: h.stated,
+    keptQty: h.qty,
   };
+}
+
+const sameFigures = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => sameFigures((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+};
+
+/**
+ * Why a saved holding can't be edited here, in the owner's words, or null when it can. Editing is
+ * only offered when saving without a change would leave the holding exactly as it is.
+ */
+export function editProblem(h: BookHolding, today: string): string | null {
+  if (h.option) return 'Options can’t be edited by hand yet.';
+  if (h.form !== 'cfd' && h.qty < 0) return 'You sold this before buying it. Editing it here would turn it into something you own.';
+  if (h.form !== 'cfd' && h.moneyIn !== null) return 'Part of this was bought with borrowed money, which editing here would lose.';
+  if (h.form === 'cfd' && h.moneyIn === null) return 'The money put into this CFD isn’t known, so it can’t be edited here.';
+  if (!h.lots.length) return 'What you paid for this isn’t known, so it can’t be edited here.';
+  const again = validateHoldingDraft(draftFromHolding(h), h.broker, today);
+  return again.ok && sameFigures(again.holding, h) ? null : 'These figures can’t be edited here without changing them.';
 }
 
 export interface CashDraftValidation {
@@ -258,9 +284,17 @@ export type CashDraftOutcome =
   | CashDraftValidation
   | { ok: false; currencyError?: string; amountError?: string; amountChoices?: [number, number] };
 
+function readCash(raw: string, confirmed?: ConfirmedNumber | null): { ok: true; value: number } | { ok: false; message: string; choices?: [number, number] } {
+  const parsed = readNumber(raw, confirmed);
+  if (parsed.status === 'ok') return { ok: true, value: parsed.value };
+  if (parsed.status === 'ambiguous') return { ok: false, message: 'Choose which number you meant for cash amount.', choices: parsed.choices };
+  return { ok: false, message: parsed.status === 'empty' ? 'Enter cash amount.' : 'Cash amount isn’t a clear number.' };
+}
+
 export function validateCashEntry(currencyRaw: string, amountRaw: string, confirmed?: ConfirmedNumber | null): CashDraftOutcome {
   const currencyCheck = validateCurrencyCode(currencyRaw);
-  const amountCheck = readPositiveNumber(amountRaw, 'Cash amount', confirmed);
+  // Negative is borrowed money, and zero is a balance too
+  const amountCheck = readCash(amountRaw, confirmed);
   if (currencyCheck.ok && amountCheck.ok) {
     return { ok: true, entry: { currency: currencyCheck.code, amount: amountCheck.value } };
   }

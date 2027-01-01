@@ -1,5 +1,5 @@
 import type { StockFacts } from '../prices/types.ts';
-import type { BookAccount, BookHolding } from './types.ts';
+import type { BookAccount, BookChange, BookHolding } from './types.ts';
 
 /**
  * Splits after the date of typed-in data. Nothing changes until the owner confirms. Pure.
@@ -63,6 +63,28 @@ export function typedAccount(
   };
 }
 
+/** Marks a holding as right up to that day, so that earlier splits aren't asked about. */
+const markedOn = (id: string, date: string) => `${id.replace(marker, '')}~${date}`;
+
+/** A price already entered since a split is a new one for that split */
+function statedAfter(holding: BookHolding, splits: PendingSplit['splits']): BookHolding['stated'] {
+  const { stated } = holding;
+  return stated && { ...stated, price: stated.price / product(splits.filter((s) => s.date > stated.on.slice(0, 10))) };
+}
+
+/**
+ * The owner's number already counts the split. Quantity and purchases stay; only the price typed
+ * before the split is brought up to it.
+ */
+export function keepSplit(account: BookAccount, pending: Pick<PendingSplit, 'holding' | 'date' | 'splits'>): BookAccount {
+  return {
+    ...account,
+    holdings: account.holdings.map((h) =>
+      h.id === pending.holding ? { ...h, id: markedOn(h.id, pending.date), stated: statedAfter(h, pending.splits) } : h,
+    ),
+  };
+}
+
 /** The account with a holding's splits applied, once the owner has confirmed. */
 export function applySplit(account: BookAccount, pending: Pick<PendingSplit, 'holding' | 'date' | 'ratio' | 'splits'>): BookAccount {
   const { ratio, date, splits } = pending;
@@ -70,16 +92,27 @@ export function applySplit(account: BookAccount, pending: Pick<PendingSplit, 'ho
     ...account,
     holdings: account.holdings.map((h) => {
       if (h.id !== pending.holding) return h;
-      // A price already entered since a split is a new one for that split
-      const since = h.stated ? product(splits.filter((s) => s.date > h.stated!.on.slice(0, 10))) : 1;
       return {
         ...h,
-        id: `${h.id.replace(marker, '')}~${date}`,
+        id: markedOn(h.id, date),
         qty: h.qty * ratio,
         lots: h.lots.map((l) => ({ ...l, qty: l.qty * ratio, price: l.price / ratio })),
         option: h.option && { ...h.option, strike: h.option.strike / ratio },
-        stated: h.stated && { ...h.stated, price: h.stated.price / since },
+        stated: statedAfter(h, splits),
       };
     }),
   };
 }
+
+/**
+ * For `book.update`, once the owner has answered. A split already answered, or a holding since gone
+ * or no longer typed in, changes nothing.
+ */
+const answerWith =
+  (answer: (account: BookAccount, pending: PendingSplit) => BookAccount) =>
+  (pending: PendingSplit) =>
+  (account: BookAccount | null): BookChange | null =>
+    account?.source === 'typed' && account.holdings.some((h) => h.id === pending.holding) ? { account: answer(account, pending) } : null;
+
+export const splitChange = answerWith(applySplit);
+export const keepChange = answerWith(keepSplit);

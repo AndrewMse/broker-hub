@@ -11,7 +11,7 @@ test('reads every trade once, with its country, and never the name or account', 
     [['ibkr:265598', -10, 1199, 1, 'US', '2026-03-02'], ['ibkr:265598', 10, 0, 1, 'US', '2026-02-02'], ['ibkr:700001', 1, 150, 0, 'US', '2026-03-20']],
   );
   assert.deepEqual(s.instruments.map((i) => i.kind), ['share', 'option']);
-  assert.deepEqual(s.dividends, [{ id: 'div:265598:2026-05-01:USD', broker: 'ibkr', holding: 'ibkr:265598', paidOn: '2026-05-01', gross: 25, withheld: 2.5, currency: 'USD', country: 'US' }]);
+  assert.deepEqual(s.dividends, [{ id: 'div:265598:2026-05-01:USD', broker: 'ibkr', holding: 'ibkr:265598', paidOn: '2026-05-01', gross: 25, withheld: 2.5, currency: 'USD', country: 'US', name: 'APPLE INC' }]);
   assert.doesNotMatch(JSON.stringify(s), /Invented Person|U0000000/);
 });
 
