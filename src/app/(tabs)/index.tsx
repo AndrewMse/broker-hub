@@ -21,6 +21,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { SplitBar } from '@/components/SplitBar';
 import { SplitQuestionCard } from '@/components/SplitQuestionCard';
 import { LoadError, Loading } from '@/components/States';
+import { useStockCode } from '@/components/stock/use-stock-code';
 import { SwitchTabs } from '@/components/SwitchTabs';
 import { TaxCard } from '@/components/tax/TaxCard';
 import { Text } from '@/components/Text';
@@ -830,6 +831,7 @@ function CashCard({
 }
 
 function LeftOutRow({ item, first }: { item: LeftOutItem; first: boolean }) {
+  const code = useStockCode(item.kind === 'holding' ? [item.holding] : []);
   if (item.kind === 'cash') {
     return (
       <View
@@ -866,7 +868,7 @@ function LeftOutRow({ item, first }: { item: LeftOutItem; first: boolean }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${item.instrument.name} at ${item.broker.name}, ${qtyText}, no price`}
-      onPress={() => router.push({ pathname: '/instrument/[id]', params: { id: item.instrument.id } })}
+      onPress={() => router.push(code ? { pathname: '/stock/[code]', params: { code } } : { pathname: '/instrument/[id]', params: { id: item.instrument.id } })}
       style={({ pressed }) => ({
         minHeight: 48,
         paddingVertical: 10,
