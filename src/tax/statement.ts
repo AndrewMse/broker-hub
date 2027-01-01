@@ -75,6 +75,8 @@ function periodDay(text: string | undefined) {
 }
 
 const wanted = new Set(['Statement', 'Trades', 'Financial Instrument Information', 'Dividends', 'Withholding Tax']);
+const totals = new Set(['SubTotal', 'Total', 'Notes']);
+const rowKinds = new Set(['Order', 'Trade', 'ClosedLot', 'Execution', 'SymbolSummary', 'AssetSummary', 'Lot', 'WashSale']);
 const isinCountry = (isin: string | undefined) => (isin && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin) && !isin.startsWith('XS') ? isin.slice(0, 2) : null);
 const round = (x: number) => Math.round(x * 1e8) / 1e8;
 
@@ -82,10 +84,13 @@ export function readActivityStatement(text: string): ImportedStatement {
   if (text.length > maxStatementBytes) throw new StatementError('That file is too large for a statement.');
   const sections: Record<string, Record<string, string>[]> = {};
   const heads: Record<string, string[]> = {};
+  let garbled = 0;
   for (const [section, type, ...cells] of parseCsv(text.replace(/^\uFEFF/, ''))) {
     if (!wanted.has(section)) continue;
     if (type === 'Header') heads[section] = cells;
     else if (type === 'Data' && heads[section]) (sections[section] ||= []).push(Object.fromEntries(heads[section].map((h, i) => [h, cells[i]])));
+    // A dated line of an unknown kind may be a trade or payment the file lost
+    else if (!totals.has(type) && section !== 'Statement' && cells.some((c) => /^\d{4}-\d{2}-\d{2}\b/.test(c))) garbled++;
   }
   if (!sections.Statement || !(sections.Trades || sections.Dividends || sections['Financial Instrument Information'])) {
     throw new StatementError('This doesn’t look like an Interactive Brokers activity statement. Export it as CSV, in English.');
@@ -106,7 +111,7 @@ export function readActivityStatement(text: string): ImportedStatement {
   }
   const countryOf = (symbol: string) => info[symbol]?.country ?? info[info[symbol]?.underlying]?.country ?? info[symbol.split(' ')[0]]?.country ?? null;
 
-  const out: ImportedStatement = { from, to, trades: [], dividends: [], instruments: [], skipped: { forex: 0, unreadable: 0, otherPayments: 0 } };
+  const out: ImportedStatement = { from, to, trades: [], dividends: [], instruments: [], skipped: { forex: 0, unreadable: garbled, otherPayments: 0 } };
   const seenHoldings = new Set<string>();
   const occurrences = new Map<string, number>();
 
@@ -114,7 +119,10 @@ export function readActivityStatement(text: string): ImportedStatement {
   // "Order" rows add up their "Trade" rows; counting both would double it
   const level = rows.some((r) => r.DataDiscriminator === 'Order') ? 'Order' : 'Trade';
   for (const r of rows) {
-    if (r.DataDiscriminator !== level) continue;
+    if (r.DataDiscriminator !== level) {
+      if (!rowKinds.has(r.DataDiscriminator ?? '')) out.skipped.unreadable++;
+      continue;
+    }
     if (/forex/i.test(r['Asset Category'] ?? '')) {
       out.skipped.forex++;
       continue;
