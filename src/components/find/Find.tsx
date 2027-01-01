@@ -32,7 +32,8 @@ export function Find({ initialCode }: { initialCode?: string }) {
   }, []);
   const today = newYorkDay(now);
   const dates = expiries(now);
-  const expiry = dates.includes(date) ? date : dates[0] ?? '';
+  const inAMonth = newYorkDay(new Date(now.getTime() + 28 * 86_400_000));
+  const expiry = dates.includes(date) ? date : dates.find((day) => day >= inAMonth) ?? dates[0] ?? '';
   const facts = query?.data;
 
   return (
