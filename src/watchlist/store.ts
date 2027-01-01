@@ -4,12 +4,10 @@ import { editWatchlist, isWatchlist } from './model';
 import type { WatchlistEdit } from './model';
 import { readWatchlistFrom, watchlistSchema, writeWatchlistPart } from './sql';
 
-export { writeWatchlistPart } from './sql';
-
 db.register(watchlistSchema);
 export const readWatchlist = () => db.read(readWatchlistFrom);
 
-registerCopyPart({ name: 'watchlist', label: 'watchlist', read: readWatchlist, check: isWatchlist, empty: () => [] });
+registerCopyPart({ name: 'watchlist', label: 'watchlist', read: readWatchlist, check: isWatchlist, empty: () => [], write: writeWatchlistPart });
 
 export const changeWatchlist = (edit: WatchlistEdit) => db.write(async (tx) => {
   const list = await readWatchlistFrom(tx);
