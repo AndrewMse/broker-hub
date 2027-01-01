@@ -3,6 +3,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { NotAvailableError } from '@/api/errors';
+import { useConnectionStatus } from '@/api/queries';
 import { connections } from '@/book/current';
 import { brokerInfo } from '@/brokers/info';
 import type { Credentials } from '@/brokers/types';
@@ -39,6 +40,7 @@ const requiredSections: { name: string; detail: string }[] = [
 /** Guided connection to Interactive Brokers via Flex Web Service v3, with "Test the connection" first. */
 export function IbkrSetup() {
   const queryClient = useQueryClient();
+  const status = useConnectionStatus('ibkr');
   const [queryNumber, setQueryNumber] = useState('');
   const [token, setToken] = useState('');
   const [tested, setTested] = useState<Credentials | null>(null);
@@ -243,10 +245,15 @@ export function IbkrSetup() {
       unavailableMessage={saveFailedMessage}
       onTest={handleTest}
       onConnect={handleConnect}
-      onTypeInstead={() => {
-        clearAll();
-        router.replace({ pathname: '/account/[broker]', params: { broker: 'ibkr' } });
-      }}
+      onTypeInstead={
+        // Nothing while the status isn't known
+        status.data?.connected === false
+          ? () => {
+              clearAll();
+              router.replace({ pathname: '/account/[broker]', params: { broker: 'ibkr' } });
+            }
+          : undefined
+      }
       fields={
         <>
           <SecretField

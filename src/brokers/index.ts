@@ -1,3 +1,4 @@
+import { fetch } from 'expo/fetch';
 import type { Book } from '@/book/types';
 import { db } from '@/lib/db';
 import { secrets } from '@/lib/secrets';

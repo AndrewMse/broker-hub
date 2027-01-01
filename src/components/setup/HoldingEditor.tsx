@@ -230,6 +230,15 @@ export function HoldingEditor({
     setDraft((prev) => ({ ...prev, ...patch }));
   };
 
+  /** Without a looked-up listing nothing says what it is priced in, so the owner has to. */
+  function enterByHand() {
+    // A price still on its way belongs to the listing picked before
+    quoteSeq.current += 1;
+    setLoadingQuote(false);
+    setManualListingMode(true);
+    setDraft((prev) => ({ ...prev, currency: '' }));
+  }
+
   async function runSearch(text: string) {
     const trimmed = text.trim();
     const seq = ++searchSeq.current;
@@ -251,7 +260,7 @@ export function HoldingEditor({
           ? 'No internet connection right now. You can enter the stock details below and save this holding without a live price.'
           : 'Search isn’t available right now. You can enter the stock details below and save without a price.',
       );
-      setManualListingMode(true);
+      enterByHand();
       return;
     }
     const usable = res.value.filter((item) => item.type !== 'index');
@@ -288,6 +297,8 @@ export function HoldingEditor({
       exchange: item.exchange || 'Unknown exchange',
       listingType: item.type,
       realForm: undefined,
+      // Only the lookup or the owner may say
+      currency: '',
       stated: null,
     }));
 
@@ -526,7 +537,7 @@ export function HoldingEditor({
           <Pressable
             accessibilityRole="button"
             onPress={() => {
-              setManualListingMode(true);
+              enterByHand();
               updateDraft({ stated: null });
             }}
             style={({ pressed }) => ({

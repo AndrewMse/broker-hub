@@ -5,12 +5,13 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, useWi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NotAvailableError } from '@/api/errors';
 import { useDataMode } from '@/api/mode';
-import { useBookAccounts } from '@/api/queries';
+import { useBookAccounts, useConnectionStatus } from '@/api/queries';
 import type { BrokerId } from '@/api/types';
-import { book } from '@/book/current';
+import { book, connections } from '@/book/current';
+import { changeByHand, type HandChange } from '@/book/hand-change';
 import { checkSplits } from '@/book/split-actions';
-import { typedAccount } from '@/book/splits';
 import type { BookAccount, BookHolding } from '@/book/types';
+import type { Connected } from '@/brokers/types';
 import { brokerInfo } from '@/brokers/info';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { Button } from '@/components/Button';
@@ -20,7 +21,7 @@ import { SplitQuestionCard } from '@/components/SplitQuestionCard';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { dataDate, money, number, optionLabel, price as formatPrice } from '@/lib/format';
-import { draftFromHolding, localIsoDate, validateCashEntry, type HoldingDraft } from '@/logic/hand-account';
+import { draftFromHolding, editProblem, localIsoDate, validateCashEntry, type HoldingDraft } from '@/logic/hand-account';
 import type { ConfirmedNumber } from '@/logic/numbers';
 import { color, flagPalette, font, radius, space } from '@/theme/tokens';
 import { AmbiguousNumberChoices, CurrencyPicker, emptyHoldingDraft, HoldingEditor } from './HoldingEditor';
@@ -69,34 +70,98 @@ function HandAccountLoader({ brokerId }: { brokerId: BrokerId }) {
   }
 
   const existing = bookAccounts.data.find((a) => a.broker === brokerId) ?? null;
-  return <HandAccountScreen key={brokerId} brokerId={brokerId} initialAccount={existing} />;
+  // XTB can't be connected, so its account is always a typed one
+  if (existing?.source === 'connected' && brokerId !== 'xtb') return <ConnectedAccount brokerId={brokerId} />;
+  return <HandAccountScreen key={brokerId} brokerId={brokerId} account={existing} />;
 }
 
-function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; initialAccount: BookAccount | null }) {
+/** An account that updates from the broker, opened here directly. Nothing on this screen changes it by itself. */
+function ConnectedAccount({ brokerId }: { brokerId: Connected }) {
+  const broker = brokerInfo[brokerId];
+  const queryClient = useQueryClient();
+  const status = useConnectionStatus(brokerId);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  // A restored copy has no key on this phone, so it may be typed from now on, if the owner says so
+  async function typeFromNowOn() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      if (!(await connections.status(brokerId)).connected) {
+        await book.update(brokerId, (before) => (before?.source === 'connected' ? { account: { ...before, source: 'typed' } } : null));
+      }
+      await queryClient.invalidateQueries();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 12, paddingBottom: 40, gap: 16 }}>
+      <Stack.Screen options={{ title: `${broker.shortName} account` }} />
+      {status.isPending ? (
+        <Loading />
+      ) : status.isError ? (
+        <LoadError what="your connection" error={status.error} onRetry={() => status.refetch()} />
+      ) : status.data.connected ? (
+        <>
+          <Text variant="title" accessibilityRole="header">
+            {broker.name} is connected
+          </Text>
+          <Text variant="secondary" tone="inkMuted">
+            Its holdings and cash update by themselves, so they aren’t typed in here. To type them in yourself, choose Disconnect in Brokers and keep your holdings.
+          </Text>
+          <Button label="Open Brokers" onPress={() => router.replace('/(tabs)/brokers')} />
+        </>
+      ) : (
+        <>
+          <Text variant="title" accessibilityRole="header">
+            {broker.name} needs connecting again
+          </Text>
+          <Text variant="secondary" tone="inkMuted">
+            These holdings came from a saved copy, which never holds keys. Connect again to keep them up to date, or type them in yourself from now on.
+          </Text>
+          {failed && (
+            <Text variant="secondary" tone="loss">
+              Couldn’t change that account right now. Nothing was changed.
+            </Text>
+          )}
+          <Button label="Connect again" onPress={() => router.replace(brokerId === 'ibkr' ? '/connect/ibkr' : '/connect/etoro')} />
+          <Button label={busy ? 'Saving…' : 'Type it in from now on'} kind="secondary" disabled={busy} onPress={typeFromNowOn} />
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+function HandAccountScreen({ brokerId, account }: { brokerId: BrokerId; account: BookAccount | null }) {
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const stacked = fontScale >= 1.35;
   const queryClient = useQueryClient();
   const mode = useDataMode();
   const broker = brokerInfo[brokerId];
-  const existing = initialAccount;
-
-  const [holdings, setHoldings] = useState<BookHolding[]>(() => initialAccount?.holdings ?? []);
-  const [cash, setCash] = useState<{ currency: string; amount: number }[]>(() => initialAccount?.cash ?? []);
-  const [asOf, setAsOf] = useState(() => initialAccount?.asOf ?? localIsoDate(new Date()));
+  const existing = account;
+  // Shown from the saved account, so that a change made on another screen is here too
+  const holdings = account?.holdings ?? [];
+  const cash = account?.cash ?? [];
+  const asOf = account?.asOf ?? localIsoDate(new Date());
   const [dismissedSplits, setDismissedSplits] = useState<Record<string, boolean>>({});
 
   const splitsQuery = useQuery({
     queryKey: [mode, 'pendingSplits', brokerId, holdings.map((h) => `${h.id}:${h.qty}`).join(',')],
     queryFn: () => checkSplits(brokerId),
-    enabled: Boolean(initialAccount && initialAccount.source === 'typed'),
+    enabled: Boolean(account),
   });
   const activeSplits = (splitsQuery.data?.pending ?? []).filter((s) => !dismissedSplits[`${s.holding}:${s.date}`]);
   const awaitingSplitAnswer = activeSplits.length > 0;
 
   // Holding editor state
   const [editorDraft, setEditorDraft] = useState<HoldingDraft | null>(() =>
-    !initialAccount || initialAccount.holdings.length === 0 ? emptyHoldingDraft(broker.accountCurrency) : null,
+    !account || account.holdings.length === 0 ? emptyHoldingDraft(broker.accountCurrency) : null,
   );
   const [editingExistingHolding, setEditingExistingHolding] = useState(false);
   const [pendingHoldingEdit, setPendingHoldingEdit] = useState<BookHolding | null>(null);
@@ -122,27 +187,31 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const saveLock = useRef(false);
 
-  async function persist(nextHoldings: BookHolding[], nextCash: { currency: string; amount: number }[], message: string, change: { holding?: string; upToDate?: boolean } = {}): Promise<boolean> {
+  async function persist(change: HandChange, message: string): Promise<boolean> {
     if (saveLock.current) return false;
     saveLock.current = true;
     setSaving(true);
     setSaveError(null);
     setSavedBanner(null);
-    const nextAccount = typedAccount(
-      { broker: brokerId, asOf, cash: nextCash, holdings: nextHoldings },
-      {
-        today: localIsoDate(new Date()),
-        splitsChecked: change.upToDate || !holdings.length || (splitsQuery.data?.complete === true && !awaitingSplitAnswer),
-        changed: change.holding,
-      },
-    );
+    const looked = splitsQuery.data?.complete === true && !awaitingSplitAnswer;
+    const refused: { why?: 'connected' | 'gone' } = {};
     try {
-      await book.save(nextAccount);
-      setHoldings(nextAccount.holdings);
-      setAsOf(nextAccount.asOf);
-      setCash(nextCash);
-      setSavedBanner(message);
+      await book.update(brokerId, (before) => {
+        const next = changeByHand(before, brokerId, change, { today: localIsoDate(new Date()), checked: looked ? holdings.map((h) => h.id) : null });
+        if (typeof next !== 'string') return { account: next };
+        refused.why = next;
+        return null;
+      });
       await queryClient.invalidateQueries();
+      if (refused.why) {
+        setSaveError(
+          refused.why === 'connected'
+            ? `This account now updates from ${broker.name}, so it can’t be changed by hand.`
+            : 'That changed while you were editing it. Cancel and open it again.',
+        );
+        return false;
+      }
+      setSavedBanner(message);
       return true;
     } catch (err) {
       setSaveError(
@@ -158,11 +227,12 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   }
 
   async function applyHoldingSave(holding: BookHolding) {
-    const exists = holdings.some((h) => h.id === holding.id);
-    const nextHoldings = exists ? holdings.map((h) => (h.id === holding.id ? holding : h)) : [...holdings, holding];
-    const ok = await persist(nextHoldings, cash, exists ? `Updated ${holding.name}.` : `Saved ${holding.name}.`, { holding: holding.id });
+    const ok = await persist(
+      { kind: 'saveHolding', holding, editing: editingExistingHolding },
+      editingExistingHolding ? `Updated ${holding.name}.` : `Saved ${holding.name}.`,
+    );
+    setPendingHoldingEdit(null);
     if (ok) {
-      setPendingHoldingEdit(null);
       setEditorDraft(null);
       setEditingExistingHolding(false);
     }
@@ -179,8 +249,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   async function confirmDeleteHolding() {
     if (!deleteHoldingTarget) return;
     const target = deleteHoldingTarget;
-    const nextHoldings = holdings.filter((h) => h.id !== target.id);
-    const ok = await persist(nextHoldings, cash, `Removed ${target.name}.`);
+    const ok = await persist({ kind: 'removeHolding', id: target.id }, `Removed ${target.name}.`);
     if (ok) {
       setDeleteHoldingTarget(null);
       if (editorDraft?.id === target.id) {
@@ -211,7 +280,8 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
     setEditingCashOriginalCurrency(entry.currency);
     setCashCurrency(entry.currency);
     setCashAmount(String(entry.amount));
-    setCashConfirmed(null);
+    // Saved as it is shown, so it isn't asked which number was meant
+    setCashConfirmed({ forText: String(entry.amount), value: entry.amount });
     setCashCurrencyError(undefined);
     setCashAmountError(undefined);
     setCashAmountChoices(undefined);
@@ -219,11 +289,9 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   }
 
   async function applyCashSave(entry: { currency: string; amount: number }) {
-    const filtered = cash.filter((c) => c.currency !== editingCashOriginalCurrency && c.currency !== entry.currency);
-    const nextCash = [...filtered, entry];
-    const ok = await persist(holdings, nextCash, `Saved ${money(entry.amount, entry.currency)} cash.`);
+    const ok = await persist({ kind: 'saveCash', entry, replaces: editingCashOriginalCurrency }, `Saved ${money(entry.amount, entry.currency)} cash.`);
+    setPendingCashEdit(null);
     if (ok) {
-      setPendingCashEdit(null);
       setCashEditorOpen(false);
       setEditingCashOriginalCurrency(null);
     }
@@ -243,7 +311,8 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
 
     const overwritesExisting =
       editingCashOriginalCurrency !== null || cash.some((c) => c.currency === checked.entry.currency);
-    if (overwritesExisting) {
+    // Borrowed money is asked about, so that a stray minus sign isn't saved
+    if (overwritesExisting || checked.entry.amount < 0) {
       setPendingCashEdit(checked.entry);
       return;
     }
@@ -253,8 +322,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   async function confirmDeleteCash() {
     if (!deleteCashTarget) return;
     const target = deleteCashTarget;
-    const nextCash = cash.filter((c) => c.currency !== target.currency);
-    const ok = await persist(holdings, nextCash, `Removed ${target.currency} cash.`);
+    const ok = await persist({ kind: 'removeCash', currency: target.currency }, `Removed ${target.currency} cash.`);
     if (ok) {
       setDeleteCashTarget(null);
       if (editingCashOriginalCurrency === target.currency) {
@@ -308,7 +376,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
               <Pressable
                 accessibilityRole="button"
                 disabled={saving || awaitingSplitAnswer}
-                onPress={() => persist(holdings, cash, `Marked ${broker.shortName} up to date today.`, { upToDate: true })}
+                onPress={() => persist({ kind: 'upToDate' }, `Marked ${broker.shortName} up to date today.`)}
                 style={({ pressed }) => ({
                   minHeight: 44,
                   paddingHorizontal: 12,
@@ -342,14 +410,10 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
                   pending={pending}
                   holding={match}
                   onApplied={async () => {
-                    const refreshed = (await book.accounts()).find((a) => a.broker === brokerId);
-                    if (refreshed) {
-                      setHoldings(refreshed.holdings);
-                      setCash(refreshed.cash);
-                      if (editorDraft && editorDraft.id === oldId) {
-                        const updated = refreshed.holdings.find((h) => h.id.startsWith(oldId.replace(/~\d{4}-\d{2}-\d{2}$/, '')));
-                        if (updated) setEditorDraft(draftFromHolding(updated));
-                      }
+                    if (editorDraft && editorDraft.id === oldId) {
+                      const refreshed = (await book.accounts()).find((a) => a.broker === brokerId);
+                      const updated = refreshed?.holdings.find((h) => h.id.startsWith(oldId.replace(/~\d{4}-\d{2}-\d{2}$/, '')));
+                      if (updated) setEditorDraft(draftFromHolding(updated));
                     }
                     await queryClient.invalidateQueries();
                   }}
@@ -706,10 +770,14 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
       {/* Confirm overwriting an existing cash balance */}
       <ConfirmDialog
         visible={pendingCashEdit !== null}
-        title={pendingCashEdit ? `Save ${pendingCashEdit.currency} cash balance?` : ''}
+        title={
+          pendingCashEdit ? (pendingCashEdit.amount < 0 ? `Save borrowed ${pendingCashEdit.currency}?` : `Save ${pendingCashEdit.currency} cash balance?`) : ''
+        }
         message={
           pendingCashEdit
-            ? `This sets your ${pendingCashEdit.currency} cash at ${broker.name} to ${money(pendingCashEdit.amount, pendingCashEdit.currency)}.`
+            ? pendingCashEdit.amount < 0
+              ? `This is borrowed money: you owe ${broker.name} ${money(-pendingCashEdit.amount, pendingCashEdit.currency)}. It makes your total smaller.`
+              : `This sets your ${pendingCashEdit.currency} cash at ${broker.name} to ${money(pendingCashEdit.amount, pendingCashEdit.currency)}.`
             : ''
         }
         busy={saving}
@@ -787,6 +855,7 @@ function SavedHoldingCard({
 }) {
   const isOption = h.form === 'option' && h.option !== null;
   const isShort = h.qty < 0;
+  const problem = editProblem(h, localIsoDate(new Date()));
   const qtyText = isOption
     ? `${isShort ? 'Short' : 'Long'} ${Math.abs(h.qty)} × ${optionLabel({ right: h.option!.kind, strike: h.option!.strike, expiry: h.option!.expiry }, h.currency)}`
     : `${isShort ? 'Sold short ' : ''}${number(Math.abs(h.qty), 4)} ${h.form === 'crypto' ? 'coins' : 'shares'}`;
@@ -838,10 +907,16 @@ function SavedHoldingCard({
         </View>
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {!isOption && <SmallRowButton label="Edit" onPress={onEdit} disabled={disabled} />}
+          {!problem && <SmallRowButton label="Edit" onPress={onEdit} disabled={disabled} />}
           <SmallRowButton label="Delete" danger onPress={onDelete} disabled={disabled} />
         </View>
       </View>
+
+      {problem && (
+        <Text variant="small" weight="regular" tone="inkMuted">
+          {problem} You can only remove it.
+        </Text>
+      )}
 
       {h.lots.length > 0 && (
         <View style={{ borderTopWidth: 1, borderTopColor: color.line, paddingTop: 8, gap: 4 }}>

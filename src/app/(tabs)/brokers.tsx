@@ -19,7 +19,7 @@ import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { dataDate, money, moneyOrUnknown } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
-import { calendarDaysOld, isBrokerDataStale, sumKnown } from '@/logic/overview';
+import { calendarDaysOld, isBrokerDataStale, subtotalOf } from '@/logic/overview';
 import { useSettings } from '@/state/settings';
 import { color, flagPalette, radius, space } from '@/theme/tokens';
 
@@ -86,9 +86,9 @@ export default function Brokers() {
     if (actionLocks.current[id]) return;
     actionLocks.current[id] = true;
     try {
-      const current = (await book.accounts()).find((a) => a.broker === id);
-      if (current) {
-        await book.save({ ...current, source: 'typed' });
+      // Only a restored copy, which has no key here: a connected account stays connected
+      if (!(await connections.status(id)).connected) {
+        await book.update(id, (before) => (before?.source === 'connected' ? { account: { ...before, source: 'typed' } } : null));
         await accounts.refetch();
       }
       router.push({ pathname: '/account/[broker]', params: { broker: id } });
@@ -149,12 +149,6 @@ export default function Brokers() {
     setNotice(null);
     try {
       await connections.disconnect(brokerId, removeHoldings);
-      if (!removeHoldings) {
-        const current = (await book.accounts()).find((a) => a.broker === brokerId);
-        if (current && current.source === 'connected') {
-          await book.save({ ...current, source: 'typed' });
-        }
-      }
       setLocalProblems((prev) => ({ ...prev, [brokerId]: null }));
       setDisconnectTarget(null);
       await Promise.all([
@@ -184,6 +178,9 @@ export default function Brokers() {
       setDialogBusy(false);
     }
   }
+
+  const tradesMissing = (id: BrokerId) =>
+    isConnectable(id) && Boolean((id === 'ibkr' ? ibkrStatus.data : etoroStatus.data)?.tradesIncomplete);
 
   const now = new Date();
   const comparisonBrokers = allBrokerIds.map((id) => brokerInfo[id]);
@@ -240,6 +237,7 @@ export default function Brokers() {
             updating={updating}
             connectionReadyFor={connectionReadyFor}
             problemFor={problemFor}
+            tradesMissing={tradesMissing}
             onUpdate={handleUpdate}
             onConvertRestoredToTyped={convertRestoredToTyped}
             onDisconnect={setDisconnectTarget}
@@ -256,6 +254,7 @@ export default function Brokers() {
             updating={updating}
             connectionReadyFor={connectionReadyFor}
             problemFor={problemFor}
+            tradesMissing={tradesMissing}
             onUpdate={handleUpdate}
             onConvertRestoredToTyped={convertRestoredToTyped}
             onDisconnect={setDisconnectTarget}
@@ -336,6 +335,7 @@ function BrokerGroupSection({
   updating,
   connectionReadyFor,
   problemFor,
+  tradesMissing,
   onUpdate,
   onConvertRestoredToTyped,
   onDisconnect,
@@ -350,13 +350,14 @@ function BrokerGroupSection({
   updating: Record<string, boolean>;
   connectionReadyFor: (id: BrokerId) => boolean;
   problemFor: (id: BrokerId) => ConnectProblem | null;
+  tradesMissing: (id: BrokerId) => boolean;
   onUpdate: (id: Connected) => void;
   onConvertRestoredToTyped: (id: Connected) => void;
   onDisconnect: (broker: Broker) => void;
   onRemoveTyped: (broker: Broker) => void;
 }) {
   const hasAccounts = accounts.length > 0;
-  const subtotalBase = hasAccounts ? sumKnown(accounts.map((a) => a.valueBase)) : null;
+  const subtotalBase = hasAccounts ? subtotalOf(accounts) : null;
 
   return (
     <View style={{ gap: space.m }}>
@@ -405,6 +406,7 @@ function BrokerGroupSection({
               isUpdating={Boolean(updating[a.broker.id])}
               connectionReady={connectionReadyFor(a.broker.id)}
               problem={problemFor(a.broker.id)}
+              tradesMissing={tradesMissing(a.broker.id)}
               onUpdate={onUpdate}
               onConvertRestoredToTyped={onConvertRestoredToTyped}
               onDisconnect={onDisconnect}
@@ -425,6 +427,7 @@ function BrokerAccountCard({
   isUpdating,
   connectionReady,
   problem,
+  tradesMissing,
   onUpdate,
   onConvertRestoredToTyped,
   onDisconnect,
@@ -437,6 +440,7 @@ function BrokerAccountCard({
   isUpdating: boolean;
   connectionReady: boolean;
   problem: ConnectProblem | null;
+  tradesMissing: boolean;
   onUpdate: (id: Connected) => void;
   onConvertRestoredToTyped: (id: Connected) => void;
   onDisconnect: (broker: Broker) => void;
@@ -551,6 +555,17 @@ function BrokerAccountCard({
               {a.broker.id === 'ibkr' ? 'Enter a new token' : 'Enter a new key'}
             </Text>
           </Pressable>}
+        </View>
+      )}
+
+      {tradesMissing && connectionReady && (
+        <View style={{ backgroundColor: flagPalette.warn.bg, borderRadius: radius.control, padding: 12, gap: 2 }}>
+          <Text variant="small" weight="semibold" tone={flagPalette.warn.fg}>
+            Your list of past trades isn’t complete
+          </Text>
+          <Text variant="small" weight="regular" tone={flagPalette.warn.fg}>
+            There were too many closed trades to read them all. What you hold and your cash are complete.
+          </Text>
         </View>
       )}
 

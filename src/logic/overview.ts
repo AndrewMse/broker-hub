@@ -9,6 +9,11 @@ export function sumKnown(values: (number | null)[]): number | null {
   return values.length > 0 && numbers.length === 0 ? null : numbers.reduce((s, v) => s + v, 0);
 }
 
+/** A group of brokers' total. An account with nothing in it adds nothing, so its 0 says nothing about the others. */
+export function subtotalOf(accounts: { holdingsCount: number; valueBase: number | null }[]): number | null {
+  return sumKnown(accounts.filter((a) => a.holdingsCount > 0 || a.valueBase !== 0).map((a) => a.valueBase));
+}
+
 function toUtcDayMs(year: number, monthIndex: number, day: number): number {
   return Date.UTC(year, monthIndex, day);
 }

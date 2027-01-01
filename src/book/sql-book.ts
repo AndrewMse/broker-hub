@@ -1,11 +1,15 @@
 import type { createDatabase, Tx } from '../lib/database.ts';
-import type { Book, BookAccount, BookData, BookDividend, BookTrade, DayTotal } from './types.ts';
+import { isoMoment } from './moment.ts';
+import type { Book, BookAccount, BookChange, BookData, BookDividend, BookHolding, BookTrade, DayTotal } from './types.ts';
 
 /** The saved book in `hub.db`. Pure apart from the database passed in, so `node --test` runs it. */
 
 export interface SavedBook extends Book {
-  /** Records today's total in each currency. True when this is the day's first. */
-  saveTotals(totals: { currency: string; total: number }[]): Promise<boolean>;
+  /**
+   * Records today's total in each currency. True when this is the day's first. With `of`, the accounts
+   * the total was worked out from, nothing is saved if they have changed since.
+   */
+  saveTotals(totals: { currency: string; total: number }[], of?: BookAccount[]): Promise<boolean>;
   /** Trades and dividends alone. Saved holdings stay; `account` is saved only if that broker has none. */
   addHistory(account: BookAccount, trades: BookTrade[], dividends: BookDividend[]): Promise<void>;
   /** `alongside` runs in the same transaction: a restore writes the other parts of a copy with it */
@@ -65,6 +69,10 @@ const signature = (holdings: BookAccount['holdings'], cash: BookAccount['cash'])
 
 const parse = <T>(rows: { data: string }[]) => rows.map((r) => JSON.parse(r.data) as T);
 
+// Earlier versions saved some broker times as sent, which a copy wouldn't accept
+const tidyHolding = (h: BookHolding): BookHolding => ({ ...h, lots: h.lots.map((l) => ({ ...l, boughtOn: l.boughtOn && (isoMoment(l.boughtOn)?.slice(0, 10) ?? null) })) });
+const tidyTrade = (t: BookTrade): BookTrade => ({ ...t, at: isoMoment(t.at) ?? t.at });
+
 export function createSavedBook(db: Database, now: () => Date): SavedBook {
   db.register(schema);
 
@@ -85,13 +93,13 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
           currency: c.currency,
           amount: c.amount,
         })),
-        holdings: parse(await tx.getAllAsync<{ data: string }>('SELECT data FROM book_holdings WHERE broker = ? ORDER BY place', [a.broker])),
+        holdings: parse<BookHolding>(await tx.getAllAsync('SELECT data FROM book_holdings WHERE broker = ? ORDER BY place', [a.broker])).map(tidyHolding),
       });
     }
     return out;
   }
 
-  const readTrades = async (tx: Tx) => parse<BookTrade>(await tx.getAllAsync('SELECT data FROM book_trades ORDER BY at, broker, id', []));
+  const readTrades = async (tx: Tx) => parse<BookTrade>(await tx.getAllAsync('SELECT data FROM book_trades ORDER BY at, broker, id', [])).map(tidyTrade);
 
   async function writeAccount(tx: Tx, a: BookAccount) {
     await tx.runAsync('INSERT INTO book_accounts (broker, source, as_of) VALUES (?, ?, ?)', [a.broker, a.source, a.asOf]);
@@ -114,6 +122,18 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
     }
   }
 
+  /** Replaces the broker's holdings and cash, and adds the history. Inside a write. */
+  async function store(tx: Tx, before: BookAccount | undefined, { account, trades = [], dividends = [] }: BookChange) {
+    check(account, trades, dividends);
+    if (!before || signature(before.holdings, before.cash) !== signature(account.holdings, account.cash)) await markChanged(tx);
+    await deleteAccount(tx, account.broker);
+    await writeAccount(tx, account);
+    await addHistory(tx, trades, dividends);
+  }
+
+  const removals = new Map<string, number>();
+  let replaced = 0;
+
   return {
     // A write even to read: nothing can change between one table and the next
     accounts: () => db.write(readAccounts),
@@ -127,15 +147,25 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
       check(account, trades, dividends);
       await db.write(async (tx) => {
         const before = (await readAccounts(tx)).find((a) => a.broker === account.broker);
-        if (!before || signature(before.holdings, before.cash) !== signature(account.holdings, account.cash)) await markChanged(tx);
-        await deleteAccount(tx, account.broker);
-        await writeAccount(tx, account);
-        await addHistory(tx, trades, dividends);
+        await store(tx, before, { account, trades, dividends });
       });
     },
 
+    update: (broker, change) =>
+      db.write(async (tx) => {
+        const before = (await readAccounts(tx)).find((a) => a.broker === broker);
+        const next = change(before ?? null);
+        if (!next) return false;
+        if (next.account.broker !== broker) throw new Error('These figures belong to another broker.');
+        await store(tx, before, next);
+        return true;
+      }),
+
+    discards: (broker) => replaced + (removals.get(broker) ?? 0),
+
     async remove(broker) {
       await db.write(async (tx) => {
+        removals.set(broker, (removals.get(broker) ?? 0) + 1);
         await deleteAccount(tx, broker);
         await tx.runAsync('DELETE FROM book_trades WHERE broker = ?', [broker]);
         await tx.runAsync('DELETE FROM book_dividends WHERE broker = ?', [broker]);
@@ -173,6 +203,7 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
       }
       for (const t of data.totals) finite(t.total);
       await db.write(async (tx) => {
+        replaced += 1;
         for (const table of ['book_accounts', 'book_cash', 'book_holdings', 'book_trades', 'book_dividends', 'book_totals', 'book_changes']) {
           await tx.runAsync(`DELETE FROM ${table}`, []);
         }
@@ -186,10 +217,11 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
       });
     },
 
-    async saveTotals(totals) {
+    async saveTotals(totals, of) {
       for (const t of totals) finite(t.total);
       const day = localDay(now());
       return db.write(async (tx) => {
+        if (of && JSON.stringify(await readAccounts(tx)) !== JSON.stringify(of)) return false;
         const first = !(await tx.getFirstAsync('SELECT 1 AS x FROM book_totals WHERE day = ?', [day]));
         // Anything changed since the last day a total was saved
         const changed = await tx.getFirstAsync(

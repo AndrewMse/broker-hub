@@ -256,17 +256,19 @@ test('two splits of one holding are one confirmation, with each price adjusted f
   assert.deepEqual(x.stated, { price: 100, on: '2026-07-01' });
 });
 
-test('a total that is low only because Yahoo was out of reach isn’t saved', async () => {
+test('no total is saved while Yahoo is out of reach, even with an older price to stand in', async () => {
   const answering = (rates: boolean) =>
     ({
-      quote: async () => ({ ok: false, problem: 'offline' }),
-      facts: async () => ({ ok: false, problem: 'offline' }),
+      quote: async () => ({ ok: false, problem: 'notFound' }),
+      facts: async () => ({ ok: false, problem: 'notFound' }),
       rate: async () => (rates ? { ok: true, value: { rate: 2, at: '' } } : { ok: false, problem: 'offline' }),
     }) as unknown as Prices;
   const accounts = [account('etoro', [apple('etoro', 1)], [{ currency: 'USD', amount: 5 }])];
   assert.deepEqual((await todaysTotals(accounts, answering(true), now)).map((t) => t.currency), ['USD', 'EUR', 'GBP', 'RON']);
   assert.deepEqual(await todaysTotals(accounts, answering(false), now), [{ currency: 'USD', total: 105 }]);
   assert.deepEqual(await todaysTotals([], answering(true), now), []);
+  const offline = { ...answering(true), quote: async () => ({ ok: false, problem: 'offline' }) } as unknown as Prices;
+  assert.deepEqual(await todaysTotals(accounts, offline, now), []);
 });
 
 test('editing one typed-in holding never hides a split waiting on another', () => {
