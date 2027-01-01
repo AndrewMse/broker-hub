@@ -261,7 +261,8 @@ export interface OptionStrategy {
   flags: RiskFlag[];
 }
 
-export interface OptionsBook {
+export interface SampleOptionsBook {
+  openPositions?: never;
   currency: Currency;
   strategies: OptionStrategy[];
   totals: {
@@ -275,6 +276,34 @@ export interface OptionsBook {
     openPnl: number;
   };
 }
+
+/** Figures in the contract currency, straight from the saved accounts. */
+export interface OpenOption {
+  id: string;
+  broker: BrokerId;
+  name: string;
+  code: string | null;
+  currency: string;
+  right: OptionRight | null;
+  strike: number | null;
+  expiry: string | null;
+  daysToExpiry: number | null;
+  quantity: number;
+  mark: number | null;
+  markOn: string | null;
+  result: number | null;
+  cover: { by: 'shares' | 'cash'; covered: number; required: number } | null;
+}
+
+export interface RealOptionsBook {
+  currency: Currency;
+  // Sums over the strategy estimates. The set of estimated strategies is empty in real mode.
+  strategies: [];
+  totals: SampleOptionsBook['totals'];
+  openPositions: OpenOption[];
+}
+
+export type OptionsBook = SampleOptionsBook | RealOptionsBook;
 
 /* ---------- Exposure ---------- */
 
@@ -338,11 +367,13 @@ export interface Exposure {
 
 /* ---------- Calendar ---------- */
 
-export type EventKind = 'earnings' | 'exDividend';
+export type EventKind = 'earnings' | 'exDividend' | 'expiry';
 
 export interface CalendarEvent {
   id: string;
-  instrument: Instrument;
+  instrument: Pick<HeldInstrument, 'id' | 'symbol' | 'name'> & { currency: string | null };
+  estimated?: boolean;
+  option?: { broker: BrokerId; right: OptionRight; strike: number; quantity: number };
   kind: EventKind;
   date: string;
   daysAway: number;

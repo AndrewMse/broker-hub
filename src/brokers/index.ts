@@ -1,20 +1,27 @@
-import { NotAvailableError } from '@/api/errors';
 import type { Book } from '@/book/types';
+import { db } from '@/lib/db';
+import { secrets } from '@/lib/secrets';
+import { createConnectionsWith } from './connections';
+import { createEtoro } from './etoro/client';
+import type { Fetch } from './http';
+import { createIbkr } from './ibkr/client';
+import { createStates } from './state';
 import type { Connections } from './types';
 
-/**
- * Job B: the real connections. Save through the `book` passed in, so screens hear about it.
- * Until then every call says it isn't available.
- */
-export function createConnections(_book: Book): Connections {
-  const notBuilt = () => {
-    throw new NotAvailableError();
-  };
-  return {
-    open: notBuilt,
-    connect: async () => notBuilt(),
-    refresh: async () => notBuilt(),
-    status: async () => ({ connected: false, problem: null }),
-    disconnect: async () => notBuilt(),
-  };
-}
+export const states = createStates(db);
+
+const send: Fetch = (url, init) => fetch(url, init);
+const now = () => new Date();
+// One for the whole app, so the limit of one request a second holds across tests and updates
+const ibkr = createIbkr({ fetch: send, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), time: () => Date.now() });
+const etoro = createEtoro({ fetch: send, now });
+
+/** The real connections. They save through the `book` passed in, so screens hear about it. */
+export const createConnections = (book: Book): Connections =>
+  createConnectionsWith({
+    book,
+    secrets,
+    states,
+    now,
+    client: (credentials) => (credentials.broker === 'ibkr' ? ibkr(credentials) : etoro(credentials)),
+  });

@@ -44,7 +44,8 @@ export interface BookTrade {
   at: string;
   qty: number;
   price: number;
-  fee: number;
+  /** Null when the broker's answer doesn't make it known */
+  fee: number | null;
   currency: string;
   realized: number | null;
   country: string | null;

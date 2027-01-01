@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createSavedBook } from '../book/sql-book.ts';
+import { standInAccounts } from '../book/standin/book.ts';
+import type { BookAccount } from '../book/types.ts';
+import { memoryDatabase } from '../book/memory-db.ts';
+import { createConnectionsWith, isDue } from './connections.ts';
+import { createStates } from './state.ts';
+import type { Connection, ConnectProblem, Credentials } from './types.ts';
+
+const start = new Date(2026, 11, 31, 12);
+const [ibkrAccount, etoroAccount] = standInAccounts(start);
+const keys = { broker: 'ibkr' as const, queryNumber: '123456', token: 'TOKEN-secret' };
+type Fetched = Awaited<ReturnType<Connection['fetch']>>;
+
+function app() {
+  const memory = memoryDatabase();
+  let time = start;
+  const book = createSavedBook(memory.db, () => time);
+  const states = createStates(memory.db);
+  const kept = new Map<string, string>();
+  const secrets = {
+    get: async (name: string) => kept.get(name) ?? null,
+    set: async (name: string, value: string) => void kept.set(name, value),
+    remove: async (name: string) => void kept.delete(name),
+  };
+  /** Each fetch waits here until the test answers it */
+  const pending: ((answer: Fetched) => void)[] = [];
+  const used: Credentials[] = [];
+  const connections = createConnectionsWith({
+    book,
+    secrets,
+    states,
+    now: () => time,
+    client: (credentials) => ({
+      broker: credentials.broker,
+      test: async () => ({ ok: true }),
+      fetch: () => {
+        used.push(credentials);
+        return new Promise<Fetched>((resolve) => pending.push(resolve));
+      },
+    }),
+  });
+  const answer = async (value: Fetched) => {
+    while (!pending.length) await new Promise((r) => setImmediate(r));
+    pending.shift()!(value);
+  };
+  return { ...memory, book, states, kept, connections, answer, pending, used, later: (ms: number) => (time = new Date(time.getTime() + ms)) };
+}
+
+const ok = (account: BookAccount = ibkrAccount): Fetched => ({ ok: true, account, trades: [], dividends: [] });
+const no = (problem: ConnectProblem): Fetched => ({ ok: false, problem });
+
+async function connected() {
+  const a = app();
+  const done = a.connections.connect(keys);
+  await a.answer(ok());
+  assert.deepEqual(await done, { ok: true });
+  return a;
+}
+
+test('connect saves keys and holdings only after a complete answer', async () => {
+  const a = app();
+  const failed = a.connections.connect(keys);
+  await a.answer(no('incomplete'));
+  assert.deepEqual(await failed, { ok: false, problem: 'incomplete' });
+  assert.equal(a.kept.size, 0);
+  assert.deepEqual(await a.book.accounts(), []);
+
+  const done = await connected();
+  assert.deepEqual(await done.book.accounts(), [ibkrAccount]);
+  assert.deepEqual(await done.connections.status('ibkr'), { connected: true, problem: null });
+});
+
+test('no key is in the database or in a copy', async () => {
+  const a = await connected();
+  const refresh = a.connections.refresh('ibkr');
+  await a.answer(no('expiredKey'));
+  await refresh;
+  for (const text of [a.dump(), JSON.stringify(await a.book.everything())]) {
+    assert.ok(!text.includes('TOKEN-secret') && !text.includes('123456'));
+  }
+});
+
+test('a failed refresh keeps the last good data and remembers why', async () => {
+  const a = await connected();
+  const refresh = a.connections.refresh('ibkr');
+  await a.answer(no('expiredKey'));
+  assert.deepEqual(await refresh, { ok: false, problem: 'expiredKey' });
+  assert.deepEqual(await a.book.accounts(), [ibkrAccount]);
+  assert.deepEqual(await a.connections.status('ibkr'), { connected: true, problem: 'expiredKey' });
+  const again = a.connections.refresh('ibkr');
+  await a.answer(ok());
+  await again;
+  assert.deepEqual(await a.connections.status('ibkr'), { connected: true, problem: null });
+});
+
+test('two refreshes at once become one', async () => {
+  const a = await connected();
+  const first = a.connections.refresh('ibkr');
+  const second = a.connections.refresh('ibkr');
+  await a.answer(ok());
+  assert.deepEqual(await Promise.all([first, second]), [{ ok: true }, { ok: true }]);
+  assert.equal(a.used.length, 2); // the connect and one refresh
+  assert.equal(a.pending.length, 0);
+});
+
+test('an older answer never replaces a newer one', async () => {
+  const a = await connected();
+  const refresh = a.connections.refresh('ibkr');
+  await a.answer(ok({ ...ibkrAccount, asOf: '2026-01-01', holdings: [] }));
+  assert.deepEqual(await refresh, { ok: true });
+  assert.deepEqual(await a.book.accounts(), [ibkrAccount]);
+});
+
+test('a refresh still running when new keys connect, or the account is disconnected, saves nothing', async () => {
+  const a = await connected();
+  const old = a.connections.refresh('ibkr');
+  while (!a.pending.length) await new Promise((r) => setImmediate(r));
+  const fresh = a.connections.connect({ ...keys, token: 'NEW' });
+  while (a.pending.length < 2) await new Promise((r) => setImmediate(r));
+  const [answerOld, answerNew] = a.pending.splice(0);
+  answerNew(ok({ ...ibkrAccount, cash: [] }));
+  await fresh;
+  answerOld(ok({ ...ibkrAccount, asOf: '2027-01-01', holdings: [] }));
+  await old;
+  assert.deepEqual(await a.book.accounts(), [{ ...ibkrAccount, cash: [] }]);
+
+  const running = a.connections.refresh('ibkr');
+  while (!a.pending.length) await new Promise((r) => setImmediate(r));
+  await a.connections.disconnect('ibkr', true);
+  await a.answer(ok());
+  await running;
+  assert.deepEqual(await a.book.accounts(), []);
+  assert.equal(a.kept.size, 0);
+});
+
+test('disconnect deletes the key; kept holdings become typed in', async () => {
+  const a = await connected();
+  await a.connections.disconnect('ibkr', false);
+  assert.equal(a.kept.size, 0);
+  assert.deepEqual(await a.book.accounts(), [{ ...ibkrAccount, source: 'typed' }]);
+  assert.deepEqual(await a.connections.status('ibkr'), { connected: false, problem: null });
+});
+
+test('a key left from a deleted app is cleared, never used', async () => {
+  const a = app();
+  a.kept.set('brokers.ibkr', JSON.stringify(keys));
+  assert.deepEqual(await a.connections.status('ibkr'), { connected: false, problem: null });
+  assert.equal(a.kept.size, 0);
+
+  a.kept.set('brokers.etoro', JSON.stringify({ broker: 'etoro', userKey: 'u', publicKey: null }));
+  assert.deepEqual(await a.connections.refresh('etoro'), { ok: false, problem: 'badKey' });
+  assert.equal(a.kept.size, 0);
+  assert.equal(a.used.length, 0);
+});
+
+test('holdings without a key are not connected, and a damaged saved key asks for a new one', async () => {
+  const a = app();
+  await a.book.save(etoroAccount);
+  assert.deepEqual(await a.connections.status('etoro'), { connected: false, problem: null });
+  a.kept.set('brokers.etoro', '{');
+  assert.deepEqual(await a.connections.refresh('etoro'), { ok: false, problem: 'badKey' });
+});
+
+test('if the holdings can’t be saved the new keys aren’t kept', async () => {
+  const a = app();
+  const done = a.connections.connect(keys);
+  await a.answer(ok({ ...ibkrAccount, holdings: [ibkrAccount.holdings[0], ibkrAccount.holdings[0]] }));
+  await assert.rejects(done, (error: Error) => !error.message.includes('TOKEN'));
+  assert.equal(a.kept.size, 0);
+});
+
+test('a client that breaks gives a plain problem', async () => {
+  const a = await connected();
+  const broken = createConnectionsWith({
+    book: a.book,
+    secrets: { get: async () => JSON.stringify(keys), set: async () => {}, remove: async () => {} },
+    states: a.states,
+    now: () => start,
+    client: () => ({ broker: 'ibkr', test: async () => ({ ok: true }), fetch: async () => Promise.reject(new Error('url?t=TOKEN-secret')) }),
+  });
+  assert.deepEqual(await broken.refresh('ibkr'), { ok: false, problem: 'incomplete' });
+});
+
+test('how often it refreshes by itself', () => {
+  const now = 1_000_000_000_000;
+  const minutes = (m: number) => now - m * 60_000;
+  assert.equal(isDue('etoro', null, now), true);
+  assert.equal(isDue('etoro', { triedAt: minutes(59), problem: null }, now), false);
+  assert.equal(isDue('etoro', { triedAt: minutes(60), problem: null }, now), true);
+  assert.equal(isDue('ibkr', { triedAt: minutes(23 * 60), problem: null }, now), false);
+  assert.equal(isDue('ibkr', { triedAt: minutes(24 * 60), problem: null }, now), true);
+  // Being offline didn't reach the broker
+  assert.equal(isDue('ibkr', { triedAt: minutes(5), problem: 'offline' }, now), true);
+  // A key that was refused stays refused until the owner changes it
+  for (const problem of ['badKey', 'expiredKey', 'notAllowed'] as const) {
+    assert.equal(isDue('etoro', { triedAt: minutes(999_999), problem }, now), false);
+  }
+  // The clock was set back
+  assert.equal(isDue('etoro', { triedAt: now + 10 * 60_000, problem: null }, now), true);
+});

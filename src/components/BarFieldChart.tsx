@@ -187,6 +187,7 @@ export function BarFieldChart({ series, range, height = 230, formatDelta }: Prop
 }
 
 function axisLabels(t: number[], range: Range): string[] {
+  if (!t.length) return [];
   const picks = [0, 0.33, 0.66, 1].map((f) => t[Math.round(f * (t.length - 1))]);
   const fmt: Intl.DateTimeFormatOptions =
     range === '1D'
