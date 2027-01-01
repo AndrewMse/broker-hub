@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { confirmSplit, type PendingSplit } from '@/book/split-actions';
+import { confirmSplit, keepShares, type PendingSplit } from '@/book/split-actions';
 import type { BookHolding } from '@/book/types';
 import { brokerInfo } from '@/brokers/info';
 import { describePendingSplit } from '@/logic/splits-prompt';
@@ -26,16 +26,16 @@ export function SplitQuestionCard({
   const broker = brokerInfo[pending.broker];
   const copy = describePendingSplit(pending, holding, new Date().getFullYear());
 
-  async function handleConfirm() {
+  async function answer(save: (split: PendingSplit) => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
     setApplying(true);
     setError(null);
     try {
-      await confirmSplit(pending);
+      await save(pending);
       await onApplied();
     } catch {
-      setError('Couldn’t apply that stock split right now. Nothing was changed — try again.');
+      setError('Couldn’t save your answer right now. Nothing was changed — try again.');
     } finally {
       setApplying(false);
       lock.current = false;
@@ -68,7 +68,9 @@ export function SplitQuestionCard({
           {copy.question}
         </Text>
         <Text variant="small" weight="regular" tone="inkMuted">
-          Your purchase price per share adjusts in proportion so your total cost stays the same.
+          {copy.beforeShares
+            ? `Change it and your price paid per share adjusts, so your total cost stays the same. Keep ${copy.beforeShares} if that number is already right.`
+            : 'Your purchase price per share adjusts in proportion so your total cost stays the same.'}
         </Text>
       </View>
 
@@ -83,7 +85,7 @@ export function SplitQuestionCard({
           accessibilityRole="button"
           accessibilityState={{ disabled: applying }}
           disabled={applying}
-          onPress={handleConfirm}
+          onPress={() => answer(confirmSplit)}
           style={({ pressed }) => ({
             minHeight: 46,
             flexGrow: 1,
@@ -105,7 +107,7 @@ export function SplitQuestionCard({
           accessibilityRole="button"
           accessibilityState={{ disabled: applying }}
           disabled={applying}
-          onPress={onDismiss}
+          onPress={() => (copy.beforeShares ? answer(keepShares) : onDismiss())}
           style={({ pressed }) => ({
             minHeight: 46,
             flexGrow: 1,

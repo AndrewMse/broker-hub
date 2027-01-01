@@ -35,7 +35,8 @@ export function SetupScaffold({
   unavailableMessage: string | null;
   onTest: () => void;
   onConnect: () => void;
-  onTypeInstead: () => void;
+  /** Left out for a connected account: only Disconnect, which asks, turns one into a typed one */
+  onTypeInstead?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const busy = busyAction !== null;
@@ -210,27 +211,29 @@ export function SetupScaffold({
           </View>
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={onTypeInstead}
-          style={({ pressed }) => ({
-            minHeight: 48,
-            paddingHorizontal: 16,
-            paddingVertical: 12,
-            borderRadius: radius.row,
-            backgroundColor: color.surface,
-            borderWidth: 1,
-            borderColor: color.line,
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: busy ? 0.45 : pressed ? 0.75 : 1,
-          })}
-        >
-          <Text variant="secondary" weight="medium" tone="accent" align="center">
-            Prefer not to connect? Type in {broker.shortName} holdings by hand
-          </Text>
-        </Pressable>
+        {onTypeInstead && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={onTypeInstead}
+            style={({ pressed }) => ({
+              minHeight: 48,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+              borderRadius: radius.row,
+              backgroundColor: color.surface,
+              borderWidth: 1,
+              borderColor: color.line,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: busy ? 0.45 : pressed ? 0.75 : 1,
+            })}
+          >
+            <Text variant="secondary" weight="medium" tone="accent" align="center">
+              Prefer not to connect? Type in {broker.shortName} holdings by hand
+            </Text>
+          </Pressable>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
