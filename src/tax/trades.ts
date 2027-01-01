@@ -1,5 +1,5 @@
 import type { BrokerId, CountryRule, RealTaxResult, TaxInputs, TaxKind } from '../api/types.ts';
-import { isCancel, matchSources, withoutCancelled } from '../book/cancelled.ts';
+import { isCancel, matchSources, withoutCancelled, type Answer } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade } from '../book/types.ts';
 import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
 
@@ -13,17 +13,20 @@ export type Result = Omit<RealTaxResult, 'lei'> & {
   feeUnknown: boolean;
 };
 
-const brokerCountry: Record<BrokerId, string> = { ibkr: 'IE', etoro: 'CY', xtb: 'RO' };
+export const brokerCountry: Record<BrokerId, string> = { ibkr: 'IE', etoro: 'CY', xtb: 'RO' };
 const tiny = 1e-6;
 
 /** Each trade once, though a statement and the connection may both list it. See `matchSources`. */
-export function countedTrades<T extends BookTrade>(trades: T[]): T[] {
-  const { copies } = matchSources(trades);
+export function countedTrades<T extends BookTrade>(trades: T[], answers: Answer[] = []): T[] {
+  const { copies } = matchSources(trades, answers);
   return trades.filter((t) => !copies.has(t));
 }
 
-/** The days on which a statement and the connection can't be squared */
-export const tradesToCheck = (trades: TaxTrade[]) => matchSources(withoutCancelled(trades)).unsure;
+/** The pairs that can't be squared, and those the owner settled */
+export const tradesToCheck = (trades: TaxTrade[], answers: Answer[] = []) => {
+  const { unsure, answered } = matchSources(withoutCancelled(trades, answers), answers);
+  return { unsure, answered };
+};
 
 const kindOfForm: Record<BookHolding['form'], TaxKind | null> = { share: 'share', etf: 'fund', cfd: 'cfd', option: 'option', crypto: 'crypto', bond: null, other: null };
 
@@ -83,7 +86,7 @@ const groupKind = (group: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs
  * the history isn't provably whole, and the broker's own purchases then stand in.
  */
 export function averagePrice(trades: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs, of: { broker: BrokerId; id: string; currency: string }) {
-  const group = countedTrades(withoutCancelled(trades)).filter((t) => t.broker === of.broker && t.holding === of.id);
+  const group = countedTrades(withoutCancelled(trades, inputs.answers), inputs.answers).filter((t) => t.broker === of.broker && t.holding === of.id);
   if (!group.length) return null;
   const average = averageResults(group, groupKind(group, accounts, inputs), accounts.find((a) => a.broker === of.broker));
   return average && average.price > 0 && average.currency === of.currency ? average.price : null;
@@ -91,7 +94,7 @@ export function averagePrice(trades: TaxTrade[], accounts: BookAccount[], inputs
 
 export function resultsOf(trades: TaxTrade[], accounts: BookAccount[], rule: CountryRule, inputs: TaxInputs): Result[] {
   const groups = new Map<string, TaxTrade[]>();
-  for (const t of countedTrades(withoutCancelled(trades))) {
+  for (const t of countedTrades(withoutCancelled(trades, inputs.answers), inputs.answers)) {
     if (t.broker === 'xtb') continue;
     const key = `${t.broker}|${t.holding}`;
     groups.set(key, [...(groups.get(key) ?? []), t]);

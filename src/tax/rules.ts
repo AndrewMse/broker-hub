@@ -37,7 +37,7 @@ export const taxRules: Record<number, YearRules> = {
 
 export const rulesFor = (year: number): YearRules | null => taxRules[year] ?? null;
 
-/** The most a country may keep of a dividend under its treaty with Romania, as Tradeo has them. */
+/** The most a country may keep of a dividend under its treaty with Romania. */
 export const treatyRates: Record<string, number> = { US: 0.1, IE: 0.03, DE: 0.15, FR: 0.1, CH: 0.1 };
 
 export const cassSteps = (r: YearRules) =>

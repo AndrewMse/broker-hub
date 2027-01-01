@@ -70,7 +70,7 @@ test('a holding says whether its price or its exchange rate is missing, and the 
   const accounts = [typed([{ ...apple, currency: 'RON' }, { ...apple, id: 'b', code: 'MSFT', stated: null }], [{ currency: 'RON', amount: 5 }])];
   const missing = portfolioOf(accounts, 'USD', market, now).groups.flatMap((g) => g.holdings).map((h) => h.missing);
   assert.deepEqual(missing.sort(), ['price', 'rate']);
-  assert.equal(brokerAccountsOf(accounts, 'USD', market, now)[0].cashLeftOut, 1);
+  assert.equal(brokerAccountsOf(accounts, 'USD', market, now)[0].baseLeftOut!.cash, 1);
 });
 
 test('exposure of a stock with only an option that can’t be estimated is unknown, not 0', () => {
@@ -78,4 +78,14 @@ test('exposure of a stock with only an option that can’t be estimated is unkno
   const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
   const [row] = exposureOf([typed([put])], 'USD', market, now).stocks;
   assert.deepEqual([row.total, row.share, row.options], [null, null, null]);
+});
+
+test('a broker’s own currency needs no rate through the display currency, and nothing owed or held is 0 anywhere', () => {
+  const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
+  const lei = { ...apple, code: null, currency: 'RON', qty: 100, stated: { price: 30, on: '2026-12-01' } };
+  const [xtb] = brokerAccountsOf([typed([lei], [{ currency: 'RON', amount: 5000 }])], 'USD', market, now);
+  assert.deepEqual([xtb.value, xtb.cash, xtb.leftOut, xtb.cashLeftOut], [8000, 5000, 0, 0]);
+  assert.deepEqual([xtb.valueBase, xtb.baseLeftOut], [null, { holdings: 1, cash: 1 }]);
+  const empty = portfolioOf([typed([apple], [{ currency: 'RON', amount: 0 }])], 'USD', market, now);
+  assert.deepEqual([empty.totalBase, empty.cashLeftOut], [2000, 0]);
 });

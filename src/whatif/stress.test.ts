@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { Market } from '../book/market.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { estimateOption } from '../logic/options.ts';
-import type { StockFacts } from '../prices/types.ts';
+import type { Quote, StockFacts } from '../prices/types.ts';
 import { moveFrom, stressOf } from './stress.ts';
 
 const now = new Date('2026-12-30T17:00:00Z');
@@ -72,17 +72,48 @@ test('typed amounts', () => {
   assert.equal(moveFrom(0, false), null);
 });
 
-test('a broker price below what using the option would bring is out of date: not moved, and said', () => {
+test('a broker price below what using the option would bring is counted at that value, and said', () => {
   const call = option('c', 'call', 50, -1, { stated: { price: 10, on: '2026-12-29' } });
   const list = [account([call], 10_000)];
+  // Overview counts 9,000. Using the call today costs 5,000, so What if starts from 5,000.
+  const calm = stressOf(list, 'USD', market, now, 0, null);
+  assert.deepEqual([calm.totalNow, calm.change, calm.totalAfter], [5000, 0, 5000]);
+  assert.deepEqual(calm.outOfDate, ['Acme call']);
   const got = stressOf(list, 'USD', market, now, -0.1, null);
-  assert.equal(got.totalNow, 9000);
-  assert.equal(got.change, 0);
-  assert.equal(got.totalAfter, 9000);
-  assert.deepEqual(got.biggest, []);
-  // After the fall it would still cost 4,000 to close, and only 1,000 is counted
-  assert.deepEqual(got.still, [{ name: 'Acme call', why: 'stalePrice', short: { using: 4000, counted: 1000, currency: 'USD', sold: true } }]);
+  assert.ok(Math.abs(got.change! - 1000) < 1, String(got.change));
+  assert.equal(got.totalAfter, got.totalNow! + got.change!);
+  assert.deepEqual(got.still, []);
   assert.equal(got.past[0].already, true);
+  // The same starting total when another stock is picked to move
+  assert.equal(stressOf(list, 'USD', market, now, -0.1, 'OTHER').totalNow, 5000);
+});
+
+test('a price a cent out of date still moves, without a note', () => {
+  const at80: Market = { ...market, facts: new Map([['ACME', { ...facts, price: 80 } as StockFacts]]) };
+  const put = option('p', 'put', 100, -1, { stated: { price: 19.99, on: '2026-12-29' } });
+  const got = stressOf([account([put])], 'USD', at80, now, -0.1, null);
+  assert.ok(got.change! < -750 && got.change! > -850, String(got.change));
+  assert.deepEqual(got.outOfDate, []);
+  assert.equal(stressOf([account([put])], 'USD', at80, now, 0, null).change, 0);
+});
+
+test('shares and the options on them use the price the total counts', () => {
+  const quote = { price: 130, at: '2026-12-30T16:00:00Z', previousClose: null, listing: { currency: 'USD' } } as unknown as Quote;
+  const newer: Market = { ...market, quotes: new Map([['ACME', quote]]) };
+  const call = option('c', 'call', 100, -1, { stated: { price: 5, on: '2026-12-29' } });
+  const list = [account([holding({ id: 's', form: 'share', qty: 100 }), call], 10_000)];
+  const got = stressOf(list, 'USD', newer, now, -0.1, null);
+  // 10,000 cash + 13,000 shares - 3,000 for the call
+  assert.equal(got.totalNow, 20_000);
+  assert.deepEqual(got.outOfDate, ['Acme call']);
+  // 130 falls to 117: the shares lose 1,300, and the call still costs at least 1,700 of its 3,000
+  const callChange = got.change! + 1300;
+  assert.ok(callChange > 0 && callChange <= 1300, String(callChange));
+  assert.equal(got.past[0].already, true);
+
+  // The broker's own share price, when that is the one the total counts
+  const stated = stressOf(list, 'USD', { ...market, facts: new Map([['ACME', { ...facts, price: 130 } as StockFacts]]) }, now, 0, null);
+  assert.deepEqual([stated.outOfDate, stated.past.map((p) => p.already)], [[], []]);
 });
 
 test('an option left unmoved says when using it after the move would come to more', () => {

@@ -1,13 +1,13 @@
 import type { TaxKind } from '../api/types.ts';
 import type { BookDividend } from '../book/types.ts';
-import { matchSources } from '../book/cancelled.ts';
+import { fromFile, isMarked, markedId, matchSources, unmarked } from '../book/cancelled.ts';
 import { majorCurrency, unitsPerMajor } from '../prices/parse.ts';
-import { countedDividends } from './year.ts';
+import { matchDividends } from './year.ts';
 import { countedTrades, type TaxTrade } from './trades.ts';
 
 /**
  * An Interactive Brokers activity statement (CSV, English) into the book's trades and dividends, as
- * `readStatement` in Tradeo reads it. Only these sections are looked at: the period, trades, instrument
+ * an older reader did. Only these sections are looked at: the period, trades, instrument
  * information, dividends and withholding. The name and account number are never read.
  */
 
@@ -75,6 +75,8 @@ function periodDay(text: string | undefined) {
 }
 
 const wanted = new Set(['Statement', 'Trades', 'Financial Instrument Information', 'Dividends', 'Withholding Tax']);
+const totals = new Set(['SubTotal', 'Total', 'Notes']);
+const rowKinds = new Set(['Order', 'Trade', 'ClosedLot', 'Execution', 'SymbolSummary', 'AssetSummary', 'Lot', 'WashSale']);
 const isinCountry = (isin: string | undefined) => (isin && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin) && !isin.startsWith('XS') ? isin.slice(0, 2) : null);
 const round = (x: number) => Math.round(x * 1e8) / 1e8;
 
@@ -82,10 +84,13 @@ export function readActivityStatement(text: string): ImportedStatement {
   if (text.length > maxStatementBytes) throw new StatementError('That file is too large for a statement.');
   const sections: Record<string, Record<string, string>[]> = {};
   const heads: Record<string, string[]> = {};
+  let garbled = 0;
   for (const [section, type, ...cells] of parseCsv(text.replace(/^\uFEFF/, ''))) {
     if (!wanted.has(section)) continue;
     if (type === 'Header') heads[section] = cells;
     else if (type === 'Data' && heads[section]) (sections[section] ||= []).push(Object.fromEntries(heads[section].map((h, i) => [h, cells[i]])));
+    // A dated line of an unknown kind may be a trade or payment the file lost
+    else if (!totals.has(type) && section !== 'Statement' && cells.some((c) => /^\d{4}-\d{2}-\d{2}\b/.test(c))) garbled++;
   }
   if (!sections.Statement || !(sections.Trades || sections.Dividends || sections['Financial Instrument Information'])) {
     throw new StatementError('This doesn’t look like an Interactive Brokers activity statement. Export it as CSV, in English.');
@@ -106,7 +111,7 @@ export function readActivityStatement(text: string): ImportedStatement {
   }
   const countryOf = (symbol: string) => info[symbol]?.country ?? info[info[symbol]?.underlying]?.country ?? info[symbol.split(' ')[0]]?.country ?? null;
 
-  const out: ImportedStatement = { from, to, trades: [], dividends: [], instruments: [], skipped: { forex: 0, unreadable: 0, otherPayments: 0 } };
+  const out: ImportedStatement = { from, to, trades: [], dividends: [], instruments: [], skipped: { forex: 0, unreadable: garbled, otherPayments: 0 } };
   const seenHoldings = new Set<string>();
   const occurrences = new Map<string, number>();
 
@@ -114,7 +119,10 @@ export function readActivityStatement(text: string): ImportedStatement {
   // "Order" rows add up their "Trade" rows; counting both would double it
   const level = rows.some((r) => r.DataDiscriminator === 'Order') ? 'Order' : 'Trade';
   for (const r of rows) {
-    if (r.DataDiscriminator !== level) continue;
+    if (r.DataDiscriminator !== level) {
+      if (!rowKinds.has(r.DataDiscriminator ?? '')) out.skipped.unreadable++;
+      continue;
+    }
     if (/forex/i.test(r['Asset Category'] ?? '')) {
       out.skipped.forex++;
       continue;
@@ -211,6 +219,8 @@ export interface StatementPreview {
   tradesAlreadyThere: number;
   newDividends: BookDividend[];
   dividendsAlreadyThere: number;
+  /** What every row of the file is saved as, once the new ones are: see the statements of TaxInputs */
+  standing: string[];
 }
 
 /**
@@ -219,24 +229,54 @@ export interface StatementPreview {
  */
 export function previewImport(statement: ImportedStatement, trades: TaxTrade[], dividends: BookDividend[]): StatementPreview {
   const own = trades.filter((t) => t.broker === 'ibkr');
-  const saved = new Set(own.map((t) => t.id));
+  const saved = new Map(own.map((t) => [unmarked(t.id), t]));
+  // A saved row of the same number with another result is a second listing, not the same row again
+  const differs = (t: TaxTrade) => {
+    const old = saved.get(t.id);
+    return !!old && fromFile(old) && old.realized !== null && t.realized !== null && Math.abs(old.realized - t.realized) > 0.02 && !own.some((o) => o.id === markedId(t.id));
+  };
+  const isSaved = (t: TaxTrade) => saved.has(t.id) && !differs(t);
+  const given = statement.trades.map((t) => (differs(t) ? { ...t, id: markedId(t.id) } : t));
   // Rows saved under the same number are matched first, so that their twin isn't taken for them
-  const rows = [...statement.trades].sort((a, b) => Number(saved.has(b.id)) - Number(saved.has(a.id)));
+  const rows = [...given].sort((a, b) => Number(isSaved(b)) - Number(isSaved(a)));
   // What is saved stands in for the connection, whatever it came from
   const held = countedTrades(own).map((t) => ({ ...t, id: `saved:${t.id}` }));
-  const { copies, doubtful } = matchSources([...held, ...rows]);
-  const newTrades = statement.trades.filter((t) => !saved.has(t.id) && (!copies.has(t) || doubtful.has(t)));
+  const { copies, doubtful, others, unsure } = matchSources([...held, ...rows]);
+  // A new row the book can't tell from a saved one is marked, so that it stays compared with it
+  const asked = new Set(unsure.flatMap((p) => p.rows));
+  const newTrades: TaxTrade[] = [];
+  const standing: string[] = [];
+  for (const t of rows) {
+    const asNew = asked.has(t) || isMarked(t) ? markedId(t.id) : t.id;
+    // Saved before under this number, marked or not
+    const old = isSaved(t) ? saved.get(t.id) : own.find((o) => o.id === markedId(t.id));
+    if (old) standing.push(old.id);
+    else if (copies.has(t) && !doubtful.has(t)) standing.push(...(others.get(t) ?? []).map((o) => o.id.replace(/^saved:/, '')));
+    else {
+      newTrades.push({ ...t, id: asNew });
+      standing.push(asNew);
+    }
+  }
 
   const known = dividends.filter((d) => d.broker === 'ibkr');
   const ids = new Set(known.map((d) => d.id));
   const fresh = statement.dividends.filter((d) => !ids.has(d.id));
-  const counts = new Set(countedDividends([...known, ...fresh]).map((d) => d.id));
-  const newDividends = fresh.filter((d) => counts.has(d.id));
+  const match = matchDividends([...known, ...fresh]);
+  const counts = new Set(match.counted.map((d) => d.id));
+  // One taken for the connection's on the amount alone is saved, so that the owner can still be asked
+  const doubted = new Set(match.unsure.map((d) => d.key.split(',')[0]));
+  const newDividends = fresh.filter((d) => counts.has(d.id) || doubted.has(d.id));
+  // Each dividend of the file is saved under its own number, or is the connection's of the same day and amount
+  for (const d of statement.dividends) {
+    const as = ids.has(d.id) || newDividends.includes(d) ? d : known.find((k) => k.paidOn === d.paidOn && k.currency === d.currency && Math.abs(k.gross - d.gross) < 0.005);
+    if (as) standing.push(as.id);
+  }
   return {
     statement,
     newTrades,
     tradesAlreadyThere: statement.trades.length - newTrades.length,
     newDividends,
     dividendsAlreadyThere: statement.dividends.length - newDividends.length,
+    standing: [...new Set(standing)],
   };
 }

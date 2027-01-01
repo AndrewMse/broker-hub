@@ -447,6 +447,7 @@ export default function Overview() {
                         </Text>
                         <Text variant="secondary" tone={section.hasAccounts ? 'ink' : 'inkMuted'}>
                           {section.hasAccounts ? moneyOrUnknown(section.subtotalBase, p.currency) : 'None added'}
+                          {section.leftOut + section.cashLeftOut > 0 && section.subtotalBase !== null ? ', partly' : ''}
                         </Text>
                       </View>
                     ))}
