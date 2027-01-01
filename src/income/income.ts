@@ -108,7 +108,9 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
   const thisMonth = calendarDay(now, 'America/New_York').slice(0, 7);
   const first = monthsBefore(thisMonth, 11);
   // A month is only known when the history reaches it: before the first trade, and after the data's date, it isn't
-  const start = book.from === null ? null : book.from.slice(0, 7) > first ? book.from.slice(0, 7) : first;
+  // An expiry can be booked in the month after the one it belongs to, before which nothing was traded
+  const earliest = book.from === null ? null : [book.from, ...book.stocks.flatMap((s) => s.options.map((e) => e.on))].sort()[0].slice(0, 7);
+  const start = earliest === null ? null : earliest > first ? earliest : first;
   const end = book.asOf === null || book.asOf.slice(0, 7) > thisMonth ? thisMonth : book.asOf.slice(0, 7);
   const months: IncomeMonth[] = [];
   for (let m = first; m <= thisMonth; m = monthsBefore(m, -1)) {
