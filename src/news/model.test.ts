@@ -71,3 +71,25 @@ test('the stock page for a holding: the share code first, else the stock under a
   assert.equal(stockCodeFor([row('x')], accounts), null);
   assert.equal(stockCodeFor([{ brokerId: 'etoro', id: 's' }], accounts), null);
 });
+
+test('stories joined through any shared link or id are one card, in whatever order they come', () => {
+  const stocks = newsStocks([account([holding({ id: 'a', code: 'AAPL', qty: 1 })])],
+    [{ code: 'SHOP', name: 'Shopify', exchange: '' }, { code: 'F', name: 'Ford', exchange: '' }]);
+  const rows = [
+    story('one', 'AAPL', '2026-12-30T10:00:00Z', 'https://example.com/x'),
+    story('two', 'SHOP', '2026-12-30T11:00:00Z', 'https://example.com/x'),
+    story('two', 'F', '2026-12-30T12:00:00Z', 'https://example.com/y'),
+    story('three', 'SHOP', '2026-12-30T09:00:00Z', 'https://example.com/y'),
+  ];
+  const orders = <T,>(list: T[]): T[][] => (list.length < 2 ? [list]
+    : list.flatMap((item, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [item, ...rest])));
+  const results = orders(rows).map((order) => {
+    const byCode = new Map<string, Story[]>();
+    for (const row of order) byCode.set(row.code, [...(byCode.get(row.code) ?? []), row]);
+    const merged = mergeStories(stocks, byCode);
+    return JSON.stringify([merged.held, merged.watched]);
+  });
+  assert.equal(new Set(results).size, 1);
+  const [held, watched] = JSON.parse(results[0]);
+  assert.deepEqual([held.length, watched.length, held[0].codes], [1, 0, ['AAPL', 'SHOP', 'F']]);
+});
