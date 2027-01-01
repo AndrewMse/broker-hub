@@ -63,7 +63,15 @@ export function createStandInBook(now: Date, start: BookAccount[] = standInAccou
   const add = <T extends BookTrade | BookDividend>(old: T[], next: T[]) => [
     ...new Map([...old, ...next].map((x) => [`${x.broker}:${x.id}`, x])).values(),
   ];
-  return {
+  const removals = new Map<string, number>();
+  let replaced = 0;
+  const book: Book = {
+    async update(broker, change) {
+      const next = change(copy(data.accounts.find((a) => a.broker === broker) ?? null));
+      if (next) await book.save(next.account, next.trades, next.dividends);
+      return !!next;
+    },
+    discards: (broker) => replaced + (removals.get(broker) ?? 0),
     accounts: async () => copy(data.accounts),
     trades: async (year) => copy(data.trades.filter((t) => !year || t.at.startsWith(String(year)))),
     async save(account, trades = [], dividends = []) {
@@ -75,6 +83,7 @@ export function createStandInBook(now: Date, start: BookAccount[] = standInAccou
       };
     },
     async remove(broker) {
+      removals.set(broker, (removals.get(broker) ?? 0) + 1);
       data = {
         ...data,
         accounts: data.accounts.filter((a) => a.broker !== broker),
@@ -84,7 +93,9 @@ export function createStandInBook(now: Date, start: BookAccount[] = standInAccou
     },
     everything: async () => copy(data),
     async replace(next) {
+      replaced += 1;
       data = copy(next);
     },
   };
+  return book;
 }

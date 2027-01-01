@@ -86,9 +86,9 @@ export default function Brokers() {
     if (actionLocks.current[id]) return;
     actionLocks.current[id] = true;
     try {
-      const current = (await book.accounts()).find((a) => a.broker === id);
-      if (current) {
-        await book.save({ ...current, source: 'typed' });
+      // Only a restored copy, which has no key here: a connected account stays connected
+      if (!(await connections.status(id)).connected) {
+        await book.update(id, (before) => (before?.source === 'connected' ? { account: { ...before, source: 'typed' } } : null));
         await accounts.refetch();
       }
       router.push({ pathname: '/account/[broker]', params: { broker: id } });
@@ -149,12 +149,6 @@ export default function Brokers() {
     setNotice(null);
     try {
       await connections.disconnect(brokerId, removeHoldings);
-      if (!removeHoldings) {
-        const current = (await book.accounts()).find((a) => a.broker === brokerId);
-        if (current && current.source === 'connected') {
-          await book.save({ ...current, source: 'typed' });
-        }
-      }
       setLocalProblems((prev) => ({ ...prev, [brokerId]: null }));
       setDisconnectTarget(null);
       await Promise.all([

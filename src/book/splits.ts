@@ -1,5 +1,5 @@
 import type { StockFacts } from '../prices/types.ts';
-import type { BookAccount, BookHolding } from './types.ts';
+import type { BookAccount, BookChange, BookHolding } from './types.ts';
 
 /**
  * Splits after the date of typed-in data. Nothing changes until the owner confirms. Pure.
@@ -83,3 +83,10 @@ export function applySplit(account: BookAccount, pending: Pick<PendingSplit, 'ho
     }),
   };
 }
+
+/**
+ * For `book.update`, once the owner has confirmed. A split already applied, or a holding since gone
+ * or no longer typed in, changes nothing.
+ */
+export const splitChange = (pending: PendingSplit) => (account: BookAccount | null): BookChange | null =>
+  account?.source === 'typed' && account.holdings.some((h) => h.id === pending.holding) ? { account: applySplit(account, pending) } : null;

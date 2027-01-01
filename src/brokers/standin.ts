@@ -66,7 +66,8 @@ export function createStandInConnections(book: Book, now: () => Date): Connectio
     async disconnect(broker, removeHoldings) {
       saved.delete(broker);
       failed.delete(broker);
-      if (removeHoldings) await book.remove(broker);
+      if (removeHoldings) return book.remove(broker);
+      await book.update(broker, (before) => (before ? { account: { ...before, source: 'typed' } } : null));
     },
   };
 }
