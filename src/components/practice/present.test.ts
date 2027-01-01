@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { PracticeOrder, PositionView, RollView } from '../../practice/index.ts';
+import {
+  canPractise,
+  chartSeries,
+  closeFrozenText,
+  frozenStocks,
+  heldPositions,
+  isEmpty,
+  looseOrders,
+  missingNote,
+  orderHref,
+  orderTitle,
+  reopenedFigures,
+  resultFraction,
+  rollHref,
+  unpriced,
+} from './present.ts';
+
+const put = { kind: 'option', symbol: 'AAPL', right: 'put', strike: 182.5, expiry: '2027-01-15' } as const;
+const position = (more: Partial<PositionView>): PositionView => ({
+  key: 'AAPL',
+  instrument: { kind: 'share', symbol: 'AAPL' },
+  name: 'AAPL',
+  qty: 10,
+  average: 100,
+  price: 110,
+  value: 1100,
+  unrealized: 100,
+  sharePrice: 110,
+  pastStrike: null,
+  daysLeft: null,
+  sharesMissing: 0,
+  waitingForClose: false,
+  frozen: false,
+  reopened: null,
+  ...more,
+});
+
+test('links carry what the order and roll pages need', () => {
+  assert.equal(orderHref(null), '/practice/order');
+  assert.equal(orderHref({ kind: 'share', symbol: 'BRK-B' }, { side: 'buy' }), '/practice/order?symbol=BRK-B&side=buy');
+  assert.equal(orderHref(put, { close: true }), '/practice/order?symbol=AAPL&right=put&strike=182.5&expiry=2027-01-15&kind=option&close=1');
+  assert.equal(rollHref(put), '/practice/roll?symbol=AAPL&right=put&strike=182.5&expiry=2027-01-15');
+  assert.equal(rollHref('abc-1'), '/practice/roll?id=abc-1');
+});
+
+test('an unknown price is named, never counted as 0', () => {
+  const positions = [position({}), position({ name: 'MSFT', price: null, unrealized: null })];
+  assert.deepEqual(unpriced({ positions }), ['MSFT']);
+  assert.equal(missingNote(['MSFT']), 'Unknown, because there is no price now for MSFT.');
+  assert.equal(missingNote([]), null);
+  assert.equal(resultFraction({ result: null, startingCash: 100_000 }), null);
+  assert.equal(resultFraction({ result: 500, startingCash: 100_000 }), 0.005);
+  assert.equal(resultFraction({ result: -1.15, startingCash: 100_000 }), 0);
+});
+
+test('a reopened position: both together, and no break-even says why', () => {
+  const reopened = { closedAt: '2026-12-01T15:00:00Z', closedResult: -50, bankedResult: -51, breakEven: 105.1 };
+  assert.equal(reopenedFigures(position({ reopened }))!.together, 49);
+  assert.equal(reopenedFigures(position({ reopened, unrealized: null }))!.together, null);
+  assert.equal(reopenedFigures(position({ reopened: { ...reopened, breakEven: null } }))!.noBreakEven, 'You are ahead at any price.');
+  assert.equal(reopenedFigures(position({ qty: -1, reopened: { ...reopened, breakEven: null } }))!.noBreakEven, 'No price gets you even.');
+  assert.equal(reopenedFigures(position({})), null);
+});
+
+test('the chart needs two days', () => {
+  assert.equal(chartSeries([{ day: '2026-12-30', total: 100 }]), null);
+  const two = chartSeries([{ day: '2026-12-30', total: 100 }, { day: '2026-12-31', total: 90 }])!;
+  assert.deepEqual([two.change, two.range, two.series.v], [-10, '1M', [100, 90]]);
+  assert.equal(chartSeries([{ day: '2026-01-02', total: 1 }, { day: '2026-12-31', total: 2 }])!.range, '1Y');
+});
+
+test('sold options are listed apart, and a roll keeps its own unfinished order', () => {
+  const sold = position({ instrument: put, qty: -1 });
+  const bought = position({ instrument: put, qty: 1 });
+  assert.deepEqual(heldPositions({ positions: [position({}), sold, bought] }).length, 2);
+  const order = (id: string) => ({ id }) as PracticeOrder;
+  const rolls = [{ roll: { buyId: 'b', sell: { id: 's' } } }] as RollView[];
+  assert.deepEqual(looseOrders({ unfinished: [order('a'), order('b'), order('s')], rolls }).map((o) => o.id), ['a']);
+});
+
+test('a frozen stock says what closing it does', () => {
+  const frozen = frozenStocks({ positions: [position({ frozen: true }), position({ instrument: put, name: 'AAPL put', qty: -2, frozen: true }), position({})] });
+  assert.equal(frozen.length, 1);
+  const text = closeFrozenText(frozen[0]);
+  assert.match(text, /^Sells 10 shares of AAPL\. Buys back 2 contracts of AAPL put\./);
+  assert.match(text, /can’t be undone/);
+});
+
+test('empty, and what can be practised', () => {
+  const nothing = { fills: [], positions: [], waiting: [], unfinished: [], rolls: [] };
+  assert.equal(isEmpty(nothing), true);
+  assert.equal(isEmpty({ ...nothing, unfinished: [{} as PracticeOrder] }), false);
+  const us = { currency: 'USD', timezone: 'America/New_York', type: 'etf' };
+  assert.equal(canPractise(us), true);
+  assert.equal(canPractise({ ...us, currency: 'EUR' }), false);
+  assert.equal(canPractise({ ...us, type: 'crypto' }), false);
+  assert.equal(canPractise({ ...us, timezone: null }), false);
+});
+
+test('an order reads as on the order page', () => {
+  assert.equal(orderTitle({ instrument: put, side: 'buy', qty: 2, closeOnly: true }, 'AAPL put'), 'Buy back 2 contracts of AAPL put');
+  assert.equal(orderTitle({ instrument: { kind: 'share', symbol: 'AAPL' }, side: 'sell', qty: 1, closeOnly: false }, 'AAPL'), 'Sell 1 share of AAPL');
+});
