@@ -3,11 +3,11 @@ import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { Panel } from '@/components/Section';
 import { Text } from '@/components/Text';
 import type { BookAccount } from '@/book/types';
-import { pickStrike, strikeFacts, supports } from '@/find/calculations';
+import { amount, pickStrike, strikeFacts, supports, usable } from '@/find/calculations';
 import { useFindFacts } from '@/find/queries';
 import { dataDate } from '@/lib/format';
 import type { Right } from '@/logic/options';
-import { Choice, Choices, dollars, Events, fraction, noHistory, stack, unsupported } from './Controls';
+import { Choice, Choices, dollars, Events, fraction, nextToNothing, noHistory, nothing, stack, unsupported } from './Controls';
 import { StockPicker } from './StockPicker';
 
 const sorts = { code: 'Stock code', income: 'Income share', chance: 'Chance' } as const;
@@ -25,13 +25,16 @@ export function Compare({ initial, accounts, right, expiry, now, today }: {
     const facts = query.data;
     const eligible = facts && supports(facts.listing);
     const chosen = eligible ? pickStrike(facts, right, expiry, now) : null;
-    const summary = facts && chosen ? strikeFacts(right, facts.price, chosen.strike, chosen.price) : null;
+    const premium = usable(chosen);
+    const summary = facts && chosen && premium !== null ? strikeFacts(right, facts.price, chosen.strike, premium) : null;
     const reason = query.isPending ? 'Loading price history…' : query.error?.message ?? (!facts || !eligible ? unsupported :
       !facts.volatility1y ? noHistory : 'None of the suggested prices meets the 20% chance limit.');
     return { code, query, facts, chosen, summary, reason };
   }).sort((a, b) => {
     const byCode = a.code.localeCompare(b.code);
-    if (sort === 'income') return (b.summary?.incomeShare ?? -1) - (a.summary?.incomeShare ?? -1) || byCode;
+    // Next to nothing ranks under any real income, and over a stock with no estimate
+    const income = (row: typeof a) => row.summary?.incomeShare ?? (row.chosen ? 0 : -1);
+    if (sort === 'income') return income(b) - income(a) || byCode;
     if (sort === 'chance') return (a.chosen?.chance ?? 2) - (b.chosen?.chance ?? 2) || byCode;
     return byCode;
   });
@@ -52,14 +55,17 @@ export function Compare({ initial, accounts, right, expiry, now, today }: {
           {rows.map(({ code, facts, query, chosen, summary, reason }) => (
             <Panel key={code} style={{ width: fontScale < 1.35 ? Math.min(240, width - 48) : undefined, paddingVertical: 12, gap: 8 }}>
               <Text variant="title" accessibilityRole="header">{code}</Text>
-              {facts && chosen && summary ? <>
+              {facts && chosen ? <>
                 <Text>Share price · {dollars(facts.price)} · {dataDate(facts.at)}</Text>
                 <Text>Agreed price · {dollars(chosen.strike)}</Text>
-                <Text>Estimate · {dollars(chosen.price)} per share · {dollars(summary.income)} per contract</Text>
+                <Text>{summary ? `Estimate · ${dollars(chosen.price)} per share · ${dollars(summary.income)} per contract`
+                  : `Estimate · ${nothing} per share. ${nextToNothing}`}</Text>
                 <Text>Chance of finishing past agreed price · {fraction(chosen.chance)}</Text>
-                <Text>{right === 'put' ? `Cash needed · ${dollars(summary.cash)}` : 'Shares needed · 100'}</Text>
-                <Text>Income share · {fraction(summary.incomeShare)}</Text>
-                <Text>{right === 'call' ? 'Break-even if shares cost today’s price' : 'Break-even'} · {dollars(summary.breakEven)}</Text>
+                <Text>{right === 'put' ? `Cash needed · ${dollars(amount(chosen.strike))}` : 'Shares needed · 100'}</Text>
+                {summary && <>
+                  <Text>Income share · {fraction(summary.incomeShare)}</Text>
+                  <Text>{right === 'call' ? 'Break-even if shares cost today’s price' : 'Break-even'} · {dollars(summary.breakEven)}</Text>
+                </>}
               </> : <Text>{reason}</Text>}
               {facts && supports(facts.listing) && <Events facts={facts} today={today} expiry={expiry} />}
               {query.isError && <Choice onPress={() => void query.refetch()}>Retry {code}</Choice>}

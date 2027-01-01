@@ -10,8 +10,10 @@ import type { StockFacts } from '@/prices/types';
 
 export const unsupported = 'Find supports US shares and funds priced in dollars, with 100 shares per contract.';
 export const noHistory = 'Unknown. There isn’t enough usable price history from the past year.';
+export const nothing = 'under $0.01';
+export const nextToNothing = 'There is next to nothing to earn at this price.';
 export const dollars = (value: number | null) => value === null ? 'Unknown' : price(value, 'USD');
-export const fraction = (value: number) => `${(value * 100).toFixed(1)}%`;
+export const fraction = (value: number) => value > 0 && value < 0.0005 ? 'under 0.1%' : `${(value * 100).toFixed(1)}%`;
 export const stack = { gap: space.m };
 
 export function Choice({ children, onPress, selected }: { children: ReactNode; onPress: () => void; selected?: boolean }) {

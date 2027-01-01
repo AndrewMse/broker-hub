@@ -55,6 +55,8 @@ export interface OptionEstimate {
   /** Chance of ending past the strike, as a fraction */
   chance: number;
   years: number;
+  /** The estimate itself is under `lowestPrice`, and `price` is only that floor */
+  belowFloor: boolean;
 }
 
 /** Null when there isn't enough to go on. Never a guess. */
@@ -66,7 +68,7 @@ export function estimateOption({ right, strike, expiry, spot, volatility, now }:
   if (years <= 0) {
     const value = Math.max(0, call ? spot - strike : strike - spot);
     const past = value > 0 ? 1 : 0;
-    return { price: value, delta: call ? past : -past || 0, chance: past, years: 0 };
+    return { price: value, delta: call ? past : -past || 0, chance: past, years: 0, belowFloor: false };
   }
   if (volatility === null || !(volatility > 0) || !Number.isFinite(volatility)) return null;
   const spread = volatility * Math.sqrt(years);
@@ -78,5 +80,6 @@ export function estimateOption({ right, strike, expiry, spot, volatility, now }:
     delta: call ? normal(d1) : normal(d1) - 1,
     chance: call ? normal(d2) : normal(-d2),
     years,
+    belowFloor: value < lowestPrice,
   };
 }
