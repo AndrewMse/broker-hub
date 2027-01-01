@@ -121,7 +121,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
       .sort((a, b) => b.value - a.value);
   const unsorted = equity ? new Map([[unknown, equity]]) : new Map<string, number>();
   const sectorBuckets = new Map<string, number>([[unknown, otherEquity]]);
-  for (const stock of list) add(sectorBuckets, stock.sector, stock.total);
+  for (const stock of list) add(sectorBuckets, stock.sector, stock.total ?? stock.gross);
   // A share of the total is certain only when nothing is missing from the total
   const complete = p.leftOut === 0 && p.cashLeftOut === 0;
 

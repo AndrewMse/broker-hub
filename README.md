@@ -49,7 +49,7 @@ The market list, the calendar, the trade preview and income still work only with
 Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania. **XTB isn't included**, in the tax or in CASS, and the screens say so.
 
 - Results are worked out from your trades and dividends, in lei at the year's average rate. You can type in a rate, old losses, other income, and any dividend the broker didn't report.
-- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known.
+- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known. Only the dates a report or file really holds count as covered.
 - Anything the app can't work out is listed as left out, never counted as 0.
 - Rates and CASS steps are in a table by year in `src/tax/rules.ts`. They come from news articles and not from the law itself, and a year missing from the table shows as not known yet.
 
@@ -69,7 +69,7 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 | **News** | Headlines for the stocks you hold and follow, from Yahoo. A story opens in the browser. |
 | **Price alerts** | Told once when a stock reaches your price, or the strike of an option you sold. Prices are checked only while the app is open. A split cancels the alert, since the old price no longer compares. |
 | **Tax (Romania)** | An estimate per year and country: gains, losses carried forward, dividend tax after what was withheld abroad, and how close you are to each CASS step. A helper lists the figures for the yearly declaration (Declarația Unică). See [Tax](#tax). |
-| **Close a loss** | What selling a losing holding before the year ends would do to this year's tax. Nothing is sold. |
+| **Close a loss** | What selling a losing holding before the year ends would do to this year's tax. Only sales that lower your tax or CASS are listed. Nothing is sold. |
 | **Reminders** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
 
 ## Screenshots
