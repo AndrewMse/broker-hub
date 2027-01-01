@@ -16,6 +16,7 @@ import { ShareBar } from '@/components/ShareBar';
 import { Stat, StatGrid } from '@/components/Stat';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
+import { WhatIf } from '@/components/whatif/WhatIf';
 import { compactMoney, dataDate, money, moneyOrUnknown, unknown } from '@/lib/format';
 import { color, formPalette, radius, space } from '@/theme/tokens';
 
@@ -98,6 +99,8 @@ export default function ExposureScreen() {
               })}
             </View>
           )}
+
+          {real && <WhatIf />}
 
           <Section title="Stocks" aside={`Limit ${e.limits.stock * 100}% each`} bare>
             <View style={{ gap: space.m }}>
