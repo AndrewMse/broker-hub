@@ -21,6 +21,9 @@ export function expiryMoment(expiry: string): Date {
   return new Date(inZone(summer / 1000, newYork).time === 16 * 3600 ? summer : summer + 60 * 60 * 1000);
 }
 
+/** From 16:00 in New York on the expiry date. A date that can't be read is never taken as passed. */
+export const hasExpired = (expiry: string, now: Date) => Number.isFinite(Date.parse(expiry)) && expiryMoment(expiry) <= now;
+
 /** Years until expiry; 0 from the moment it expires. */
 export const yearsLeft = (expiry: string, now: Date) => Math.max(0, (expiryMoment(expiry).getTime() - now.getTime()) / yearMs);
 

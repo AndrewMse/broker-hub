@@ -1,12 +1,11 @@
 import type { BrokerId, Currency } from '../api/types.ts';
 import { openOptions } from '../book/answers/options.ts';
-import { calendarDay } from '../book/answers/option-dates.ts';
 import { groupKeys } from '../book/groups.ts';
 import type { Market } from '../book/market.ts';
 import { portfolioOf, valueAccounts } from '../book/portfolio.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { convert, type Valued } from '../book/value.ts';
-import { estimateOption, newYork } from '../logic/options.ts';
+import { estimateOption, hasExpired } from '../logic/options.ts';
 
 /**
  * What your holdings would be worth if prices moved by the same percentage, at this same moment.
@@ -14,7 +13,17 @@ import { estimateOption, newYork } from '../logic/options.ts';
  * again at the new share price. Cash stays. Pure: time and market figures are passed in.
  */
 
-export type Still = 'noEstimate' | 'expired' | 'noBrokerPrice';
+export type Still = 'noEstimate' | 'expired' | 'noBrokerPrice' | 'stalePrice';
+
+export interface StillPosition {
+  name: string;
+  why: Still;
+  /**
+   * Set when, after the move, using the option would come to more than the total counts for it.
+   * Both are whole amounts for the position, in `currency`.
+   */
+  short?: { using: number; counted: number; currency: string; sold: boolean };
+}
 
 export interface PastOption {
   key: string;
@@ -54,7 +63,7 @@ export interface Stress {
   /** Holdings and cash that aren't in the total */
   leftOut: string[];
   /** In the total, but not moved */
-  still: { name: string; why: Still }[];
+  still: StillPosition[];
 }
 
 const intrinsic = (right: 'put' | 'call', strike: number, spot: number) => Math.max(0, right === 'put' ? strike - spot : spot - strike);
@@ -68,22 +77,30 @@ function spotOf(h: BookHolding, market: Market): number | null {
   return quote && quote.listing.currency === h.currency && quote.price > 0 ? quote.price : null;
 }
 
-/** The change of one option position, in its own currency */
-function optionChange(h: BookHolding, move: number, market: Market, now: Date): number | Still {
+/** The change of one option position, in its own currency, or why it stays where it is */
+function optionChange(h: BookHolding, move: number, market: Market, now: Date): number | Omit<StillPosition, 'name'> {
   const o = h.option!;
-  if (o.expiry < calendarDay(now, newYork)) return 'expired';
+  if (hasExpired(o.expiry, now)) return { why: 'expired' };
+  // The same price the total counts this option at
   const mark = h.stated?.price ?? null;
-  if (mark === null) return 'noBrokerPrice';
+  if (mark === null) return { why: 'noBrokerPrice' };
   const spot = spotOf(h, market);
   const volatility = (h.code ? market.facts.get(h.code)?.volatility1y : null) ?? null;
   const at = (price: number | null) => estimateOption({ right: o.kind, strike: o.strike, expiry: o.expiry, spot: price, volatility, now });
+  const using = spot === null ? null : intrinsic(o.kind, o.strike, spot * (1 + move));
+  const unmoved = (why: Still) => {
+    if (using === null || !(using > mark + 1e-9)) return { why };
+    const whole = Math.abs(h.qty) * o.multiplier;
+    return { why, short: { using: using * whole, counted: mark * whole, currency: h.currency, sold: h.qty < 0 } };
+  };
+  // Worth more used today than the broker says it is worth: that price is out of date
+  if (spot !== null && intrinsic(o.kind, o.strike, spot) > mark + 1e-9) return unmoved('stalePrice');
   const before = at(spot);
   const after = spot === null ? null : at(spot * (1 + move));
-  if (!before || !after) return 'noEstimate';
-  // The broker's price moved by what the estimate moves, and never below what using it now would bring
-  const was = Math.max(intrinsic(o.kind, o.strike, spot!), mark);
-  const will = Math.max(intrinsic(o.kind, o.strike, spot! * (1 + move)), mark + after.price - before.price);
-  return (will - was) * h.qty * o.multiplier;
+  if (!before || !after) return unmoved('noEstimate');
+  // The broker's price moved by what the estimate moves, and never below what using it then would bring
+  const will = Math.max(using!, mark + after.price - before.price);
+  return (will - mark) * h.qty * o.multiplier;
 }
 
 export function stressOf(accounts: BookAccount[], base: Currency, market: Market, now: Date, move: number, only: string | null): Stress {
@@ -113,8 +130,8 @@ export function stressOf(accounts: BookAccount[], base: Currency, market: Market
     let change: number;
     if (h.option) {
       const found = optionChange(h, move, market, now);
-      if (typeof found === 'string') {
-        still.push({ name: h.name, why: found });
+      if (typeof found !== 'number') {
+        still.push({ name: h.name, ...found });
         continue;
       }
       change = found;
@@ -128,12 +145,13 @@ export function stressOf(accounts: BookAccount[], base: Currency, market: Market
 
   const past: PastOption[] = [];
   const cannotTell: string[] = [];
-  const cover = new Map(openOptions(accounts, base, now).openPositions.map((p) => [`${p.broker}|${p.id}`, p.cover]));
-  const today = calendarDay(now, newYork);
-  for (const account of accounts) {
+  // Expired options can't be used any more, and hold on to no shares or cash
+  const alive = accounts.map((a) => ({ ...a, holdings: a.holdings.filter((h) => !h.option || !hasExpired(h.option.expiry, now)) }));
+  const cover = new Map(openOptions(alive, base, now).openPositions.map((p) => [`${p.broker}|${p.id}`, p.cover]));
+  for (const account of alive) {
     for (const h of account.holdings) {
       const o = h.option;
-      if (!o || !(h.qty < 0) || o.expiry < today) continue;
+      if (!o || !(h.qty < 0)) continue;
       if (only !== null && key(h) !== only) continue;
       const spot = spotOf(h, market);
       if (spot === null) {

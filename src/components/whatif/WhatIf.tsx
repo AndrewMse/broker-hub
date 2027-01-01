@@ -9,14 +9,25 @@ import { Text } from '@/components/Text';
 import { useHoldingsMarket } from '@/income/queries';
 import { money, moneyOrUnknown, number, percent, price, shortDate } from '@/lib/format';
 import { space } from '@/theme/tokens';
-import { moveFrom, stressOf, type PastOption, type Still, type Stress } from '@/whatif/stress';
+import { moveFrom, stressOf, type PastOption, type Still, type StillPosition, type Stress } from '@/whatif/stress';
 
 const ready = [-0.05, -0.1, -0.2, 0.1];
 const why: Record<Still, string> = {
   noEstimate: 'not enough price history to estimate it',
   expired: 'past its expiry date',
   noBrokerPrice: 'the broker gives no price',
+  stalePrice: 'the broker’s price for it is out of date, lower than what using it at today’s share price would bring',
 };
+
+function stillLine({ name, why: reason, short }: StillPosition) {
+  const line = `${name} is in the total but not moved: ${why[reason]}. The change above leaves it out.`;
+  if (!short) return line;
+  const using = money(short.using, short.currency);
+  const counted = money(short.counted, short.currency);
+  return short.sold
+    ? `${line} After this move, buying it back would cost at least ${using}, but the total counts ${counted}.`
+    : `${line} After this move, it would be worth at least ${using}, but the total counts ${counted}.`;
+}
 const shown = 5;
 
 /** "What if the market falls?", for your own accounts. */
@@ -147,7 +158,7 @@ function Result({ result: r, move }: { result: Stress; move: number }) {
         lines={[
           r.cannotTell.length > 0 && `Can’t tell whether these sold options would be past their agreed price, the share price isn’t known: ${r.cannotTell.join(', ')}.`,
           r.leftOut.length > 0 && `Not in the total, no price or exchange rate: ${r.leftOut.join(', ')}.`,
-          ...r.still.map((s) => `${s.name} is in the total but not moved: ${why[s.why]}.`),
+          ...r.still.map(stillLine),
         ]}
       />
     </View>
