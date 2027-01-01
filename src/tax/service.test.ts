@@ -109,3 +109,26 @@ test('a restore replaces the book and the tax figures together, or neither', asy
   damaged.parts.tax.losses = [{ year: 2025, country: 'US', amount: -1, leftAtStartOf: null }];
   assert.throws(() => checkCopy(JSON.stringify(damaged), parts), /tax details/);
 });
+
+test('unreadable rows are kept with the saved file, in copies too, and older copies still open', async () => {
+  const { book, store, service } = setup();
+  const damaged = file.replaceAll(',-10,200,', ',x,200,').replaceAll(',10,80,', ',x,80,');
+  await service.saveStatement(await service.previewStatement(damaged));
+  const span = { from: '2026-01-01', to: '2026-12-24', trades: 1, unreadable: 2 };
+  assert.deepEqual((await store.read()).statements, [span]);
+  const year = await service.year(2026, 'issuer');
+  assert.ok(year.kind === 'real' && year.known);
+  assert.equal(year.gaps.find((g) => g.code === 'coverage' && g.status === 'part')?.code, 'coverage');
+
+  const parts = [store.part];
+  const copy = makeCopy(await book.everything(), now.toISOString(), { tax: await store.read() }, parts);
+  assert.deepEqual((checkCopy(copy, parts).parts.tax as { statements: unknown }).statements, [span]);
+  const covered = account({ covered: [{ from: '2026-01-01', to: '2026-12-30' }] });
+  await book.save(covered);
+  const withDates = makeCopy(await book.everything(), now.toISOString(), { tax: await store.read() }, parts);
+  assert.deepEqual(checkCopy(withDates, parts).book.accounts[0].covered, covered.covered);
+  // A copy made before dates were kept
+  const { covered: _, ...before } = account();
+  const older = makeCopy({ accounts: [before], trades: [], dividends: [], totals: [] }, now.toISOString(), {}, []);
+  assert.ok(checkCopy(older, parts));
+});

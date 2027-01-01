@@ -148,3 +148,16 @@ test('the same dividend at two accounts in one report keeps both amounts, once',
   assert.deepEqual(saved.dividends.map((d) => [d.gross, d.withheld]), [[24, 2.4]]);
   assert.ok(!JSON.stringify(saved).match(/U0000000|U1111111/));
 });
+
+test('the dates the report really covers are kept, and later answers add to them', async () => {
+  const span = [{ from: '2026-01-01', to: '2026-12-30' }];
+  assert.deepEqual(read(statement())!.account.covered, span);
+  assert.deepEqual(read(statement().replace('fromDate="20260101" ', ''))!.account.covered, []);
+
+  const book = createSavedBook(memoryDatabase().db, () => new Date('2026-12-31T12:00:00Z'));
+  await book.save(read(statement().replace('fromDate="20260101"', 'fromDate="20261201"'))!.account);
+  await book.save({ ...read(statement())!.account, covered: [{ from: '2025-01-01', to: '2025-06-30' }] });
+  assert.deepEqual((await book.accounts())[0].covered, [{ from: '2025-01-01', to: '2025-06-30' }, { from: '2026-12-01', to: '2026-12-30' }]);
+  await book.save(read(statement())!.account);
+  assert.deepEqual((await book.accounts())[0].covered, [{ from: '2025-01-01', to: '2025-06-30' }, ...span]);
+});

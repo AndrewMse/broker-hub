@@ -33,6 +33,11 @@ export interface BookAccount {
   source: 'connected' | 'typed';
   /** ISO date or time of the data */
   asOf: string;
+  /**
+   * The days whose history the broker's answers really held, every one of them together. Missing on
+   * typed accounts and on ones saved before this was kept: nothing is then known to be covered.
+   */
+  covered?: { from: string; to: string }[];
   cash: { currency: string; amount: number }[];
   holdings: BookHolding[];
 }

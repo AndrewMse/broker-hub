@@ -46,14 +46,16 @@ const holding = shape({
   qty: finite, currency, lots: array(lot), moneyIn: nullable(finite), option: nullable(option),
   stated: nullable(shape({ price: finite, on: dateOrMoment })),
 });
-const account = shape({
+/** A record with these fields, and perhaps one more that older copies don't have */
+const optional = (fields: Record<string, Check>, name: string, check: Check): Check => {
+  const [without, withIt] = [shape(fields), shape({ ...fields, [name]: check })];
+  return (v) => without(v) || withIt(v);
+};
+const account = optional({
   broker, source: oneOf('typed', 'connected'), asOf: dateOrMoment,
   cash: array(shape({ currency, amount: finite })), holdings: array(holding),
-});
-const named = (fields: Record<string, Check>): Check => {
-  const [without, withName] = [shape(fields), shape({ ...fields, name: text })];
-  return (v) => without(v) || withName(v);
-};
+}, 'covered', array(shape({ from: validDay, to: validDay })));
+const named = (fields: Record<string, Check>) => optional(fields, 'name', text);
 const trade = named({
   id: text, broker, holding: text, form: nullable(form), at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
