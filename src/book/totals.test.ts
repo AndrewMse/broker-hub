@@ -70,7 +70,7 @@ test('a holding says whether its price or its exchange rate is missing, and the 
   const accounts = [typed([{ ...apple, currency: 'RON' }, { ...apple, id: 'b', code: 'MSFT', stated: null }], [{ currency: 'RON', amount: 5 }])];
   const missing = portfolioOf(accounts, 'USD', market, now).groups.flatMap((g) => g.holdings).map((h) => h.missing);
   assert.deepEqual(missing.sort(), ['price', 'rate']);
-  assert.equal(brokerAccountsOf(accounts, 'USD', market, now)[0].cashLeftOut, 1);
+  assert.equal(brokerAccountsOf(accounts, 'USD', market, now)[0].baseLeftOut!.cash, 1);
 });
 
 test('exposure of a stock with only an option that can’t be estimated is unknown, not 0', () => {
@@ -78,4 +78,43 @@ test('exposure of a stock with only an option that can’t be estimated is unkno
   const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
   const [row] = exposureOf([typed([put])], 'USD', market, now).stocks;
   assert.deepEqual([row.total, row.share, row.options], [null, null, null]);
+});
+
+test('a broker’s own currency needs no rate through the display currency, and nothing owed or held is 0 anywhere', () => {
+  const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
+  const lei = { ...apple, code: null, currency: 'RON', qty: 100, stated: { price: 30, on: '2026-12-01' } };
+  const [xtb] = brokerAccountsOf([typed([lei], [{ currency: 'RON', amount: 5000 }])], 'USD', market, now);
+  assert.deepEqual([xtb.value, xtb.cash, xtb.leftOut, xtb.cashLeftOut], [8000, 5000, 0, 0]);
+  assert.deepEqual([xtb.valueBase, xtb.baseLeftOut], [null, { holdings: 1, cash: 1 }]);
+  const empty = portfolioOf([typed([apple], [{ currency: 'RON', amount: 0 }])], 'USD', market, now);
+  assert.deepEqual([empty.totalBase, empty.cashLeftOut], [2000, 0]);
+});
+
+test('a split the broker hasn’t counted yet never halves the total', async () => {
+  const held: BookAccount = {
+    broker: 'ibkr', source: 'connected', asOf: '2026-12-30', cash: [],
+    holdings: [{ ...apple, broker: 'ibkr', qty: 100, stated: { price: 200, on: '2026-12-30' } }],
+  };
+  const at = (price: number, splits: { date: string; ratio: number }[] | null) => ({
+    ...prices(),
+    quote: async () => ({ ok: true, value: { ...quote, price, at: '2026-12-31T17:00:00Z' } }),
+    facts: async () => (splits ? { ok: true, value: { splits } } : { ok: false, problem: 'notFound' }),
+  }) as unknown as Prices;
+  const total = async (p: Prices, account = held) => (await todaysTotals([account], p, now)).find((t) => t.currency === 'USD')?.total;
+  const split = [{ date: '2026-12-31', ratio: 2 }];
+  assert.equal(await total(at(101, split)), 20_200);
+  assert.equal(await total(at(134, [{ date: '2026-12-31', ratio: 1.5 }])), 20_100);
+  // A real fall, then one nothing is known about: the broker's own price
+  assert.equal(await total(at(150, [])), 15_000);
+  assert.equal(await total(at(101, null)), 20_000);
+  // Once the broker has counted it
+  const after = { ...held, asOf: '2026-12-31', holdings: [{ ...held.holdings[0], qty: 200, stated: { price: 100, on: '2026-12-31T10:00:00Z' } }] };
+  assert.equal(await total(at(101, split), after), 20_200);
+});
+
+test('a 0 beside something unknown stays unknown', () => {
+  const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
+  const euro = { ...apple, code: null, currency: 'EUR', stated: { price: 50, on: '2026-12-01' } };
+  assert.equal(portfolioOf([typed([euro], [{ currency: 'RON', amount: 0 }])], 'USD', market, now).totalBase, null);
+  assert.equal(brokerAccountsOf([typed([euro], [{ currency: 'USD', amount: 0 }])], 'USD', market, now)[0].valueBase, null);
 });

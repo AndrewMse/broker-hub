@@ -16,7 +16,7 @@ export function Panel({ children, style }: { children: ReactNode; style?: ViewSt
 export function Section({ title, aside, bare, children }: { title: string; aside?: ReactNode; bare?: boolean; children: ReactNode }) {
   return (
     <View style={{ gap: 12 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', columnGap: 12 }}>
         <Text variant="title" accessibilityRole="header">
           {title}
         </Text>

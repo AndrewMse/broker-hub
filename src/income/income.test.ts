@@ -169,3 +169,10 @@ test('a sold option past the New York close on its expiry day is no longer open'
   assert.equal(income([], [open]).open.length, 1);
   assert.equal(optionBook([ibkr([open])], [], new Date('2026-12-30T21:00:00Z')).stocks.length, 0);
 });
+
+test('a result booked in the next month still counts in the month it belongs to', () => {
+  const friday = { ...put, expiry: '2026-07-31' };
+  const got = income([trade('1', '2026-08-03T10:00:00', 1, 0, { how: 'expired', realized: 60, option: friday })], []);
+  assert.deepEqual([got.months[0].month, got.months[0].total, got.months[0].partial, got.months[1].partial], ['2026-07', 60, true, false]);
+  assert.deepEqual([got.thisYear, got.last12m], [60, 60]);
+});

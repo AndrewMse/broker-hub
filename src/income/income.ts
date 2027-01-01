@@ -108,7 +108,9 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
   const thisMonth = calendarDay(now, 'America/New_York').slice(0, 7);
   const first = monthsBefore(thisMonth, 11);
   // A month is only known when the history reaches it: before the first trade, and after the data's date, it isn't
-  const start = book.from === null ? null : book.from.slice(0, 7) > first ? book.from.slice(0, 7) : first;
+  // An expiry can be booked in the month after the one it belongs to, before which nothing was traded
+  const earliest = book.from === null ? null : [book.from, ...book.stocks.flatMap((s) => s.options.map((e) => e.on))].sort()[0].slice(0, 7);
+  const start = earliest === null ? null : earliest > first ? earliest : first;
   const end = book.asOf === null || book.asOf.slice(0, 7) > thisMonth ? thisMonth : book.asOf.slice(0, 7);
   const months: IncomeMonth[] = [];
   for (let m = first; m <= thisMonth; m = monthsBefore(m, -1)) {
@@ -153,7 +155,11 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
     const total = !list.length || (missing && !known) ? null : sum(list.map((m) => m.calls + m.puts + m.other));
     return { total, partial: missing > 0 && known > 0 };
   };
-  for (const m of months) Object.assign(m, period([m]));
+  for (const m of months) {
+    Object.assign(m, period([m]));
+    // Known only from a result booked later: the trades of that month aren't on record
+    if (book.from !== null && m.month < book.from.slice(0, 7) && m.total !== null) m.partial = true;
+  }
   const inMonth = period(months.filter((m) => m.month === thisMonth));
   const inYear = period(months.filter((m) => m.month.startsWith(thisMonth.slice(0, 4))));
   const in12m = period(months);

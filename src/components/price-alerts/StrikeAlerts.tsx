@@ -31,7 +31,7 @@ export function StrikeAlerts({ alerts }: { alerts: PriceAlert[] }) {
     try {
       for (const strike of missing) {
         const facts = await askYahoo(() => prices.facts(strike.code));
-        const result = facts.ok ? strikeAlert(strike, facts.value, newAlertId()) : 'noPrice';
+        const result = facts.ok ? strikeAlert(strike, facts.value, newAlertId(), Date.now()) : 'noPrice';
         if (result === 'noPrice') noPrice.add(strike.code);
         else if (result === 'split') split.add(strike.code);
         else made.push(result);
@@ -39,7 +39,7 @@ export function StrikeAlerts({ alerts }: { alerts: PriceAlert[] }) {
       const added = await addAlerts(made);
       setMessage([
         added ? `Added ${added} ${added === 1 ? 'alert' : 'alerts'}.` : '',
-        noPrice.size ? `No price for ${[...noPrice].join(', ')}, so not added.` : '',
+        noPrice.size ? `No current price for ${[...noPrice].join(', ')}, so not added.` : '',
         split.size ? `${[...split].join(', ')} split its shares after your holdings were read. Update them first.` : '',
       ].filter(Boolean).join(' '));
     } catch {

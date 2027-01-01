@@ -4,7 +4,7 @@ import { createStandInAnswers } from '../book/standin/answers.ts';
 import { createStandInBook, standInAccounts } from '../book/standin/book.ts';
 import type { BookAccount } from '../book/types.ts';
 import { brokerInfo } from '../brokers/info.ts';
-import { buildOverview, calendarDaysOld, isBrokerDataStale, STALE_AFTER_DAYS } from './overview.ts';
+import { buildOverview, calendarDaysOld, isBrokerDataStale, leftOutText, STALE_AFTER_DAYS } from './overview.ts';
 
 const now = new Date(2026, 5, 15, 12, 0, 0); // 15 Jun 2026 local
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -185,4 +185,10 @@ test('staleness warns after 30 days on real accounts and never on sample data', 
   assert.equal(isBrokerDataStale({ asOf: '2026-05-15', source: 'typed' }, now), true);
   assert.equal(isBrokerDataStale({ asOf: '2026-05-15', source: 'connected' }, now), true);
   assert.equal(isBrokerDataStale({ asOf: '2025-01-01', source: 'sample' }, now), false);
+});
+
+test('what is left out names holdings, cash, or both', () => {
+  assert.equal(leftOutText(0, 0), '');
+  assert.equal(leftOutText(0, 1), '1 cash balance without an exchange rate');
+  assert.equal(leftOutText(2, 1), '2 holdings without a known value and 1 cash balance without an exchange rate');
 });

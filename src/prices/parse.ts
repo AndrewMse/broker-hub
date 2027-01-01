@@ -173,7 +173,7 @@ export function closeFrom(c: Chart, date: string, now: number): CloseAnswer {
   return later >= 2 && before ? { ...notYet, byHand: { date: before.date, close: before.close } } : notYet;
 }
 
-/* ---------- Facts, worked out as Tradeo does ---------- */
+/* ---------- Facts ---------- */
 
 const mean = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length;
 

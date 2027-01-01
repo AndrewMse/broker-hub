@@ -68,3 +68,9 @@ test('on a day with one doubtful row, the rows surely saved still count as alrea
   const preview = previewImport(readActivityStatement(file.replace('Trades,SubTotal', `${extra}Trades,SubTotal`)), own, []);
   assert.deepEqual([preview.newTrades.length, preview.tradesAlreadyThere], [s.trades.length, 1]);
 });
+
+test('a trade line with a damaged label is counted as unreadable, not dropped', () => {
+  const row = (type: string, kind: string) => `Trades,${type},${kind},Stocks,USD,AAPL,"2026-04-02, 10:00:00",-1,200,201,200,-1,-80,119,0,C\n`;
+  const skipped = (line: string) => readActivityStatement(file.replace('Trades,SubTotal', `${line}Trades,SubTotal`)).skipped.unreadable;
+  assert.deepEqual([skipped(row('D?ta', 'Order')), skipped(row('Data', 'Ord?r')), skipped(row('Data', 'Trade')), skipped(row('SubTotal', ''))], [1, 1, 0, 0]);
+});

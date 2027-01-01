@@ -1,5 +1,6 @@
 import type { Prices, Quote, StockFacts } from '../prices/types.ts';
 import type { BookAccount } from './types.ts';
+import { jumped } from './value.ts';
 
 /** Everything asked of Yahoo for one answer. What can't be had is simply not there. */
 export interface Market {
@@ -35,5 +36,11 @@ export async function loadMarket(accounts: BookAccount[], base: string, prices: 
         }),
       ),
   ]);
+  // A connected broker's numbers are usually a day old, so a split since then shows as a jump
+  const jumps = new Set(holdings.flatMap(({ h, typed }) => {
+    const quote = h.code && !h.option ? market.quotes.get(h.code) : undefined;
+    return !typed && quote && h.stated && !detailed.has(h.code!) && jumped(quote.price, h.stated.price) ? [h.code!] : [];
+  }));
+  await Promise.all([...jumps].map((code) => prices.facts(code).then(keep(market.facts, code))));
   return market;
 }

@@ -61,11 +61,11 @@ test('alerts in a copy are checked field by field', () => {
 
 test('a strike becomes an alert only with a price in the same money and no split since the holdings', () => {
   const strike = { code: 'AAPL', direction: 'below' as const, price: 230, currency: 'USD', until: '2027-01-15', dataDay: '2026-12-30' };
-  assert.deepEqual(strikeAlert(strike, facts(250), 'id'), {
+  assert.deepEqual(strikeAlert(strike, facts(250), 'id', now), {
     id: 'id', code: 'AAPL', name: 'Apple', currency: 'USD', direction: 'below', price: 230, basis: '2026-12-31', until: '2027-01-15', status: { is: 'on' },
   });
-  assert.equal(strikeAlert({ ...strike, currency: 'EUR' }, facts(250), 'id'), 'noPrice');
-  assert.equal(strikeAlert(strike, facts(60, { splits: [{ date: '2026-12-31', ratio: 4 }] }), 'id'), 'split');
+  assert.equal(strikeAlert({ ...strike, currency: 'EUR' }, facts(250), 'id', now), 'noPrice');
+  assert.equal(strikeAlert(strike, facts(60, { splits: [{ date: '2026-12-31', ratio: 4 }] }), 'id', now), 'split');
 });
 
 test('a strike rolled to a later date is offered again, unless a waiting alert already lasts that long', () => {
@@ -111,4 +111,12 @@ test('a copy with a date or time that doesn’t exist is refused', () => {
   }
   assert.equal(isAlerts([reached(new Date(now).toISOString())]), true);
   assert.equal(isAlerts([alert({ basis: '2028-02-29', until: '2028-02-29' })]), true);
+});
+
+test('a strike needs a current price, and a copy can’t hold two waiting alerts for one line', () => {
+  const strike = { code: 'AAPL', direction: 'below' as const, price: 200, currency: 'USD', until: '2027-01-15', dataDay: '2026-12-30' };
+  assert.equal(strikeAlert(strike, facts(250, { day: '2026-12-10' }), 'id', now), 'noPrice');
+  assert.equal(strikeAlert(strike, facts(0), 'id', now), 'noPrice');
+  assert.equal(isAlerts([alert(), alert({ id: 'b' })]), false);
+  assert.equal(isAlerts([alert(), alert({ id: 'b', status: { is: 'expired' } }), alert({ id: 'c', direction: 'below' })]), true);
 });
