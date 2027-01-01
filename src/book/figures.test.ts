@@ -5,7 +5,7 @@ import { exposureOf } from './exposure.ts';
 import { callDelta, optionDelta } from './greeks.ts';
 import { loadMarket, type Market } from './market.ts';
 import { brokerAccountsOf, portfolioOf } from './portfolio.ts';
-import { applySplit, pendingSplits } from './splits.ts';
+import { applySplit, pendingSplits, typedAccount } from './splits.ts';
 import { seriesOf } from './history.ts';
 import { todaysTotals } from './totals.ts';
 import type { BookAccount, BookHolding } from './types.ts';
@@ -267,4 +267,16 @@ test('a total that is low only because Yahoo was out of reach isn’t saved', as
   assert.deepEqual((await todaysTotals(accounts, answering(true), now)).map((t) => t.currency), ['USD', 'EUR', 'GBP', 'RON']);
   assert.deepEqual(await todaysTotals(accounts, answering(false), now), [{ currency: 'USD', total: 105 }]);
   assert.deepEqual(await todaysTotals([], answering(true), now), []);
+});
+
+test('editing one typed-in holding never hides a split waiting on another', () => {
+  const typed = account('xtb', [apple('xtb', 10), holding({ id: 'tesla', broker: 'xtb', qty: 5, code: 'TSLA' })], [], { source: 'typed', asOf: '2026-06-01' });
+  const split = new Map([facts('AAPL', { splits: [{ date: '2026-09-01', ratio: 2 }] }), facts('TSLA', { splits: [{ date: '2026-10-01', ratio: 3 }] })]);
+
+  // Yahoo couldn't be reached, so nobody knew about the splits when Tesla was typed again
+  const edited = typedAccount(typed, { today: '2026-12-31', splitsChecked: false, changed: 'tesla' });
+  assert.equal(edited.asOf, '2026-06-01');
+  assert.deepEqual(pendingSplits([edited], split).map((s) => s.name), ['Apple']);
+
+  assert.deepEqual(pendingSplits([typedAccount(typed, { today: '2026-12-31', splitsChecked: true })], split), []);
 });
