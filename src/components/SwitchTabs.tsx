@@ -76,7 +76,7 @@ export function SwitchTabs<T extends string>({
               borderColor: active ? color.line : 'transparent',
             })}
           >
-            <Text
+            <Text maxFontSizeMultiplier={compact ? 1.5 : undefined}
               variant="secondary"
               weight={active ? 'semibold' : 'regular'}
               tone={active ? 'ink' : 'inkMuted'}
