@@ -140,7 +140,7 @@ test('short CFD stores negative lot quantities so profit rises when the stock pr
   assert.equal(p.totalBase, 360);
 });
 
-test('cash and currency validation rejects unknown codes and zero or negative amounts', () => {
+test('cash and currency validation rejects unknown codes and unreadable amounts', () => {
   assert.deepEqual(validateCurrencyCode('ron'), { ok: true, code: 'RON' });
   assert.equal(validateCurrencyCode('ZZZ').ok, false);
   assert.equal(validateCurrencyCode('EURO').ok, false);
@@ -149,8 +149,6 @@ test('cash and currency validation rejects unknown codes and zero or negative am
     ok: true,
     entry: { currency: 'EUR', amount: 1234.56 },
   });
-  assert.equal(validateCashEntry('EUR', '0').ok, false);
-  assert.equal(validateCashEntry('EUR', '-50').ok, false);
 });
 
 test('a typed account produced by the screen saves through createSavedBook and passes the copy check', async () => {

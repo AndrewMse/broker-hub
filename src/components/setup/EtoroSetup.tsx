@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { NotAvailableError } from '@/api/errors';
+import { useConnectionStatus } from '@/api/queries';
 import { connections } from '@/book/current';
 import { brokerInfo } from '@/brokers/info';
 import type { Credentials } from '@/brokers/types';
@@ -18,6 +19,7 @@ import { SecretField, SetupScaffold } from './SetupParts';
 /** Guided connection to eToro with a Real Read-only key, testing before saving. */
 export function EtoroSetup() {
   const queryClient = useQueryClient();
+  const status = useConnectionStatus('etoro');
   const [userKey, setUserKey] = useState('');
   const [publicKey, setPublicKey] = useState('');
   const [tested, setTested] = useState<Credentials | null>(null);
@@ -159,10 +161,15 @@ export function EtoroSetup() {
       unavailableMessage={unavailable}
       onTest={handleTest}
       onConnect={handleConnect}
-      onTypeInstead={() => {
-        clearAll();
-        router.replace({ pathname: '/account/[broker]', params: { broker: 'etoro' } });
-      }}
+      onTypeInstead={
+        // Nothing while the status isn't known
+        status.data?.connected === false
+          ? () => {
+              clearAll();
+              router.replace({ pathname: '/account/[broker]', params: { broker: 'etoro' } });
+            }
+          : undefined
+      }
       fields={
         <>
           <SecretField

@@ -19,6 +19,8 @@ export interface FormProps {
   inputs: TaxInputs;
   figures: RealTaxYear | undefined;
   held: { id: string; broker: string; name: string }[];
+  /** Also of what is no longer held */
+  names: { id: string; name: string }[];
   /** Holdings that paid a dividend this year without saying its country */
   paid: string[];
   /** The currency or holding to start on */
@@ -332,7 +334,7 @@ export function RateForm({ year, inputs, figures, item }: FormProps) {
 
 const kinds: TaxKind[] = ['share', 'fund', 'option', 'cfd', 'crypto'];
 
-export function InstrumentForm({ year, inputs, figures, held, paid, item }: FormProps) {
+export function InstrumentForm({ year, inputs, figures, held, names, paid, item }: FormProps) {
   const results = figures?.known && figures.year === year ? figures.results : [];
   const ids = [
     ...new Set([
@@ -352,7 +354,7 @@ export function InstrumentForm({ year, inputs, figures, held, paid, item }: Form
     const broker = held.find((h) => h.id === holding)?.broker ?? results.find((r) => r.holding === holding)?.broker;
     return broker === 'ibkr' || broker === 'etoro' ? ` · ${brokerName[broker]}` : '';
   };
-  ids.sort((a, b) => Number(unknown.has(b)) - Number(unknown.has(a)) || holdingName(a, held).localeCompare(holdingName(b, held)));
+  ids.sort((a, b) => Number(unknown.has(b)) - Number(unknown.has(a)) || holdingName(a, names).localeCompare(holdingName(b, names)));
   const [id, setId] = useState(item);
 
   if (!id) {
@@ -362,13 +364,13 @@ export function InstrumentForm({ year, inputs, figures, held, paid, item }: Form
         {!ids.length && <Text tone="inkMuted">There’s nothing to pick for {year}.</Text>}
         {ids.map((option) => (
           <TaxAction key={option} onPress={() => setId(option)}
-            label={`${holdingName(option, held)}${held.some((h) => h.id === option) ? at(option) : ''}${unknown.has(option) ? ' · something unknown' : ''}${inputs.instruments.some((i) => i.holding === option) ? ' · you entered' : ''}`} />
+            label={`${holdingName(option, names)}${names.some((h) => h.id === option) ? at(option) : ''}${unknown.has(option) ? ' · something unknown' : ''}${inputs.instruments.some((i) => i.holding === option) ? ' · you entered' : ''}`} />
         ))}
       </>
     );
   }
   return (
-    <InstrumentFields key={id} id={id} name={holdingName(id, held)} saved={inputs.instruments.find((i) => i.holding === id)}
+    <InstrumentFields key={id} id={id} name={holdingName(id, names)} saved={inputs.instruments.find((i) => i.holding === id)}
       found={results.find((r) => r.holding === id)} onBack={() => setId(undefined)} />
   );
 }

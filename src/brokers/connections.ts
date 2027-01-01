@@ -1,4 +1,4 @@
-import type { Book } from '../book/types.ts';
+import type { Book, BookAccount } from '../book/types.ts';
 import { createQueue } from '../lib/queue.ts';
 import type { ConnectionState, States } from './state.ts';
 import type { Connected, Connection, Connections, Credentials, Outcome } from './types.ts';
@@ -27,6 +27,8 @@ export function isDue(broker: Connected, state: ConnectionState | null, now: num
 }
 
 const nameOf = (broker: Connected) => `brokers.${broker}`;
+
+const done = (answer: { tradesIncomplete?: boolean }): Outcome => (answer.tradesIncomplete ? { ok: true, tradesIncomplete: true } : { ok: true });
 
 function readKeys(broker: Connected, saved: string): Credentials | null {
   try {
@@ -57,7 +59,8 @@ export function createConnectionsWith({
   client: (credentials: Credentials) => Connection;
   now: () => Date;
 }): Connections {
-  const per = () => ({ commit: createQueue(), generation: 0, refreshing: null as Promise<Outcome> | null });
+  /** `asked` counts the times the owner asked to connect or disconnect: only the last one counts */
+  const per = () => ({ commit: createQueue(), generation: 0, asked: 0, refreshing: null as Promise<Outcome> | null });
   const brokers = { etoro: per(), ibkr: per() };
 
   const accountOf = async (broker: Connected) => (await book.accounts()).find((a) => a.broker === broker && a.source === 'connected');
@@ -86,22 +89,31 @@ export function createConnectionsWith({
   async function refresh(broker: Connected): Promise<Outcome> {
     const mine = brokers[broker];
     const generation = mine.generation;
+    const discards = book.discards(broker);
     const { saved, account } = await mine.commit(() => savedKeys(broker));
     const keys = saved === null ? null : readKeys(broker, saved);
     if (!keys) return { ok: false, problem: 'badKey' };
 
-    const answer = await fetchWith(keys, account!.asOf);
+    // With trades missing, only a read from the start can fill the gap
+    const answer = await fetchWith(keys, (await states.get(broker))?.tradesIncomplete ? null : account!.asOf);
+    // Restored, removed, typed or saved since this set off: the answer is older than what is there
+    const seen = JSON.stringify(account);
+    const untouched = (before: BookAccount | null | undefined): before is BookAccount =>
+      !!before && book.discards(broker) === discards && JSON.stringify(before) === seen;
     return mine.commit(async (): Promise<Outcome> => {
       // Disconnected, or connected again, while this was on its way: this answer no longer counts
       if (generation !== mine.generation) return { ok: true };
-      const before = await accountOf(broker);
-      if (!before) return { ok: true };
-      await states.set(broker, { triedAt: now().getTime(), problem: answer.ok ? null : answer.problem });
+      if (!untouched(await accountOf(broker))) return { ok: true };
+      const missing = answer.ok ? !!answer.tradesIncomplete : !!(await states.get(broker))?.tradesIncomplete;
+      await states.set(broker, { triedAt: now().getTime(), problem: answer.ok ? null : answer.problem, tradesIncomplete: missing });
       if (!answer.ok) return { ok: false, problem: answer.problem };
-      // Holdings from an older day don't replace newer ones; its trades still count
-      const older = answer.account.asOf.slice(0, 10) < before.asOf.slice(0, 10);
-      await book.save(older ? before : answer.account, answer.trades, answer.dividends);
-      return { ok: true };
+      const saved = await book.update(broker, (before) => {
+        if (!untouched(before)) return null;
+        // Holdings from an older day don't replace newer ones; its trades still count
+        const older = answer.account.asOf.slice(0, 10) < before.asOf.slice(0, 10);
+        return { account: older ? before : answer.account, trades: answer.trades, dividends: answer.dividends };
+      });
+      return saved ? done(answer) : { ok: true };
     });
   }
 
@@ -111,14 +123,27 @@ export function createConnectionsWith({
     async connect(credentials) {
       const { broker } = credentials;
       const mine = brokers[broker];
+      const asked = ++mine.asked;
+      const discards = book.discards(broker);
+      const find = async () => (await book.accounts()).find((a) => a.broker === broker) ?? null;
+      const started = JSON.stringify(await find());
       const answer = await fetchWith(credentials, null);
       if (!answer.ok) return { ok: false, problem: answer.problem };
       return mine.commit(async (): Promise<Outcome> => {
+        // Thrown, so that the setup screen says nothing was saved and offers to try again
+        const outdated = () => new Error('The account changed while connecting.');
+        if (asked !== mine.asked) throw outdated();
         const previous = await secrets.get(nameOf(broker));
         const { broker: _, ...keys } = credentials;
         await secrets.set(nameOf(broker), JSON.stringify(keys));
         try {
-          await book.save(answer.account, answer.trades, answer.dividends);
+          const saved = await book.update(broker, (before) => {
+            if (book.discards(broker) !== discards) return null;
+            // Typed in, or edited by hand, since this set off
+            if (before?.source === 'typed' && JSON.stringify(before) !== started) return null;
+            return { account: answer.account, trades: answer.trades, dividends: answer.dividends };
+          });
+          if (!saved) throw outdated();
         } catch (error) {
           if (previous === null) await secrets.remove(nameOf(broker));
           else await secrets.set(nameOf(broker), previous);
@@ -127,8 +152,8 @@ export function createConnectionsWith({
         mine.generation += 1;
         // A refresh with the old keys mustn't stand in for one with these
         mine.refreshing = null;
-        await states.set(broker, { triedAt: now().getTime(), problem: null });
-        return { ok: true };
+        await states.set(broker, { triedAt: now().getTime(), problem: null, tradesIncomplete: answer.tradesIncomplete });
+        return done(answer);
       });
     },
 
@@ -146,11 +171,13 @@ export function createConnectionsWith({
     async status(broker) {
       const { saved } = await brokers[broker].commit(() => savedKeys(broker));
       if (saved === null) return { connected: false, problem: null };
-      return { connected: true, problem: (await states.get(broker))?.problem ?? null };
+      const state = await states.get(broker);
+      return { connected: true, problem: state?.problem ?? null, ...(state?.tradesIncomplete ? { tradesIncomplete: true } : {}) };
     },
 
     async disconnect(broker, removeHoldings) {
       const mine = brokers[broker];
+      mine.asked += 1;
       await mine.commit(async () => {
         mine.generation += 1;
         mine.refreshing = null;
@@ -158,8 +185,7 @@ export function createConnectionsWith({
         await states.clear(broker);
         if (removeHoldings) return book.remove(broker);
         // Nothing will update these any more, so they can be edited like typed ones
-        const account = await accountOf(broker);
-        if (account) await book.save({ ...account, source: 'typed' });
+        await book.update(broker, (before) => (before?.source === 'connected' ? { account: { ...before, source: 'typed' } } : null));
       });
     },
   };

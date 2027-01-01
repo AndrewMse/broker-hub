@@ -34,6 +34,12 @@ export const book: Book = {
   trades: (year) => source().trades(year),
   everything: () => source().everything(),
   save: (account, trades, dividends) => write(source().save(account, trades, dividends)),
+  async update(broker, change) {
+    const saved = await source().update(broker, change);
+    if (saved) await changed().catch(() => {});
+    return saved;
+  },
+  discards: (broker) => source().discards(broker),
   remove: (broker) => write(source().remove(broker)),
   replace: (data) => write(source().replace(data)),
 };
