@@ -41,7 +41,7 @@ export function Sheet({ title, step, busy, children }: { title: string; step: st
   );
 }
 
-export const leaveSheet = () => (router.canGoBack() ? router.back() : router.replace('/'));
+export const leaveSheet = () => (router.canGoBack() ? router.back() : router.replace('/practice'));
 
 export function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (

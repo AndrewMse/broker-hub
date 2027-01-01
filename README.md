@@ -16,7 +16,7 @@ and which broker lets you trade each market, and in what form.
 </div>
 
 > [!NOTE]
-> Read-only with a trade **preview**. No orders are ever sent. Without an account the whole app shows sample data, labelled as such. Adding your first account switches every screen to your own data, and the two are never mixed.
+> Read-only with a trade **preview**. No orders are ever sent to a broker. Without an account the whole app shows sample data, labelled as such. Adding your first account switches every screen to your own data, and the two are never mixed.
 
 ## Why
 
@@ -43,6 +43,16 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 - A copy of your data is saved on the phone every day, without keys. You can also save one elsewhere, or restore one, in Settings.
 
 The market list, the calendar and the trade preview still work only with the sample data, and say so.
+
+## Practice trading
+
+Buy and sell with $100,000 of practice money, from Overview or a stock's page. It never touches a broker and is never counted in your portfolio or tax.
+
+- US shares and funds, and puts and calls on them, in dollars. Each order costs $1. Prices are delayed, option prices are estimates, and practice shares get no dividends.
+- An order can wait for your price. Waiting orders are checked only while the app is open.
+- A sold put sets its money aside, and a sold call needs the shares. Expiries are settled at that day's closing price, also after the app was closed for weeks.
+- Roll a sold option in one step. If only the buy back goes through, the app says so and lets you carry on.
+- Safety limits you can change, a pause, a journal with your reasons (also for your real sales), a history download, and a fresh start.
 
 ## Tax
 
@@ -141,6 +151,7 @@ src/
     instrument/[id].tsx   Instrument detail (sample data)
     stock/[code].tsx      Stock page
     calendar.tsx          Earnings, ex-dividend and projected dividends
+    practice/             Practice trading: account, orders, rolls, journal, limits
     tax.tsx               Tax for a year
     tax/                  Declaration helper, typed-in figures, older statements
     close-loss.tsx        What closing a loss would change
@@ -161,6 +172,7 @@ src/
   price-alerts/           Saved alerts and the check that settles them
   find/, income/          Comparing options to sell, and what closed ones made
   whatif/, worth/         A fall or rise in prices, and what deserves a look
+  practice/, journal/     The practice account, and notes on trades
   tax/                    Tax rules by year, results, older statements, closing a loss
   mock-server/            Sample data
     brokers/etoro.ts      Raw eToro-shaped payloads + adapter
