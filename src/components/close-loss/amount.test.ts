@@ -8,6 +8,7 @@ test('accepts whole amounts and decimal fractions when less than one is held', (
   assert.deepEqual(readAmount('0,25', 0.5), { amount: 0.25 });
   assert.deepEqual(readAmount('.25', 0.5), { amount: 0.25 });
   assert.deepEqual(readAmount('', 3), { amount: 0 });
+  assert.deepEqual(readAmount('2,5', 2.5), { amount: 2.5 });
 });
 
 test('rejects malformed, oversized and non-whole entries', () => {
@@ -16,9 +17,9 @@ test('rejects malformed, oversized and non-whole entries', () => {
   }
 });
 
-test('reports invalid fields and limits suggestions to available whole units', () => {
+test('reports invalid fields and suggests whole units or the whole holding', () => {
   const positions = [{ key: 'mixed', qty: -2.5 }, { key: 'fraction', qty: 0.5 }] as LosingPosition[];
-  assert.deepEqual(suggestedEntries(positions, { mixed: 2.5, fraction: 0.5, stale: 5 }), { mixed: '2', fraction: '0.5' });
+  assert.deepEqual(suggestedEntries(positions, { mixed: 2.5, fraction: 0.5, stale: 5 }), { mixed: '2.5', fraction: '0.5' });
   assert.deepEqual(pickAmounts(positions, { mixed: 'no', fraction: ',2', stale: '5' }), {
     picks: { fraction: 0.2 },
     errors: { mixed: 'Enter an amount using a comma or a point for decimals.' },

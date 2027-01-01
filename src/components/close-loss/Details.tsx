@@ -62,7 +62,6 @@ export function Position({ position, entry, error, onChange }: {
   onChange: (entry: string) => void;
 }) {
   const held = Math.abs(position.qty);
-  const all = held >= 1 ? Math.floor(held) : held;
   return (
     <Panel style={styles.panel}>
       <Text variant="title" accessibilityRole="header">{position.name}</Text>
@@ -75,9 +74,9 @@ export function Position({ position, entry, error, onChange }: {
         inputMode="decimal" value={entry} onChangeText={onChange} placeholder="None"
         placeholderTextColor={color.inkMuted} style={styles.input} />
       {error && <Text accessibilityLiveRegion="polite" tone="loss">{error}</Text>}
-      <Action label={all === held ? 'Pick all' : `Pick ${all} whole units`}
-        accessibilityLabel={all === held ? `Pick all of ${position.name} at ${brokers[position.broker]}` : `Pick ${all} whole units of ${position.name}`}
-        onPress={() => onChange(String(all))} />
+      <Action label="Pick all"
+        accessibilityLabel={`Pick all of ${position.name} at ${brokers[position.broker]}`}
+        onPress={() => onChange(String(held))} />
     </Panel>
   );
 }
