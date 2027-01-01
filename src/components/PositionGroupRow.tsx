@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { LayoutAnimation, Pressable, useWindowDimensions, View } from 'react-native';
 import type { Broker, BrokerId, Currency, PositionGroup } from '@/api/types';
-import { money, optionLabel, percent, quantity, unknown } from '@/lib/format';
+import { missingValue, money, optionLabel, percent, quantity, unknown } from '@/lib/format';
 import { color, radius } from '@/theme/tokens';
 import { InstrumentAvatar } from './Avatar';
 import { BrokerDisc } from './BrokerDisc';
@@ -32,7 +32,7 @@ export function PositionGroupRow({ group, brokers, currency, hideSingleBrokerDis
   const brokerIds = [...new Set(holdings.map((h) => h.brokerId))];
   const multi = holdings.length > 1;
   const single = holdings[0];
-  const value = group.valueBase === null ? 'No price' : money(group.valueBase, currency);
+  const value = group.valueBase === null ? missingValue(holdings) : money(group.valueBase, currency);
   const returnText = group.returnPct === null ? unknown : percent(group.returnPct);
 
   const singleDetail = single?.option
@@ -65,7 +65,7 @@ export function PositionGroupRow({ group, brokers, currency, hideSingleBrokerDis
           <View style={{ flexDirection: 'row', alignItems: stacked ? 'flex-start' : 'center', gap: 12 }}>
             <InstrumentAvatar instrument={instrument} />
             <View style={{ flex: 1, gap: 5 }}>
-              <Text variant="body" numberOfLines={2}>
+              <Text variant="body" numberOfLines={stacked ? undefined : 2}>
                 {instrument.name}
               </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>

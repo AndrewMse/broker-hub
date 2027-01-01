@@ -580,7 +580,12 @@ function BrokerAccountCard({
         )}
         {a.leftOut > 0 && (
           <Text variant="secondary" tone="loss">
-            {a.leftOut === 1 ? '1 holding without a price isn’t counted.' : `${a.leftOut} holdings without a price aren’t counted.`}
+            {a.leftOut === 1 ? '1 holding without a known value isn’t counted.' : `${a.leftOut} holdings without a known value aren’t counted.`}
+          </Text>
+        )}
+        {!!a.cashLeftOut && (
+          <Text variant="secondary" tone="loss">
+            {a.cashLeftOut === 1 ? '1 cash balance without an exchange rate isn’t counted.' : `${a.cashLeftOut} cash balances without an exchange rate aren’t counted.`}
           </Text>
         )}
       </View>
