@@ -23,14 +23,14 @@ export function ExpectedView({ expected: e, currency }: { expected: Expected; cu
   const against = e.against;
   return (
     <>
-      <Section title="Next 12 months" aside="Estimate">
+      <Section title="Next 12 months">
         <Row first>
           {!e.holds ? (
             <Text variant="secondary">You hold no shares or funds that could be estimated.</Text>
           ) : (
             <>
               <Text variant="title" weight="semibold">{moneyOrUnknown(e.total, currency)}</Text>
-              <Text variant="secondary">Before tax, if the shares you hold now are paid the same as in the last 12 months.</Text>
+              <Text variant="secondary">An estimate, before tax: it assumes the shares you hold now are paid the same as in the last 12 months.</Text>
               {against && (
                 <Text variant="secondary" weight="medium">
                   {share(against.fraction)} of what {against.stocks === 1 ? 'that stock is' : 'those stocks are'} worth today ({money(against.value, currency)}).

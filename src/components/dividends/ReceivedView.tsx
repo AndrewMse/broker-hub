@@ -1,8 +1,7 @@
 import { View } from 'react-native';
 import { brokerInfo } from '@/brokers/info';
 import { Note, Notes, Row } from '@/components/income/parts';
-import { Button } from '@/components/Button';
-import { go } from '@/components/practice/ui';
+import { go, LinkRow } from '@/components/practice/ui';
 import { Section } from '@/components/Section';
 import { Text } from '@/components/Text';
 import type { Currency } from '@/api/types';
@@ -43,7 +42,7 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
   const typed = r.typedAccounts.map((b) => brokerInfo[b].name);
   return (
     <>
-      <Section title="Received" aside="After tax">
+      <Section title="Received">
         {nothing ? (
           <Row first>
             <Text variant="title" weight="semibold">Unknown</Text>
@@ -68,6 +67,7 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
       />
       <Notes
         lines={[
+          !nothing && 'The large figures are after tax withheld abroad.',
           !nothing && `These are the payments Interactive Brokers reports${r.until ? `, up to ${shortDate(r.until, true)}` : ''}.`,
           typed.length > 0 && `Typed-in accounts (${typed.join(', ')}) have no received payments here.`,
         ]}
@@ -79,18 +79,20 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
             <Row key={m.month} first={i === 0}>
               <Lines label={monthName(m.month)} figure={m} currency={currency} />
               {heldWords[m.held] && <Note warn={m.held === 'part'}>{heldWords[m.held]}</Note>}
-              {m.held !== 'part' && m.held !== 'none' && m.partial && <Note warn>Not complete.</Note>}
+              {(m.held === 'whole' || m.held === 'soFar') && !m.amounts && <Note warn>No exchange rate</Note>}
+              {(m.held === 'whole' || m.held === 'soFar') && m.partial && <Note warn>Not complete.</Note>}
             </Row>
           ))}
         </Section>
       )}
 
       {r.stocks.length > 0 && (
-        <Section title="By stock" aside="Last 12 months">
+        <Section title="By stock, last 12 months">
           {r.stocks.map((s, i) => (
             <Row key={s.key} first={i === 0}>
               <Lines label={s.name} figure={s.last12m} currency={currency} />
               <Note>This year: {moneyOrUnknown(s.thisYear.amounts?.net ?? null, currency)} after tax</Note>
+              {!s.last12m.amounts && <Note warn>No exchange rate</Note>}
               {s.last12m.partial && <Note warn>Not complete.</Note>}
             </Row>
           ))}
@@ -110,7 +112,7 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
               </Row>
             ))}
           </Section>
-          <Button label="Type in eToro dividends" kind="secondary" onPress={() => go('/tax/entries?section=dividends')} />
+          <LinkRow label="Type in eToro dividends" note="They are kept with your tax figures." onPress={() => go('/tax/entries?section=dividends')} />
         </View>
       )}
     </>

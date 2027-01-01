@@ -34,7 +34,7 @@ export function DividendsPage() {
           {d.unreached && (
             <>
               <Note warn>Some prices, payment histories or exchange rates couldn’t be looked up.</Note>
-              <Button label="Try again" kind="secondary" onPress={() => dividends.refetch()} />
+              <Button label="Try again" kind="secondary" onPress={() => dividends.refetch()} style={{ height: 'auto', minHeight: 54, paddingVertical: space.m }} />
             </>
           )}
           <ReceivedView received={d.received} currency={d.currency} />
