@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { BookAccount, BookDividend } from '../book/types.ts';
+import { coveredSpans, receivedOf, type ReceivedData } from './received.ts';
+
+const account = (more: Partial<BookAccount> = {}): BookAccount => ({
+  broker: 'ibkr', source: 'connected', asOf: '2027-03-10', cash: [], holdings: [], covered: [{ from: '2026-03-11', to: '2027-03-10' }], ...more,
+});
+const paid = (id: string, paidOn: string, gross: number, withheld = 0, more: Partial<BookDividend> = {}): BookDividend => ({
+  id, broker: 'ibkr', holding: 'ibkr:1', paidOn, gross, withheld, currency: 'USD', country: 'US', name: 'Invented', ...more,
+});
+const data = (more: Partial<ReceivedData> = {}): ReceivedData => ({
+  accounts: [account()], trades: [], dividends: [], inputs: { dividends: [], statements: [] }, ...more,
+});
+const of = (more: Partial<ReceivedData>, today = '2027-03-11') => receivedOf(data(more), 'USD', new Map([['EUR', 1.1]]), today);
+const month = (r: ReturnType<typeof of>, m: string) => r.months.find((x) => x.month === m)!;
+
+test('a covered month with nothing is 0, and one outside the history is unknown', () => {
+  const r = of({ dividends: [paid('a', '2027-02-05', 10, 1.5)] });
+  assert.deepEqual(month(r, '2027-02').amounts, { gross: 10, withheld: 1.5, net: 8.5 });
+  assert.deepEqual(month(r, '2027-01').amounts, { gross: 0, withheld: 0, net: 0 });
+  assert.equal(month(r, '2027-03').held, 'soFar');
+  assert.equal(r.months.at(-1)!.month, '2026-04');
+  assert.equal(r.until, '2027-03-10');
+
+  const short = of({ accounts: [account({ covered: [{ from: '2027-01-15', to: '2027-03-10' }] })] });
+  assert.equal(month(short, '2026-12').held, 'none');
+  assert.equal(month(short, '2026-12').amounts, null);
+  assert.equal(month(short, '2027-01').held, 'part');
+  assert.equal(month(short, '2027-01').amounts, null);
+  assert.equal(short.thisYear.amounts, null);
+  assert.equal(short.last12m.amounts, null);
+});
+
+test('a total over months that aren’t all held is marked as partial', () => {
+  const r = of({ accounts: [account({ covered: [{ from: '2027-01-15', to: '2027-03-10' }] })], dividends: [paid('a', '2027-02-05', 10)] });
+  assert.deepEqual(r.thisYear, { amounts: { gross: 10, withheld: 0, net: 10 }, partial: true });
+  assert.equal(r.stocks[0].thisYear.partial, true);
+});
+
+test('a history that starts after New Year’s Day covers January, and weekends are no gap', () => {
+  const spans = coveredSpans([account({ covered: [{ from: '2027-01-04', to: '2027-01-08' }, { from: '2027-01-11', to: '2027-01-29' }] })], [], [], []);
+  assert.deepEqual(spans, [{ from: '2027-01-04', to: '2027-01-29' }]);
+  const r = of({ accounts: [account({ covered: spans })] }, '2027-02-02');
+  assert.equal(month(r, '2027-01').held, 'whole');
+  assert.equal(month(r, '2027-02').held, 'none');
+});
+
+test('statements cover their dates only when read whole and their trades are still saved', () => {
+  const none = account({ covered: [] });
+  const span = { from: '2026-01-01', to: '2026-12-31' };
+  assert.equal(coveredSpans([none], [], [], [{ ...span, trades: 0 }]).length, 1);
+  assert.equal(coveredSpans([none], [], [], [{ ...span, trades: 0, unreadable: 1 }]).length, 0);
+  assert.equal(coveredSpans([none], [], [], [{ ...span, trades: 3 }]).length, 0);
+  assert.equal(coveredSpans([], [], [], [{ ...span, trades: 0 }]).length, 0);
+});
+
+test('a payment listed by a statement and the connection counts once', () => {
+  const r = of({ dividends: [paid('div:1', '2027-02-05', 10), paid('div:csv', '2027-02-05', 10, 0, { holding: 'ibkr:csv-INV' })] });
+  assert.equal(r.thisYear.amounts!.gross, 10);
+  assert.equal(r.stocks.length, 1);
+});
+
+test('stocks are split into this year and the last 12 months', () => {
+  const r = of({ dividends: [paid('a', '2026-06-05', 5), paid('b', '2027-02-05', 10), paid('c', '2026-06-05', 7, 0, { holding: 'ibkr:2', name: 'Other' }), paid('old', '2026-03-20', 99)] });
+  assert.deepEqual(r.stocks.map((s) => [s.name, s.thisYear.amounts!.gross, s.last12m.amounts!.gross]), [['Invented', 10, 15], ['Other', 0, 7]]);
+});
+
+test('a currency without a rate is listed, not counted as 0', () => {
+  const r = of({ dividends: [paid('a', '2027-02-05', 10, 0, { currency: 'CHF' }), paid('b', '2027-01-05', 10, 1, { currency: 'EUR' })] });
+  assert.equal(month(r, '2027-02').amounts, null);
+  assert.deepEqual(r.thisYear, { amounts: { gross: 11, withheld: 1.1, net: 9.9 }, partial: true });
+  assert.deepEqual(r.unconverted, [{ currency: 'CHF', gross: 10 }]);
+});
+
+test('typed eToro dividends stay apart, by year', () => {
+  const r = of({ inputs: { statements: [], dividends: [{ year: 2026, country: 'US', currency: 'EUR', gross: 100, withheld: 10 }] } });
+  assert.deepEqual(r.typed, [{ year: 2026, amounts: { gross: 110, withheld: 11, net: 99 }, partial: false }]);
+  assert.equal(r.hasEtoro, true);
+  assert.equal(r.last12m.amounts!.gross, 0);
+});
+
+test('with no history at all, everything is unknown', () => {
+  const r = of({ accounts: [account({ broker: 'xtb', source: 'typed', covered: undefined })] });
+  assert.equal(r.thisYear.amounts, null);
+  assert.equal(r.until, null);
+  assert.deepEqual(r.typedAccounts, ['xtb']);
+});
