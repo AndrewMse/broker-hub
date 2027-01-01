@@ -1,0 +1,59 @@
+import type { Quote } from '../prices/types.ts';
+import type { Market } from './market.ts';
+import { splitsAfter } from './splits.ts';
+import type { BookAccount, BookHolding } from './types.ts';
+
+/** What one holding is worth, in its own currency. Null means not known. Pure. */
+export interface Valued {
+  holding: BookHolding;
+  /** Per share or unit (per share for options) */
+  price: number | null;
+  quote: Quote | null;
+  value: number | null;
+  cost: number | null;
+  /** The whole amount that moves with the price: quantity x price. Not for options. */
+  size: number | null;
+}
+
+/** Yahoo further than this from a broker's price is taken to be something else, or split since */
+const furthest = 0.5;
+
+const newer = (quote: Quote, on: string) => (on.length === 10 ? quote.at.slice(0, 10) > on : Date.parse(quote.at) > Date.parse(on));
+
+function priceOf(account: BookAccount, h: BookHolding, market: Market): { price: number | null; quote: Quote | null } {
+  const stated = h.stated?.price ?? null;
+  // Options always use the broker's price
+  const found = h.option || !h.code ? undefined : market.quotes.get(h.code);
+  const quote = found && found.listing.currency === h.currency ? found : null;
+  if (!quote) return { price: stated, quote: null };
+  // While a split waits to be confirmed the shares are the old ones, so the price must be too
+  const unsplit = quote.price * splitsAfter(account, h, market.facts).reduce((all, s) => all * s.ratio, 1);
+  if (!h.stated) return { price: unsplit, quote };
+  const close = account.source === 'typed' || Math.abs(unsplit / h.stated.price - 1) <= furthest;
+  return newer(quote, h.stated.on) && close ? { price: unsplit, quote } : { price: stated, quote };
+}
+
+export function valueOf(account: BookAccount, h: BookHolding, market: Market): Valued {
+  const { price, quote } = priceOf(account, h, market);
+  const size = h.option?.multiplier ?? 1;
+  const covered = h.lots.length > 0 && Math.abs(h.lots.reduce((s, l) => s + l.qty, 0) - h.qty) <= 1e-6 * Math.max(1, Math.abs(h.qty));
+  const paid = covered ? h.lots.reduce((s, l) => s + l.qty * l.price, 0) * size : null;
+  // A CFD is the money put in plus its profit so far
+  if (h.form === 'cfd' || h.moneyIn !== null) {
+    const known = price !== null && paid !== null && h.moneyIn !== null;
+    return { holding: h, price, quote, value: known ? h.moneyIn! + h.qty * price! - paid! : null, cost: h.moneyIn, size: price === null ? null : h.qty * price };
+  }
+  const value = price === null ? null : h.qty * price * size;
+  return { holding: h, price, quote, value, cost: paid, size: h.option ? null : value };
+}
+
+export function convert(amount: number | null, currency: string, market: Market): number | null {
+  const rate = market.rates.get(currency);
+  return amount === null || rate === undefined ? null : amount * rate;
+}
+
+/** The sum of what is known. Null when there were figures and none is known. */
+export function sum(values: (number | null)[]): number | null {
+  const known = values.filter((v): v is number => v !== null);
+  return values.length && !known.length ? null : known.reduce((s, v) => s + v, 0);
+}
