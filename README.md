@@ -3,7 +3,7 @@
 # Broker Hub
 
 **All your brokers, one portfolio.**
-See what you hold across eToro and Interactive Brokers, how exposed you really are,
+See what you hold across Interactive Brokers, eToro and XTB, how exposed you really are,
 and which broker lets you trade each market, and in what form.
 
 ![Expo SDK 57](https://img.shields.io/badge/Expo-SDK%2057-000020?logo=expo&logoColor=white)
@@ -16,7 +16,7 @@ and which broker lets you trade each market, and in what form.
 </div>
 
 > [!NOTE]
-> Read-only with a trade **preview**. No orders are ever sent, and all broker data is mocked behind a typed API, so a real backend can replace it without touching the screens.
+> Read-only with a trade **preview**. No orders are ever sent. Without an account the whole app shows sample data, labelled as such. Adding your first account switches every screen to your own data, and the two are never mixed.
 
 ## Why
 
@@ -25,6 +25,21 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 - **One merged position per instrument.** Apple held at both brokers is one row, with the per-broker split a tap away.
 - **Forms are information.** Every holding and market is tagged `Share`, `ETF`, `CFD`, `Future`, `Option` or `Crypto`, so you always know whether you own the thing or a contract on it.
 - **One display currency.** eToro reports in USD and IBKR in EUR. Everything converts to the currency you pick.
+
+## Your own accounts
+
+| Broker | How its data gets in |
+|---|---|
+| **Interactive Brokers** | Read-only reports (Flex Web Service). The app lists what to tick when you create the report and its token. |
+| **eToro** | Read-only key with the Read permission. |
+| **XTB** | Typed in. XTB closed its connection service in 2025. |
+
+- Interactive Brokers and eToro are listed as foreign brokers, XTB as a local one, each with its own subtotal.
+- Keys are kept in the phone's Keychain and never leave it, except to the broker itself. Holdings are kept in a database on the phone. Nothing goes through another server. Prices come from Yahoo, which only sees stock and currency codes.
+- A holding without a price stays listed and is left out of the total, and the total says so. Every broker shows the date of its data.
+- A copy of your data is saved on the phone every day, without keys. You can also save one elsewhere, or restore one, in Settings.
+
+Markets, the calendar, the trade preview and income still work only with the sample data, and say so.
 
 ## Features
 
@@ -68,7 +83,9 @@ npx expo start        # scan the QR code with Expo Go, or press i / a / w
 npx expo start --ios  # needs Xcode + an iOS simulator
 ```
 
-Checks: `npm run typecheck` and `npm run lint`.
+Checks: `npm run typecheck`, `npm run lint` and `npm test`.
+
+To try the screens with made-up accounts, start with `EXPO_PUBLIC_STANDINS=1` (development only).
 
 > Local notifications work in Expo Go on iOS. Android needs a development build (Expo Go dropped notifications in SDK 53), and on web they're a no-op.
 
@@ -80,15 +97,20 @@ flowchart LR
     S[Screens<br><code>src/app</code>] --> Q[TanStack Query hooks<br><code>api/queries.ts</code>]
     Q --> C[API client<br><code>api/client.ts</code>]
   end
-  C -->|typed contract<br><code>api/types.ts</code>| M[Aggregation backend<br><code>mock-server/server.ts</code>]
+  C -->|your accounts| B[Saved accounts<br><code>src/book</code>]
+  B --> R[Interactive Brokers · eToro<br><code>src/brokers</code>]
+  B --> Y[Yahoo prices<br><code>src/prices</code>]
+  C -->|no account yet| M[Sample data<br><code>mock-server/server.ts</code>]
   M --> E[eToro adapter]
   M --> I[IBKR adapter]
   M --> X[Exposure · Options · Wheel<br>Dividends · Tax]
 ```
 
-Each broker adapter maps raw, broker-shaped payloads (positions, instruments, fee schedules) to canonical instrument ids and a `Form`. The aggregation layer merges them by instrument, converts currencies and derives exposure, option pairing, income and tax. Screens only ever call `api/client.ts`, so swapping the mock for `fetch()` is a one-file change.
+`api/client.ts` decides between your accounts and the sample, for the whole app at once.
 
-Mock "today" is fixed at 2026-09-25 so days-to-expiry stay stable, and price history is a seeded random walk.
+In the sample, each broker adapter maps raw, broker-shaped payloads (positions, instruments, fee schedules) to canonical instrument ids and a `Form`. The aggregation layer merges them by instrument, converts currencies and derives exposure, option pairing, income and tax.
+
+The sample's "today" is fixed at 2026-09-25 so days-to-expiry stay stable, and price history is a seeded random walk.
 
 ## Project structure
 
@@ -100,12 +122,18 @@ src/
     calendar.tsx          Earnings, ex-dividend and projected dividends
     tax.tsx               Tax view
     trade.tsx             Buy/sell preview sheet
-    settings.tsx          Display currency, tax country rule, alerts
+    settings.tsx          Display currency, tax country rule, alerts, copies
+    connect/              Connecting Interactive Brokers and eToro
+    account/[broker].tsx  Typing in an account
   api/
     types.ts              Contract between app and backend
-    client.ts             The only thing screens call; swap for fetch() later
+    client.ts             Chooses your accounts or the sample data
     queries.ts            TanStack Query hooks
-  mock-server/            Stand-in aggregation backend
+  book/                   Your accounts: storage, totals, exposure, splits
+  brokers/                Read-only connections
+  prices/                 Yahoo prices and exchange rates
+  copies/                 Saving and restoring copies
+  mock-server/            Sample data
     brokers/etoro.ts      Raw eToro-shaped payloads + adapter
     brokers/ibkr.ts       Raw IBKR-shaped payloads + adapter
     adapter.ts            BrokerAdapter interface every broker implements
@@ -119,7 +147,7 @@ src/
     market.ts             Reference prices, FX rates, tax rates
     history.ts            Seeded price history
   components/             UI, including BarFieldChart (the signature chart)
-  lib/                    Formatting, storage, local alerts
+  lib/                    Formatting, database, Keychain, local alerts
   theme/tokens.ts         Colors, type scale, radii
   state/settings.tsx      Persisted settings
 ```
@@ -131,7 +159,7 @@ src/
 
 ## Roadmap
 
-- [ ] More brokers: XTB, Trading 212, Revolut (the model already supports N brokers)
+- [ ] More brokers: Trading 212, Revolut
 - [ ] Real IBKR Greeks via a market data subscription (the mock uses Black-Scholes)
 - [ ] Options chain in the trade preview and a roll helper for calls near assignment
 - [ ] Tax: RON conversion at BNR daily rates, export for the Declarația Unică

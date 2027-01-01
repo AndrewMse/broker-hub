@@ -46,6 +46,23 @@ export const pendingSplits = (accounts: BookAccount[], facts: Map<string, StockF
     }),
   );
 
+/**
+ * A typed-in account after a change. Its date moves to today only when splits were looked up, because
+ * splits before that date are never asked about again. Otherwise only the changed holding is marked as
+ * right up to today, and the others keep waiting for an answer.
+ */
+export function typedAccount(
+  account: Omit<BookAccount, 'source'>,
+  change: { today: string; splitsChecked: boolean; changed?: string },
+): BookAccount {
+  if (change.splitsChecked) return { ...account, source: 'typed', asOf: change.today };
+  return {
+    ...account,
+    source: 'typed',
+    holdings: account.holdings.map((h) => (h.id === change.changed ? { ...h, id: `${h.id.replace(marker, '')}~${change.today}` } : h)),
+  };
+}
+
 /** The account with a holding's splits applied, once the owner has confirmed. */
 export function applySplit(account: BookAccount, pending: Pick<PendingSplit, 'holding' | 'date' | 'ratio' | 'splits'>): BookAccount {
   const { ratio, date, splits } = pending;

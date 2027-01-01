@@ -66,22 +66,6 @@ export default function ExposureScreen() {
             )}
           </View>
 
-          {real && (
-            <Section title="Broker data">
-              {e.brokers.map((b) => (
-                <View key={b.brokerId} style={{ paddingVertical: 10, gap: 3 }}>
-                  <Text variant="body">{brokerInfo[b.brokerId].name}</Text>
-                  <Text variant="secondary" tone="inkMuted">
-                    {b.asOf ? dataDate(b.asOf) : 'Date unknown'}
-                    {b.asOf && exposure.dataUpdatedAt - Date.parse(b.asOf) > 30 * 86_400_000 ? ' · over 30 days old' : ''}
-                    {b.leftOut > 0 ? ` · ${b.leftOut} left out` : ''}
-                  </Text>
-                </View>
-              ))}
-              {!e.brokers.length && <Text variant="secondary" tone="inkMuted">No broker data yet.</Text>}
-            </Section>
-          )}
-
           <StatGrid>
             <Stat label="If the S&P 500 drops 1%" value={moneyOrUnknown(e.spxDown1, e.currency, { decimals: 0 })} tone={e.spxDown1 === null ? 'ink' : 'loss'} note={real ? undefined : "Using each stock's beta"} />
             <Stat label={real ? "Sensitivity to the market (beta)" : "Beta-weighted"} value={e.betaWeighted === null ? unknown : compactMoney(e.betaWeighted, e.currency)} note={real ? undefined : "In S&P 500 dollars"} />
@@ -149,6 +133,22 @@ export default function ExposureScreen() {
                 : `Shares of your stock exposure. Not counted: ${money(e.nonEquity, e.currency, { decimals: 0 })} in crypto, commodities and bonds.`}
             </Text>
           </View>
+
+          {real && (
+            <Section title="Broker data">
+              {e.brokers.map((b) => (
+                <View key={b.brokerId} style={{ paddingVertical: 10, gap: 3 }}>
+                  <Text variant="body">{brokerInfo[b.brokerId].name}</Text>
+                  <Text variant="secondary" tone="inkMuted">
+                    {b.asOf ? dataDate(b.asOf) : 'Date unknown'}
+                    {b.asOf && exposure.dataUpdatedAt - Date.parse(b.asOf) > 30 * 86_400_000 ? ' · over 30 days old' : ''}
+                    {b.leftOut > 0 ? ` · ${b.leftOut} left out` : ''}
+                  </Text>
+                </View>
+              ))}
+              {!e.brokers.length && <Text variant="secondary" tone="inkMuted">No broker data yet.</Text>}
+            </Section>
+          )}
         </>
       )}
     </ScrollView>
