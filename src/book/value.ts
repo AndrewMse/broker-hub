@@ -48,6 +48,7 @@ export function valueOf(account: BookAccount, h: BookHolding, market: Market): V
 }
 
 export function convert(amount: number | null, currency: string, market: Market): number | null {
+  if (amount === 0) return 0;
   const rate = market.rates.get(currency);
   return amount === null || rate === undefined ? null : amount * rate;
 }
