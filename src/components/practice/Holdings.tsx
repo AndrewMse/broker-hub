@@ -71,7 +71,10 @@ export function Holdings({ positions, actions }: { positions: PositionView[]; ac
             <Line label={short ? 'Average price sold at' : 'Average price paid'} value={priceText(p.average)} />
             {!p.waitingForClose && (
               <>
-                <Line label={option ? 'Price now (estimate)' : 'Price now'} value={priceText(p.price)} />
+                <Line
+                  label={p.stopped && !option ? `Last known price, ${dataDate(p.stopped.date)}` : option ? 'Price now (estimate)' : 'Price now'}
+                  value={priceText(p.price)}
+                />
                 <Line label="Value" value={dollars(p.value)} />
                 <Line label="Result before fees" value={signed(p.unrealized)} tone={toneOf(p.unrealized)} />
                 <Reopened position={p} />
@@ -115,7 +118,10 @@ export function Sold({ sold, actions }: { sold: SoldView[]; actions: Actions }) 
               <Line label="Cost to buy back (estimate)" value={dollars(s.buyBack)} />
               <Line label="Result before fees" value={signed(s.unrealized)} tone={toneOf(s.unrealized)} />
               <Line label="Days left" value={s.daysLeft === 0 ? 'Expires today' : number(s.daysLeft ?? 0)} />
-              <Line label={`${s.instrument.symbol} price now`} value={priceText(s.sharePrice)} />
+              <Line
+                label={s.stopped ? `${s.instrument.symbol} last known price, ${dataDate(s.stopped.date)}` : `${s.instrument.symbol} price now`}
+                value={priceText(s.sharePrice)}
+              />
               <Line label="Past its strike" value={strikeText(s)} />
             </>
           )}
