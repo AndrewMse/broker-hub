@@ -673,6 +673,11 @@ export interface RealTaxCountry {
   dividends: RealTaxDividends;
   /** How much of an earlier loss is left for this country isn't known */
   carryUnknown: boolean;
+  /** Its gains, or dividends, are only part of the whole: something isn't known or was left out */
+  gainsPartial: boolean;
+  dividendsPartial: boolean;
+  /** Something of it was left out for lack of an exchange rate */
+  leftOut: boolean;
 }
 
 export interface CarriedLoss {
@@ -743,6 +748,10 @@ export type TaxGap =
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
   | { code: 'carriedAndCass'; contribution: number }
   | { code: 'secondarySources' }
+  /** CASS would be this if dividends counted after the tax kept abroad, which isn't settled */
+  | { code: 'cassDividends'; contribution: number }
+  /** Fund sales in the last days of December, counted in this year, which isn't settled */
+  | { code: 'lateFundSale'; count: number }
   /** A statement and the connection list these days differently */
   | { code: 'tradesToCheck'; items: { broker: BrokerId; holding: string; on: string }[] };
 
@@ -772,6 +781,8 @@ export interface RealTaxFigures {
   countries: RealTaxCountry[];
   crypto: { gains: number; losses: number; exempt: number; taxable: number; tax: number; sales: number; unknown: number };
   carried: CarriedLoss[];
+  /** Which figures, over every country, are only part of the whole */
+  partial: { gains: boolean; dividends: boolean; crypto: boolean };
   totals: RealTaxTotals;
   cass: RealTaxCass;
   results: RealTaxResult[];

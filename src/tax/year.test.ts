@@ -155,7 +155,7 @@ test('dividends: the treaty rate limits the credit', () => {
   });
   assert.deepEqual(
     f.countries.map((c) => [c.country, c.dividends.tax, c.dividends.credit, c.dividends.due]),
-    [['DE', 160, 150, 10], ['FR', 160, 101, 59], ['NL', 160, 160, 0], ['US', 160, 100, 60]],
+    [['DE', 160, 150, 10], ['FR', 160, 100, 60], ['NL', 160, 160, 0], ['US', 160, 100, 60]],
   );
   assert.deepEqual(gap(f, 'treatyUnknown')!.countries, ['NL']);
   assert.equal(gap(f, 'usOverWithheld'), undefined);
@@ -309,4 +309,20 @@ test('a carried loss is not known when an earlier year’s gain can’t be worke
     assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown, country(f, 'US').carryUnknown], [1600, true, true], why);
     assert.deepEqual(gap(f, 'carriedUnknown'), { code: 'carriedUnknown', years: [2025], countries: ['US'] }, why);
   }
+});
+
+test('the foreign tax allowed goes over the treaty rate by rounding alone', () => {
+  const of = (withheld: number) => country(run({ dividends: [dividend({ gross: 1000, withheld })] }), 'US').dividends.credit;
+  assert.deepEqual([of(100), of(100.01), of(101), of(99)], [100, 100.01, 100, 99]);
+});
+
+test('CASS counts dividends before foreign tax, and says when after would change the step', () => {
+  const at = (other: number) => run({ dividends: [dividend({ gross: 1000, withheld: 100 })], inputs: typed({ otherIncome: [{ year: 2026, amount: other }] }) });
+  assert.deepEqual([at(23350).cass.contribution, gap(at(23350), 'cassDividends')?.contribution], [2430, 0]);
+  assert.equal(gap(at(25000), 'cassDividends'), undefined);
+});
+
+test('a fund sold in the last days of December counts this year, and is said not to be settled', () => {
+  const at = (day: string) => gap(run({ trades: [sale({ form: 'etf', at: `${day}T10:00:00` })] }), 'lateFundSale')?.count;
+  assert.deepEqual([at('2026-12-30'), at('2026-12-31')], [undefined, 1]);
 });

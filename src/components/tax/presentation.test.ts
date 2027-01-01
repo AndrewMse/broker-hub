@@ -95,3 +95,32 @@ test('typed amounts: comma, point, doubtful, none and mistakes', () => {
   assert.equal(readYear('2025', 2026), 2025);
   assert.equal(readYear('2027', 2026), null);
 });
+
+test('the declaration list says "Unknown" for what isn’t fully known, never 0 or a part as the whole', () => {
+  const trades = [sale({ realized: 500, currency: 'CAD', country: 'CA' }), sale({ holding: 'ibkr:2', realized: 100 })];
+  const year = known({ accounts: [typed], trades, inputs: full, rate: (c) => (c === 'CAD' ? null : 4) });
+  const text = declarationText(year);
+  assert.match(text, /Canada\nGains: Unknown\nLosses: Unknown\nNet: Unknown/);
+  assert.match(text, /Tax on gains: Unknown/);
+  assert.match(text, /United States\nGains: 400 lei/);
+  assert.match(text, /Tax: Unknown/);
+  assert.match(text, /CASS: Unknown/);
+
+  const part = declarationText(known({ accounts: [account({ source: 'typed' })] }));
+  assert.match(part, /Gains and dividends: Unknown/);
+  assert.match(part, /Crypto\nGains taxed: Unknown\nTax: Unknown/);
+
+  // Dividends that weren't given leave the gains whole
+  const etoro = declarationText(known({ accounts: [account({ broker: 'etoro' })], trades: [sale({ broker: 'etoro', holding: 'etoro:1' })] }));
+  assert.match(etoro, /Dividends before tax: Unknown/);
+  assert.match(etoro, /Gains: 100 lei/);
+  assert.doesNotMatch(etoro, /Tax: Unknown/);
+  assert.match(etoro, /CASS: At least/);
+});
+
+test('what isn’t settled is said in the list', () => {
+  const year = { ...known({ accounts: [typed], trades: [sale()], inputs: full }), leiRates: [{ currency: 'USD', rate: 4, typed: false }] };
+  const text = declarationText(year);
+  assert.match(text, /isn’t settled which should/);
+  assert.match(text, /average exchange rate/);
+});

@@ -14,7 +14,7 @@ import { color, space } from '@/theme/tokens';
 import { useRomanianYear, useTaxRecords } from './hooks';
 import {
   availableYears, brokerName, cassHeadline, countryLines, countryName, describeGap, hasForeignFigures, holdingName, kindName, namesOf,
-  lei, leftOutLines, longDate, ruleName, shownCountries, splitGaps, taxHeadline, xtbNote, type KnownYear,
+  lei, leftOutLines, longDate, rateNote, ruleName, shownCountries, splitGaps, taxHeadline, xtbNote, type KnownYear,
 } from './presentation';
 import { Choices, Line, TaxAction, TaxPage } from './ui';
 
@@ -184,6 +184,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
           </View>
           <Text variant="secondary">{health.income}</Text>
           <Text variant="secondary">{health.next}</Text>
+          {year.gaps.map((gap) => gap.code === 'cassDividends' && <Text key={gap.code} variant="secondary">{describeGap(gap)}</Text>)}
           {cass.steps.map((step, index) => (
             <Line key={step.from} label={`From ${lei(step.from)} of income`} value={lei(step.contribution)} strong={index === cass.reached} />
           ))}
@@ -213,6 +214,11 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
                   <Line key={label} label={label} value={lei(value)} />
                 ))}
               {countryLines(c).every(([, value]) => value === 0) && <Text variant="secondary">Nothing here could be counted. See what’s missing.</Text>}
+              {(c.gainsPartial || c.dividendsPartial) && (
+                <Text variant="secondary">
+                  {c.gainsPartial && c.dividendsPartial ? 'These are' : c.gainsPartial ? 'The gains and losses are' : 'The dividends are'} only what’s known.
+                </Text>
+              )}
               {c.unknown > 0 && <Text variant="secondary">{c.unknown === 1 ? '1 sale' : `${c.unknown} sales`} with an unknown result left out.</Text>}
             </View>
           </Panel>
@@ -284,6 +290,11 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
             {rate.typed ? ', as you typed' : rate.rate === null ? '' : ', the average for the year'}
           </Text>
         ))}
+        {year.leiRates.length > 0 && (
+          <Text variant="secondary" tone="inkMuted">
+            {rateNote}
+          </Text>
+        )}
         <Choices>
           {year.sources.map((url) => (
             <TaxAction
