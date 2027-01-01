@@ -8,6 +8,7 @@ import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { shortDate } from '@/lib/format';
 import { useSettings } from '@/state/settings';
+import { dayIn } from '@/tax/dates';
 import { rulesFor, taxRules } from '@/tax/rules';
 import { color, space } from '@/theme/tokens';
 import { useRomanianYear, useTaxRecords } from './hooks';
@@ -43,7 +44,8 @@ export function RealTax() {
     setChoosing(false);
   };
   const last = rulesFor(current - 1);
-  const lastDue = year === current && last && years.includes(current - 1) && result.data ? last.declareBy : null;
+  const lastDue =
+    year === current && last && years.includes(current - 1) && dayIn(new Date(), 'Europe/Bucharest') <= last.declareBy ? last.declareBy : null;
 
   return (
     <TaxPage title="Tax">
@@ -127,7 +129,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
           <Line label="On crypto" value={lei(totals.cryptoTax)} />
           {year.rulesDiffer && (
             <Text variant="secondary">
-              The country choice matters here. With {ruleName[year.other.rule].toLowerCase()} instead, the same figures give{' '}
+              The country choice matters here. With {ruleName[year.other.rule].toLowerCase()} instead, what’s known gives{' '}
               {lei(year.other.taxDue)} tax and {lei(year.other.cass)} CASS.
             </Text>
           )}
@@ -139,6 +141,11 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
 
       {(toCheck.length > 0 || leftOut.length > 0) && (
         <Section title="What’s missing or to check">
+          {leftOut.map((line) => (
+            <Text key={line} variant="secondary" style={{ paddingVertical: space.m }}>
+              {line}
+            </Text>
+          ))}
           {toCheck.map((gap, index) => (
             <View key={index} style={{ gap: space.s, paddingVertical: space.m }}>
               <Text variant="secondary">{describeGap(gap)}</Text>
@@ -160,11 +167,6 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
                 <TaxAction label="Add a statement" onPress={() => router.push('/tax/statement')} />
               )}
             </View>
-          ))}
-          {leftOut.map((line) => (
-            <Text key={line} variant="secondary" style={{ paddingVertical: space.m }}>
-              {line}
-            </Text>
           ))}
         </Section>
       )}
@@ -210,6 +212,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
                 .map(([label, value]) => (
                   <Line key={label} label={label} value={lei(value)} />
                 ))}
+              {countryLines(c).every(([, value]) => value === 0) && <Text variant="secondary">Nothing here could be counted. See what’s missing.</Text>}
               {c.unknown > 0 && <Text variant="secondary">{c.unknown === 1 ? '1 sale' : `${c.unknown} sales`} with an unknown result left out.</Text>}
             </View>
           </Panel>
@@ -252,10 +255,10 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
                 value={trade.lei !== null ? lei(trade.lei) : trade.amount === null ? 'Result unknown' : `${trade.amount.toFixed(2)} ${trade.currency}, no rate`}
               />
               <Text variant="small" weight="regular" tone="inkMuted">
-                {trade.kind ? kindName[trade.kind] : 'Type unknown'} · {countryName(trade.country)}
+                {trade.kind ? kindName[trade.kind] : 'Type unknown'}{trade.kind === 'crypto' ? '' : ` · ${countryName(trade.country)}`}
               </Text>
             </View>
-            {edit && (trade.country === '?' || !trade.kind) && (
+            {edit && (!trade.kind || (trade.country === '?' && trade.kind !== 'crypto')) && (
               <TaxAction label="Fill in what’s unknown" accessibilityLabel={`Fill in what’s unknown for ${holdingName(trade.holding, held)}`} onPress={() => edit('instrument', trade.holding)} />
             )}
           </View>

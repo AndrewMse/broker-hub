@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View, type KeyboardTypeOptions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/Text';
-import { number } from '@/lib/format';
 import { color, radius, space, type } from '@/theme/tokens';
 import type { Amount } from './entry';
 import { estimateNote, xtbNote } from './presentation';
@@ -126,7 +125,7 @@ export function AmountProblem({ read, onPick }: { read: Amount; onPick: (value: 
       <Text variant="secondary">Which number did you mean?</Text>
       <Choices>
         {read.choices.map((choice) => (
-          <TaxAction key={choice} label={number(choice, 3)} onPress={() => onPick(choice)} />
+          <TaxAction key={choice} label={String(choice)} onPress={() => onPick(choice)} />
         ))}
       </Choices>
     </View>

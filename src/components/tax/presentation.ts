@@ -5,7 +5,8 @@ import { dayIn } from '../../tax/dates.ts';
 
 export type KnownYear = Extract<RealTaxYear, { known: true }>;
 export const romanianYear = (now: Date) => Number(dayIn(now, 'Europe/Bucharest').slice(0, 4));
-export const lei = (value: number) => `${value.toLocaleString('en-GB', { maximumFractionDigits: 2 })} lei`;
+export const lei = (value: number) =>
+  `${value.toLocaleString('en-GB', { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 })} lei`;
 export const brokerName: Record<BrokerId, string> = { ibkr: 'Interactive Brokers', etoro: 'eToro', xtb: 'XTB' };
 export const ruleName = { issuer: 'Company’s country', broker: 'Broker’s country' };
 export const kindName: Record<TaxKind, string> = { share: 'Share', fund: 'Fund', option: 'Option', cfd: 'CFD', crypto: 'Crypto' };
@@ -79,7 +80,7 @@ export function describeGap(gap: TaxGap): string {
     case 'unknownKind':
       return `${gap.items.length === 1 ? '1 thing you sold has' : `${gap.items.length} things you sold have`} no known type, so ${gap.items.length === 1 ? 'it counts' : 'they count'} as shares. That is wrong for crypto.`;
     case 'missingRate':
-      return `There’s no average exchange rate for ${gap.currencies.join(', ')}. You can enter one.`;
+      return `There’s no average exchange rate for ${gap.currencies.join(', ')}. You may be offline. Try later, or enter one.`;
     case 'otherIncomeNotTyped':
       return 'Other income, such as rent, isn’t answered. It counts toward CASS. Enter it, or say there was none.';
     case 'treatyUnknown':

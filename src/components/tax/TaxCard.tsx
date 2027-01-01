@@ -5,7 +5,7 @@ import { Icon } from '@/components/Icon';
 import { Text } from '@/components/Text';
 import { color, radius, space } from '@/theme/tokens';
 import { useRomanianYear, useTaxRecords } from './hooks';
-import { cassHeadline, describeGap, hasForeignFigures, splitGaps, taxHeadline, xtbNote } from './presentation';
+import { cassHeadline, describeGap, hasForeignFigures, leftOutLines, splitGaps, taxHeadline, xtbNote } from './presentation';
 
 /** Overview's tax card for your own accounts, always for the current year. */
 export function TaxCard() {
@@ -29,6 +29,7 @@ export function TaxCard() {
     lines = [
       tax.note,
       `CASS: ${cassHeadline(t).value}`,
+      ...leftOutLines(t).slice(0, 1),
       ...toCheck.slice(0, 2).map(describeGap),
       ...(toCheck.length > 2 ? [`And ${toCheck.length - 2} more to check.`] : []),
     ];

@@ -9,7 +9,7 @@ import { tax } from '@/tax/app';
 import { TaxInputError } from '@/tax/store';
 import { space } from '@/theme/tokens';
 import { readAmount, readCountry, readCurrency, readYear } from './entry';
-import { countryName, holdingName, kindName, lei, xtbNote } from './presentation';
+import { brokerName, countryName, holdingName, kindName, lei, xtbNote } from './presentation';
 import { AmountProblem, Choices, Field, TaxAction } from './ui';
 
 export interface FormProps {
@@ -132,7 +132,7 @@ type Loss = TaxInputs['losses'][number];
 
 export function LossForm({ year, current, inputs }: FormProps) {
   const [editing, setEditing] = useState<Loss | null>(null);
-  const [lossYear, setLossYear] = useState(String(Math.min(year, current - 1)));
+  const [lossYear, setLossYear] = useState(String(Math.min(year, current) - 1));
   const [country, setCountry] = useState('');
   const amount = useAmount(null, true);
   const [partly, setPartly] = useState(false);
@@ -340,7 +340,12 @@ export function InstrumentForm({ year, inputs, figures, held, item }: FormProps)
       ...(item ? [item] : []),
     ]),
   ];
-  const unknown = new Set(results.filter((r) => !r.kind || r.country === '?').map((r) => r.holding));
+  const unknown = new Set(results.filter((r) => !r.kind || (r.country === '?' && r.kind !== 'crypto')).map((r) => r.holding));
+  // The same company can be at both brokers
+  const at = (holding: string) => {
+    const broker = held.find((h) => h.id === holding)?.broker ?? results.find((r) => r.holding === holding)?.broker;
+    return broker === 'ibkr' || broker === 'etoro' ? ` · ${brokerName[broker]}` : '';
+  };
   ids.sort((a, b) => Number(unknown.has(b)) - Number(unknown.has(a)) || holdingName(a, held).localeCompare(holdingName(b, held)));
   const [id, setId] = useState(item);
 
@@ -351,7 +356,7 @@ export function InstrumentForm({ year, inputs, figures, held, item }: FormProps)
         {!ids.length && <Text tone="inkMuted">There’s nothing to pick for {year}.</Text>}
         {ids.map((option) => (
           <TaxAction key={option} onPress={() => setId(option)}
-            label={`${holdingName(option, held)}${unknown.has(option) ? ' · something unknown' : ''}${inputs.instruments.some((i) => i.holding === option) ? ' · you entered' : ''}`} />
+            label={`${holdingName(option, held)}${held.some((h) => h.id === option) ? at(option) : ''}${unknown.has(option) ? ' · something unknown' : ''}${inputs.instruments.some((i) => i.holding === option) ? ' · you entered' : ''}`} />
         ))}
       </>
     );
