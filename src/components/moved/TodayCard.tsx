@@ -46,7 +46,7 @@ export function TodayCard() {
       {data && latest && (
         <>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 }}>
-            <Text variant="value" tone={toneOf(latest.total)}>
+            <Text variant="value" tone={toneOf(latest.total)} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.3} style={{ maxWidth: '100%' }}>
               {money(latest.total, data.currency, { sign: true })}
             </Text>
             {partly(data.moves) && <Muted>so far known</Muted>}

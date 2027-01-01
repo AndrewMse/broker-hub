@@ -8,7 +8,7 @@ export const phoneDay = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)
 
 /** "Today", or the day by name: an older day's move is never today's. */
 export const dayName = (day: string, today: string) =>
-  day === today ? 'Today' : new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  day === today ? 'Today' : new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 const reasons: Record<Why, string> = {
   noPrice: 'No price',

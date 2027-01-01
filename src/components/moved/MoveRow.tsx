@@ -25,7 +25,7 @@ export function MoveRow({ row, currency, brief, first }: { row: Row; currency: s
         <Text variant="secondary" weight="medium" style={{ flexShrink: 1 }}>
           {brief ? row.symbol : row.name}
         </Text>
-        <Text variant="secondary" weight="medium" tone={toneOf(row.amount)}>
+        <Text variant="secondary" weight="medium" tone={toneOf(row.amount)} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.3}>
           {amount}
         </Text>
       </View>

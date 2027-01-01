@@ -137,7 +137,7 @@ test('purchases that don’t add up count from the close, and say so', () => {
 
 test('only today is called today', () => {
   assert.equal(dayName('2027-01-08', '2027-01-08'), 'Today');
-  assert.match(dayName('2027-01-08', '2027-01-09'), /Friday/);
+  assert.match(dayName('2027-01-08', '2027-01-09'), /Fri/);
   assert.equal(phoneDay(new Date(2027, 0, 9, 0, 5)), '2027-01-09');
   assert.match(optionsLine(2), /^2 options/);
 });
