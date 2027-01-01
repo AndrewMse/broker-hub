@@ -59,9 +59,10 @@ export const formLabel: Record<Form, string> = {
   other: 'Other',
 };
 
-/** "30 Dec 2026" from an ISO date or time */
+/** "30 Dec 2026". A date stays as it is; a moment in time is shown on the phone's own calendar. */
 export function dataDate(iso: string) {
-  return shortDate(iso.slice(0, 10), true);
+  if (iso.length === 10) return shortDate(iso, true);
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 /** "17 Oct", or "17 Oct 2027" outside the current year of the mock data. */

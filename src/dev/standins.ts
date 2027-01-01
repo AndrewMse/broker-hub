@@ -1,6 +1,7 @@
 /**
  * Development only: invented accounts in memory, so screens can be built before the real book is.
- * Turned on in Settings. Reloading the app starts them afresh.
+ * Turned on in Settings, or from the start with `EXPO_PUBLIC_STANDINS=1 npx expo start`.
+ * Reloading the app starts them afresh.
  */
 import type { Api } from '@/api/contract';
 import { createStandInAnswers } from '@/book/standin/answers';
@@ -11,7 +12,8 @@ import type { Connections } from '@/brokers/types';
 import { storage } from '@/lib/storage';
 
 const key = 'dev.standins';
-let on = storage.get(key) === 'on';
+// The choice made in Settings wins over the start-up one
+let on = (storage.get(key) ?? (process.env.EXPO_PUBLIC_STANDINS === '1' ? 'on' : 'off')) === 'on';
 let book: Book | undefined;
 
 export const standInsOn = () => on;

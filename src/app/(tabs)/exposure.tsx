@@ -25,7 +25,8 @@ export default function ExposureScreen() {
   const e = exposure.data;
 
   const buckets = e ? { sector: e.bySector, country: e.byCountry, currency: e.byCurrency }[breakdown] : [];
-  const optionsTotal = e?.stocks.reduce((s, x) => s + x.options, 0) ?? 0;
+  // Unknown as soon as one stock's options can't be estimated
+  const optionsTotal = e?.stocks.some((x) => x.options === null) ? null : (e?.stocks.reduce((s, x) => s + x.options!, 0) ?? 0);
   const fundsTotal = e ? e.stocks.reduce((s, x) => s + x.funds, 0) + e.otherEquity : 0;
 
   return (
@@ -57,7 +58,7 @@ export default function ExposureScreen() {
           <StatGrid>
             <Stat label="If the S&P 500 drops 1%" value={moneyOrUnknown(e.spxDown1, e.currency, { decimals: 0 })} tone={e.spxDown1 === null ? 'ink' : 'loss'} note="Using each stock's beta" />
             <Stat label="Beta-weighted" value={e.betaWeighted === null ? unknown : compactMoney(e.betaWeighted, e.currency)} note="In S&P 500 dollars" />
-            <Stat label="Options adjust" value={compactMoney(optionsTotal, e.currency)} note="Short calls cut, short puts add" />
+            <Stat label="Options adjust" value={optionsTotal === null ? unknown : compactMoney(optionsTotal, e.currency)} note="Short calls cut, short puts add" />
             <Stat label="Through funds" value={compactMoney(fundsTotal, e.currency)} note="ETFs and index CFDs, looked through" />
           </StatGrid>
 
@@ -78,7 +79,7 @@ export default function ExposureScreen() {
                           : `${a.label} is ${(a.share * 100).toFixed(0)}% of your stock exposure`,
                       detail:
                         a.basis === 'portfolio'
-                          ? `Your limit is ${a.limit * 100}%.${s && s.options < 0 ? ` Short calls already bring it down from ${(before * 100).toFixed(1)}%.` : ''}`
+                          ? `Your limit is ${a.limit * 100}%.${s && (s.options ?? 0) < 0 ? ` Short calls already bring it down from ${(before * 100).toFixed(1)}%.` : ''}`
                           : `Your limit for one sector is ${a.limit * 100}%.`,
                     }}
                   />
@@ -130,9 +131,9 @@ const parts = [
 
 function StockRow({ s, currency, limit }: { s: StockExposure; currency: Currency; limit: number }) {
   const over = s.share !== null && s.share > limit;
-  const positive = parts.map((p) => ({ ...p, v: Math.max(0, s[p.key]) }));
+  const positive = parts.map((p) => ({ ...p, v: Math.max(0, s[p.key] ?? 0) }));
   const posSum = positive.reduce((a, p) => a + p.v, 0) || 1;
-  const cut = Math.max(0, -s.options);
+  const cut = Math.max(0, -(s.options ?? 0));
 
   return (
     <Pressable
@@ -168,11 +169,11 @@ function StockRow({ s, currency, limit }: { s: StockExposure; currency: Currency
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 4 }}>
         {parts.map((p) =>
-          Math.abs(s[p.key]) >= 1 ? (
+          Math.abs(s[p.key] ?? 0) >= 1 ? (
             <View key={p.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
               <View style={{ width: 7, height: 7, borderRadius: 2, backgroundColor: p.tone }} />
               <Text variant="small" weight="regular" tone="inkMuted">
-                {p.label} {compactMoney(s[p.key], currency)}
+                {p.label} {compactMoney(s[p.key]!, currency)}
               </Text>
             </View>
           ) : null,

@@ -26,6 +26,7 @@ test('brokers add up to the total, and a holding without a price is counted as l
   const e = await answers.exposure!('USD');
   assert.equal(e.netLiquidation, p.totalBase);
   assert.equal(e.betaWeighted, null);
+  assert.equal(e.stocks.find((s) => s.instrument.symbol === 'AAPL')?.options, null);
   assert.ok(e.bySector.some((b) => b.label === 'Unknown'));
 });
 

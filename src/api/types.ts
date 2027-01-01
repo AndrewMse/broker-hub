@@ -287,7 +287,8 @@ export interface StockExposure {
   /** Delta-adjusted value in base currency, split by how the exposure is held */
   shares: number;
   cfd: number;
-  options: number;
+  /** Null when there is an option on this stock whose effect can't be estimated */
+  options: number | null;
   funds: number;
   total: number;
   /** Share of net liquidation value */

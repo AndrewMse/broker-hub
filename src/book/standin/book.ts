@@ -2,7 +2,12 @@ import type { Book, BookAccount, BookData, BookDividend, BookHolding, BookTrade 
 
 /** STAND-IN, development only: every number here is invented. Kept in memory. */
 
-const day = (from: Date, offset: number) => new Date(from.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+/** The day on the phone's own calendar, not London's */
+const day = (from: Date, offset: number) => {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
 
 type Partially = Partial<BookHolding> & Pick<BookHolding, 'id' | 'broker' | 'name' | 'form' | 'qty' | 'currency'>;
 const holding = (h: Partially): BookHolding => ({ code: null, isin: null, lots: [], moneyIn: null, option: null, stated: null, ...h });

@@ -14,7 +14,7 @@ export async function getExposure(base: Currency): Promise<Exposure> {
   const [all, portfolio] = await Promise.all([loadAll(), getPortfolio(base)]);
   const netLiquidation = portfolio.totalBase!;
 
-  type SampleStock = StockExposure & { beta: number; share: number };
+  type SampleStock = StockExposure & { beta: number; share: number; options: number };
   const stocks = new Map<string, SampleStock>();
   const stock = (id: string) => {
     let s = stocks.get(id);

@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useDeferredValue, useState } from 'react';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NotAvailableError } from '@/api/errors';
 import { useTradePreview } from '@/api/queries';
 import type { Side, TradeRoute } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
@@ -65,122 +66,127 @@ export default function TradePreviewSheet() {
       <SampleLabel />
       {preview.isError && <LoadError what="this preview" error={preview.error} onRetry={() => preview.refetch()} />}
 
-      <Segmented options={sides} value={side} onChange={changeSide} labels={{ buy: 'Buy', sell: 'Sell' }} />
+      {!(preview.error instanceof NotAvailableError) && (
+        <>
+          <Segmented options={sides} value={side} onChange={changeSide} labels={{ buy: 'Buy', sell: 'Sell' }} />
 
-      {/* Two stacked cards with a swap disc between them, as in the reference */}
-      <View>
-        <View style={cardStyle}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            {p && <InstrumentAvatar instrument={p.instrument} size={32} />}
-            <Text variant="body" weight="semibold" style={{ flex: 1 }}>
-              {p?.instrument.symbol}
-            </Text>
-            <Text variant="secondary" tone="inkMuted">
-              {side === 'buy' ? 'You buy' : 'You sell'}
-            </Text>
-          </View>
-          <Text variant="value" numberOfLines={1} adjustsFontSizeToFit style={{ marginTop: 18 }}>
-            {route ? quantity(route.quantity, route.availability.unitLabel) : '–'}
-          </Text>
-          {side === 'sell' && route && (
-            <Text variant="small" tone="inkMuted">
-              You hold {money(route.heldValue, currency)} here
-            </Text>
-          )}
-        </View>
-
-        <View style={{ height: 8 }} />
-
-        <View style={cardStyle}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' }}>
-              <Text variant="small" weight="semibold" tone="#FFFFFF">
-                {currency}
-              </Text>
-            </View>
-            <Text variant="body" weight="semibold" style={{ flex: 1 }}>
-              {currency}
-            </Text>
-            <Text variant="secondary" tone="inkMuted">
-              {side === 'buy' ? 'You spend' : 'Amount to sell'}
-            </Text>
-          </View>
-          <TextInput
-            value={amountText}
-            onChangeText={(t) => setAmountText(t.replace(/[^0-9.,]/g, ''))}
-            keyboardType="decimal-pad"
-            accessibilityLabel={side === 'buy' ? `Amount to spend in ${currency}` : `Amount to sell in ${currency}`}
-            selectionColor={color.accent}
-            style={{ fontFamily: font.light, fontSize: 30, letterSpacing: -0.8, color: color.ink, marginTop: 14, padding: 0 }}
-          />
-          {side === 'buy' && route && (
-            <Text variant="small" tone={amount > route.cashAvailable ? 'loss' : 'inkMuted'}>
-              {amount > route.cashAvailable
-                ? `More than the ${money(route.cashAvailable, currency)} cash at ${route.broker.shortName}`
-                : `${money(route.cashAvailable, currency)} cash at ${route.broker.shortName}`}
-            </Text>
-          )}
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={side === 'buy' ? 'Switch to sell' : 'Switch to buy'}
-          onPress={flip}
-          style={{
-            position: 'absolute',
-            alignSelf: 'center',
-            top: '50%',
-            marginTop: -20,
-            width: 40,
-            height: 40,
-            borderRadius: 20,
-            backgroundColor: color.surface,
-            borderWidth: 4,
-            borderColor: color.canvas,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Icon name="swap" size={18} />
-        </Pressable>
-      </View>
-
-      <View style={{ gap: space.s }}>
-        <Text variant="body" weight="semibold" accessibilityRole="header">
-          Route
-        </Text>
-        {preview.isPending && amount > 0 && <Loading />}
-        {amount <= 0 && (
-          <Text variant="secondary" tone="inkMuted">
-            Enter an amount to compare brokers.
-          </Text>
-        )}
-        {p?.routes.map((r, i) => (
-          <RouteRow key={`${r.broker.id}${r.availability.form}${r.availability.via ?? ''}`} route={r} selected={i === index} best={i === p.bestIndex} onPress={() => setPicked(i)} />
-        ))}
-      </View>
-
-      {route && (
-        <LinearGradient
-          colors={['#F3F2FF', '#DCD5FB', '#A7B1F6']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={{ borderRadius: radius.panel, padding: 18, gap: 18, borderWidth: 1, borderColor: color.line }}
-        >
+          {/* Two stacked cards with a swap disc between them, as in the reference */}
           <View>
-            <Text variant="secondary" tone="#4A4D5A">
-              You will receive
-            </Text>
-            <Text variant="value" style={{ fontSize: 34, lineHeight: 40 }} numberOfLines={1} adjustsFontSizeToFit>
-              {side === 'buy' ? quantity(route.receive, route.availability.unitLabel) : money(route.receive, currency)}
-            </Text>
+            <View style={cardStyle}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                {p && <InstrumentAvatar instrument={p.instrument} size={32} />}
+                <Text variant="body" weight="semibold" style={{ flex: 1 }}>
+                  {p?.instrument.symbol}
+                </Text>
+                <Text variant="secondary" tone="inkMuted">
+                  {side === 'buy' ? 'You buy' : 'You sell'}
+                </Text>
+              </View>
+              <Text variant="value" numberOfLines={1} adjustsFontSizeToFit style={{ marginTop: 18 }}>
+                {route ? quantity(route.quantity, route.availability.unitLabel) : '–'}
+              </Text>
+              {side === 'sell' && route && (
+                <Text variant="small" tone="inkMuted">
+                  You hold {money(route.heldValue, currency)} here
+                </Text>
+              )}
+            </View>
+
+            <View style={{ height: 8 }} />
+
+            <View style={cardStyle}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' }}>
+                  <Text variant="small" weight="semibold" tone="#FFFFFF">
+                    {currency}
+                  </Text>
+                </View>
+                <Text variant="body" weight="semibold" style={{ flex: 1 }}>
+                  {currency}
+                </Text>
+                <Text variant="secondary" tone="inkMuted">
+                  {side === 'buy' ? 'You spend' : 'Amount to sell'}
+                </Text>
+              </View>
+              <TextInput
+                value={amountText}
+                onChangeText={(t) => setAmountText(t.replace(/[^0-9.,]/g, ''))}
+                keyboardType="decimal-pad"
+                accessibilityLabel={side === 'buy' ? `Amount to spend in ${currency}` : `Amount to sell in ${currency}`}
+                selectionColor={color.accent}
+                style={{ fontFamily: font.light, fontSize: 30, letterSpacing: -0.8, color: color.ink, marginTop: 14, padding: 0 }}
+              />
+              {side === 'buy' && route && (
+                <Text variant="small" tone={amount > route.cashAvailable ? 'loss' : 'inkMuted'}>
+                  {amount > route.cashAvailable
+                    ? `More than the ${money(route.cashAvailable, currency)} cash at ${route.broker.shortName}`
+                    : `${money(route.cashAvailable, currency)} cash at ${route.broker.shortName}`}
+                </Text>
+              )}
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={side === 'buy' ? 'Switch to sell' : 'Switch to buy'}
+              onPress={flip}
+              style={{
+                position: 'absolute',
+                alignSelf: 'center',
+                top: '50%',
+                marginTop: -20,
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: color.surface,
+                borderWidth: 4,
+                borderColor: color.canvas,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Icon name="swap" size={18} />
+            </Pressable>
           </View>
-          <View style={{ flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.6)', borderRadius: radius.row, padding: 12, gap: 8 }}>
-            <Figure label="Estimated fee" value={money(route.fee, currency)} />
-            <Figure label="Spread" value={`${(route.spreadPct * 100).toFixed(route.spreadPct < 0.001 ? 3 : 2)}%`} />
-            <Figure label="Via" value={`${route.broker.shortName} ${formLabel[route.availability.form]}`} />
+
+          <View style={{ gap: space.s }}>
+            <Text variant="body" weight="semibold" accessibilityRole="header">
+              Route
+            </Text>
+            {preview.isPending && amount > 0 && <Loading />}
+            {amount <= 0 && (
+              <Text variant="secondary" tone="inkMuted">
+                Enter an amount to compare brokers.
+              </Text>
+            )}
+            {p?.routes.map((r, i) => (
+              <RouteRow key={`${r.broker.id}${r.availability.form}${r.availability.via ?? ''}`} route={r} selected={i === index} best={i === p.bestIndex} onPress={() => setPicked(i)} />
+            ))}
           </View>
-        </LinearGradient>
+
+          {route && (
+            <LinearGradient
+              colors={['#F3F2FF', '#DCD5FB', '#A7B1F6']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={{ borderRadius: radius.panel, padding: 18, gap: 18, borderWidth: 1, borderColor: color.line }}
+            >
+              <View>
+                <Text variant="secondary" tone="#4A4D5A">
+                  You will receive
+                </Text>
+                <Text variant="value" style={{ fontSize: 34, lineHeight: 40 }} numberOfLines={1} adjustsFontSizeToFit>
+                  {side === 'buy' ? quantity(route.receive, route.availability.unitLabel) : money(route.receive, currency)}
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.6)', borderRadius: radius.row, padding: 12, gap: 8 }}>
+                <Figure label="Estimated fee" value={money(route.fee, currency)} />
+                <Figure label="Spread" value={`${(route.spreadPct * 100).toFixed(route.spreadPct < 0.001 ? 3 : 2)}%`} />
+                <Figure label="Via" value={`${route.broker.shortName} ${formLabel[route.availability.form]}`} />
+              </View>
+            </LinearGradient>
+          )}
+
+        </>
       )}
 
       <Text variant="small" tone="inkMuted" align="center">

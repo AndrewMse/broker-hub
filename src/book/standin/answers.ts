@@ -196,6 +196,10 @@ function exposure(accounts: BookAccount[], base: Currency): Exposure {
       add(country, s.country, value);
     }
   }
+  for (const h of accounts.flatMap((a) => a.holdings)) {
+    const s = h.option && stocks.get(h.code ?? h.isin ?? h.id);
+    if (s) s.options = null;
+  }
 
   const list = [...stocks.values()].sort((a, b) => b.total - a.total);
   const equity = list.reduce((s, x) => s + x.total, 0) + otherEquity;
