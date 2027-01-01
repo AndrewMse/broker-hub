@@ -37,7 +37,8 @@ const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite });
 const form = oneOf('share', 'etf', 'cfd', 'option', 'crypto', 'bond', 'other');
 const option = shape({
   kind: oneOf('put', 'call'), strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
-  expiry: validDay, multiplier: (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+  // Not always a whole number: some futures options count in fractions
+  expiry: validDay, multiplier: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
 });
 const holding = shape({
   id: text, broker, code: nullable(text), isin: nullable(text), name: text,

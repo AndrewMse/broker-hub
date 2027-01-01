@@ -1,3 +1,4 @@
+import { isoMoment } from '../../book/moment.ts';
 import type { BookAccount, BookDividend, BookHolding, BookTrade, Lot } from '../../book/types.ts';
 import { majorCurrency, unitsPerMajor } from '../../prices/parse.ts';
 import type { XmlElement } from '../xml.ts';
@@ -30,13 +31,12 @@ export function readDate(text: string | undefined): { date: string; at: string }
   const month = m[2] ?? m[5] ?? String(months.indexOf(m[8].toLowerCase()) + 1).padStart(2, '0');
   const day = m[3] ?? m[6] ?? m[7];
   const date = `${year}-${month}-${day}`;
-  const check = new Date(`${date}T00:00:00Z`);
-  if (Number.isNaN(+check) || check.toISOString().slice(0, 10) !== date) return null;
-  return { date, at: m[10] ? `${date}T${m[10]}:${m[11]}:${m[12]}` : date };
+  const at = isoMoment(m[10] ? `${date}T${m[10]}:${m[11]}:${m[12]}` : date);
+  return at ? { date, at } : null;
 }
 
 const text = (row: Row, ...names: string[]) => {
-  for (const name of names) if (row[name]) return row[name];
+  for (const name of names) if (row[name]?.trim()) return row[name].trim();
   return null;
 };
 const need = (row: Row, ...names: string[]) => text(row, ...names) ?? incomplete();
@@ -48,6 +48,14 @@ const maybeNumber = (row: Row, ...names: string[]) => {
 };
 const number = (row: Row, ...names: string[]) => maybeNumber(row, ...names) ?? incomplete();
 const date = (row: Row, ...names: string[]) => readDate(need(row, ...names)) ?? incomplete();
+
+/** The row's currency, in whole units, and how many of the row's own units make one. */
+function money(row: Row) {
+  const raw = need(row, 'currency');
+  const currency = majorCurrency(raw);
+  if (!/^[A-Z]{3}$/.test(currency)) incomplete();
+  return { currency, units: unitsPerMajor(raw) };
+}
 
 const countryOf = (isin: string | null) => (isin && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin) && !isin.startsWith('XS') ? isin.slice(0, 2) : null);
 /** The same instrument gets the same id in every statement. */
@@ -91,9 +99,7 @@ function holdingOf(rows: Row[], on: string, factsOf: (row: Row) => Facts | null)
   if (category === 'CASH') return null;
   const facts = factsOf(first);
   const isOption = category === 'OPT' || category === 'FOP';
-  const rawCurrency = need(first, 'currency');
-  const currency = majorCurrency(rawCurrency);
-  const units = unitsPerMajor(rawCurrency);
+  const { currency, units } = money(first);
   const multiplier = isOption ? number(first, 'multiplier') : (maybeNumber(first, 'multiplier') ?? 1);
   const qtyOf = (row: Row) => number(row, 'position', 'quantity');
   const qty = rows.reduce((s, row) => s + qtyOf(row), 0);
@@ -124,7 +130,9 @@ function holdingOf(rows: Row[], on: string, factsOf: (row: Row) => Facts | null)
   if (isOption) {
     const right = need(first, 'putCall');
     if (right !== 'P' && right !== 'C') incomplete();
-    option = { kind: right === 'P' ? 'put' : 'call', strike: number(first, 'strike') / units, expiry: date(first, 'expiry').date, multiplier };
+    const strike = number(first, 'strike') / units;
+    if (strike <= 0 || multiplier <= 0) incomplete();
+    option = { kind: right === 'P' ? 'put' : 'call', strike, expiry: date(first, 'expiry').date, multiplier };
   }
 
   const symbol = need(first, 'symbol');
@@ -182,9 +190,8 @@ function cashOf(statement: XmlElement): BookAccount['cash'] {
   if (rows.length && !own.length) incomplete();
   const total = new Map<string, number>();
   for (const { attrs } of own) {
-    const raw = need(attrs, 'currency');
-    const currency = majorCurrency(raw);
-    total.set(currency, (total.get(currency) ?? 0) + number(attrs, 'endingCash') / unitsPerMajor(raw));
+    const { currency, units } = money(attrs);
+    total.set(currency, (total.get(currency) ?? 0) + number(attrs, 'endingCash') / units);
   }
   return [...total].flatMap(([currency, amount]) => (amount ? [{ currency, amount }] : []));
 }
@@ -195,8 +202,7 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
   if (rows.length && !executions.length) incomplete();
   return executions.flatMap(({ attrs }) => {
     if (need(attrs, 'assetCategory') === 'CASH') return [];
-    const raw = need(attrs, 'currency');
-    const units = unitsPerMajor(raw);
+    const { currency, units } = money(attrs);
     let qty = number(attrs, 'quantity');
     if (attrs.buySell?.startsWith('SELL') && qty > 0) qty = -qty;
     const realized = maybeNumber(attrs, 'fifoPnlRealized');
@@ -212,7 +218,7 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
       qty,
       price: number(attrs, 'tradePrice') / units,
       fee: Math.round(fee * 1e8) / 1e8,
-      currency: majorCurrency(raw),
+      currency,
       realized: realized === null ? null : realized / units,
       country: countryOf(isin),
     }];
@@ -231,9 +237,8 @@ function dividendsOf(statement: XmlElement, factsOf: (row: Row) => Facts | null)
     if (!attrs.symbol && !attrs.conid) continue;
     const description = attrs.description ?? '';
     if (/return of capital|stock dividend|liquidation/i.test(description)) continue;
-    const raw = need(attrs, 'currency');
-    const currency = majorCurrency(raw);
-    const amount = number(attrs, 'amount') / unitsPerMajor(raw);
+    const { currency, units } = money(attrs);
+    const amount = number(attrs, 'amount') / units;
     const paidOn = date(attrs, 'dateTime', 'settleDate').date;
     const key = attrs.conid || attrs.symbol;
     const id = `div:${key}:${paidOn}:${currency}`;

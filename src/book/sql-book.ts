@@ -1,5 +1,6 @@
 import type { createDatabase, Tx } from '../lib/database.ts';
-import type { Book, BookAccount, BookData, BookDividend, BookTrade, DayTotal } from './types.ts';
+import { isoMoment } from './moment.ts';
+import type { Book, BookAccount, BookData, BookDividend, BookHolding, BookTrade, DayTotal } from './types.ts';
 
 /** The saved book in `hub.db`. Pure apart from the database passed in, so `node --test` runs it. */
 
@@ -61,6 +62,10 @@ const signature = (holdings: BookAccount['holdings'], cash: BookAccount['cash'])
 
 const parse = <T>(rows: { data: string }[]) => rows.map((r) => JSON.parse(r.data) as T);
 
+// Earlier versions saved some broker times as sent, which a copy wouldn't accept
+const tidyHolding = (h: BookHolding): BookHolding => ({ ...h, lots: h.lots.map((l) => ({ ...l, boughtOn: l.boughtOn && (isoMoment(l.boughtOn)?.slice(0, 10) ?? null) })) });
+const tidyTrade = (t: BookTrade): BookTrade => ({ ...t, at: isoMoment(t.at) ?? t.at });
+
 export function createSavedBook(db: Database, now: () => Date): SavedBook {
   db.register(schema);
 
@@ -81,13 +86,13 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
           currency: c.currency,
           amount: c.amount,
         })),
-        holdings: parse(await tx.getAllAsync<{ data: string }>('SELECT data FROM book_holdings WHERE broker = ? ORDER BY place', [a.broker])),
+        holdings: parse<BookHolding>(await tx.getAllAsync('SELECT data FROM book_holdings WHERE broker = ? ORDER BY place', [a.broker])).map(tidyHolding),
       });
     }
     return out;
   }
 
-  const readTrades = async (tx: Tx) => parse<BookTrade>(await tx.getAllAsync('SELECT data FROM book_trades ORDER BY at, broker, id', []));
+  const readTrades = async (tx: Tx) => parse<BookTrade>(await tx.getAllAsync('SELECT data FROM book_trades ORDER BY at, broker, id', [])).map(tidyTrade);
 
   async function writeAccount(tx: Tx, a: BookAccount) {
     await tx.runAsync('INSERT INTO book_accounts (broker, source, as_of) VALUES (?, ?, ?)', [a.broker, a.source, a.asOf]);
