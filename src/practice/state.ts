@@ -3,7 +3,7 @@ import { previousTradingDay, isTradingDay } from '../logic/market-calendar.ts';
 import { applyFill, fee, round4 } from './book.ts';
 import { amountText, dayName, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today } from './instruments.ts';
 import type { Close } from '../prices/parse.ts';
-import { closeKey, dataFor, termsFactor, type Market, type StockData } from './market.ts';
+import { closeKey, dataFor, oldSince, termsFactor, type Market, type StockData } from './market.ts';
 import { describeOrder, isExpired } from './rules.ts';
 import type { Fill, Instrument, Limits, NoticeCode, PracticeOrder, PracticeState, Problem, StockTerms } from './types.ts';
 
@@ -234,7 +234,8 @@ export function settle(state: PracticeState, market: Market, key: string, now: D
   const i = position.instrument;
   const data = dataFor(market, i.symbol);
   const found = byHand ?? usableClose(market, i.symbol, i.expiry);
-  if (!data || !found) return false;
+  // An old price on file means the prices as a whole can't be relied on yet
+  if (!data || !found || (!byHand && oldSince(data, now))) return false;
   const close = closeInTerms(state, data, i.symbol, found.close, now);
   const qty = Math.abs(position.qty);
   const short = position.qty < 0;

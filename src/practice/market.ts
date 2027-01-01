@@ -1,5 +1,7 @@
 /** What the prices said, and what it makes of the positions. Pure: fetched before, read here. */
-import { estimateOption } from '../logic/options.ts';
+import { isTradingDay, previousTradingDay } from '../logic/market-calendar.ts';
+import { estimateOption, newYork, newYorkDay } from '../logic/options.ts';
+import { inZone } from '../prices/parse.ts';
 import type { Close } from '../prices/parse.ts';
 import type { StockFacts } from '../prices/types.ts';
 import { today } from './instruments.ts';
@@ -9,6 +11,8 @@ import type { Instrument, PracticeState } from './types.ts';
 export interface StockData {
   /** Per share, as quoted now (so after every split) */
   price: number | null;
+  /** When that price is from */
+  at: string;
   /** A US share or fund priced in dollars */
   supported: boolean;
   /** From one year of prices; null without enough */
@@ -31,6 +35,7 @@ export const closeKey = (symbol: string, expiry: string) => `${symbol} ${expiry}
 
 export const stockData = (facts: StockFacts): StockData => ({
   price: Number.isFinite(facts.price) && facts.price > 0 ? facts.price : null,
+  at: facts.at,
   supported:
     facts.listing.currency === 'USD' &&
     facts.listing.timezone === 'America/New_York' &&
@@ -38,6 +43,21 @@ export const stockData = (facts: StockFacts): StockData => ({
   volatility: facts.volatility1y,
   splits: facts.splits,
 });
+
+/** By 10:00 in New York, half an hour after the open, delayed prices are in */
+const pricesInBy = 10 * 3600;
+
+/** The New York day a price must at least be from to be traded at: today's, or the last one before today's has prices. */
+export function latestSession(now: Date) {
+  const day = today(now);
+  return isTradingDay(day) && inZone(now.getTime() / 1000, newYork).time >= pricesInBy ? day : previousTradingDay(day);
+}
+
+/** The day an old price is from; null when it is from the latest session. */
+export function oldSince(data: StockData, now: Date): string | null {
+  const day = newYorkDay(data.at);
+  return day < latestSession(now) ? day : null;
+}
 
 export const dataFor = (market: Market, symbol: string): StockData | null => {
   const data = market.stocks.get(symbol);

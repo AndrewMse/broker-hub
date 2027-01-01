@@ -245,7 +245,7 @@ function WayForward({ problem, draft, flow, restart }: { problem: Problem; draft
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState('');
-  const again = ['noPrices', 'noEstimate', 'waitingForExpiry'].includes(problem.code);
+  const again = ['noPrices', 'oldPrice', 'noEstimate', 'waitingForExpiry'].includes(problem.code);
 
   async function retry() {
     setBusy(true);
@@ -295,7 +295,7 @@ function Review({ review, sending, flow, closing, restart }: {
   }, []);
 
   if (preview.problem) {
-    const refusal = !['noPrices', 'noEstimate', 'waitingForExpiry', 'split'].includes(preview.problem.code);
+    const refusal = !['noPrices', 'oldPrice', 'noEstimate', 'waitingForExpiry', 'split'].includes(preview.problem.code);
     return (
       <>
         <Result title={refusal ? 'This order would be refused' : 'Can’t be placed now'}>

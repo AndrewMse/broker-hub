@@ -14,6 +14,8 @@ export interface FakeStock {
   splits: { date: string; ratio: number }[];
   currency: string;
   type: 'stock' | 'etf' | 'other';
+  /** When the price is from; the desk's own time unless set */
+  at?: string;
 }
 
 export function fakePrices() {
@@ -23,6 +25,7 @@ export function fakePrices() {
     stocks,
     closes,
     down: false,
+    clock: () => new Date(),
     stock(symbol: string, price: number, more: Partial<FakeStock> = {}) {
       const defaults: Omit<FakeStock, 'price'> = { volatility: 0.3, splits: [], currency: 'USD', type: 'stock' };
       stocks.set(symbol, { ...defaults, ...stocks.get(symbol), ...more, price });
@@ -40,6 +43,7 @@ export function fakePrices() {
         const value = {
           listing: { code: symbol, name: symbol, exchange: 'Invented', timezone: 'America/New_York', currency: s.currency, type: s.type },
           price: s.price,
+          at: s.at ?? world.clock().toISOString(),
           volatility1y: s.volatility,
           splits: s.splits,
         } as StockFacts;
@@ -62,6 +66,7 @@ export function desk(start = '2026-03-02T15:00:00Z', db: ReturnType<typeof creat
   const world = fakePrices();
   world.stock('AAPL', 200);
   let clock = new Date(start);
+  world.clock = () => clock;
   const deps: Deps = { db, prices: world.prices, now: () => new Date(clock) };
   let next = 1;
 

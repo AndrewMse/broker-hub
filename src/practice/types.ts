@@ -54,7 +54,7 @@ export type RefusalCode =
   | 'oneDirection';
 
 /** Not a refusal: nothing is saved, and the same order can be sent again. */
-export type RetryCode = 'noPrices' | 'noEstimate' | 'priceMoved' | 'waitingForExpiry' | 'split';
+export type RetryCode = 'noPrices' | 'oldPrice' | 'noEstimate' | 'priceMoved' | 'waitingForExpiry' | 'split';
 
 export type Code = RefusalCode | RetryCode;
 

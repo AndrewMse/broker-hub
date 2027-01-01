@@ -9,12 +9,13 @@ import type { Close, CloseAnswer } from '../prices/parse.ts';
 import type { Prices } from '../prices/types.ts';
 import { checkState } from './check.ts';
 import { instrumentName, keyOf, today, validInstrument } from './instruments.ts';
-import { closeKey, dataFor, noMarket, priceOf, stockData, type Market } from './market.ts';
+import { closeKey, dataFor, noMarket, oldSince, priceOf, stockData, type Market } from './market.ts';
 import { historyCsv, trades, type Trade } from './replay.ts';
 import {
   checkWaiting,
   evaluate,
   isExpired,
+  oldPrice,
   problem,
   retryCodes,
   shapeProblem,
@@ -511,6 +512,9 @@ export function createPractice({ db, prices, now }: Deps) {
             return { ok: false, problem: problem('waitingForExpiry', `An ${symbol} option is still waiting for its closing price.`) };
           }
           const held = state.positions.filter((p) => p.instrument.symbol === symbol);
+          const data = dataFor(market, symbol);
+          const since = data && oldSince(data, at);
+          if (since) return { ok: false, problem: oldPrice(symbol, since, 'Nothing was closed') };
           const closing = held.map((p) => ({ ...p, price: priceOf(state, market, p.instrument, at) }));
           if (closing.some((p) => p.price === null)) {
             return { ok: false, problem: problem('noPrices', `The price of ${symbol} couldn’t be reached. Nothing was closed; try again.`) };

@@ -19,15 +19,18 @@ import {
   type Account,
   type Proposed,
 } from './book.ts';
-import { amountText, instrumentName, isWeekend, keyOf, moneyText, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
-import { dataFor, priceOf, sharePrice, type Market } from './market.ts';
+import { amountText, dayName, instrumentName, isWeekend, keyOf, moneyText, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
+import { dataFor, oldSince, priceOf, sharePrice, type Market } from './market.ts';
 import type { Code, OrderInput, PracticeState, Problem } from './types.ts';
 
 export const problem = (code: Code, message: string): Problem => ({ code, message });
 
-export const retryCodes: Code[] = ['noPrices', 'noEstimate', 'priceMoved', 'waitingForExpiry', 'split'];
+export const retryCodes: Code[] = ['noPrices', 'oldPrice', 'noEstimate', 'priceMoved', 'waitingForExpiry', 'split'];
 
 const noPrices = (name: string) => problem('noPrices', `The price of ${name} couldn’t be reached. Nothing was placed; try again.`);
+
+export const oldPrice = (symbol: string, day: string, nothing = 'Nothing was placed') =>
+  problem('oldPrice', `The last price of ${symbol} is from ${dayName(day)}, too old to trade on. ${nothing}; try again later.`);
 
 export const isExpired = (expiry: string, now: Date) => now.getTime() >= expiryMoment(expiry).getTime();
 
@@ -282,6 +285,8 @@ export function evaluate(state: PracticeState, market: Market, input: OrderInput
         : problem('noEstimate', `${i.symbol} hasn’t enough price history to estimate an option price.`),
     );
   }
+  const since = oldSince(data, now);
+  if (since) return stop(oldPrice(i.symbol, since));
   result.fillPrice = input.limit ?? withSlippage(result.price, input.side);
   result.amount = input.qty * result.fillPrice * multiplierOf(i);
   const order: Proposed = { instrument: i, side: input.side, qty: input.qty, price: round4(result.fillPrice) };
@@ -310,6 +315,8 @@ export function evaluate(state: PracticeState, market: Market, input: OrderInput
 export function checkWaiting(state: PracticeState, market: Market, id: string, price: number, now: Date): 'fill' | 'hold' | Problem {
   const order = state.orders.find((o) => o.id === id)!;
   const i = order.instrument;
+  const data = dataFor(market, i.symbol);
+  if (!data || oldSince(data, now)) return 'hold';
   const account = accountOf(state, id);
   const older = olderOnly(state, id);
   const shrinks = onlyShrinks(older, i, order.side, order.qty);

@@ -1,7 +1,7 @@
 /** Everything the practice screens show, from the saved account and the prices. Pure. */
 import { freeShares, held, totalsOf, waitingQty } from './book.ts';
 import { daysBetween, instrumentName, keyOf, multiplierOf, today } from './instruments.ts';
-import { closeKey, dataFor, priceOf, sharePrice, type Market } from './market.ts';
+import { closeKey, dataFor, oldSince, priceOf, sharePrice, type Market } from './market.ts';
 import { reopened, type Reopened } from './replay.ts';
 import { accountOf, isExpired, lossToday, valuesOf } from './rules.ts';
 import { closeInTerms, expiryOutcome, nextToSettle } from './state.ts';
@@ -80,8 +80,8 @@ export interface PracticeView {
   sold: SoldView[];
   /** Per stock held or with a sold option: shares held, and those free to sell or cover a call */
   shares: { symbol: string; held: number; free: number }[];
-  /** Orders waiting for their price, each with the price per share now */
-  waiting: (PracticeOrder & { price: number | null })[];
+  /** Orders waiting for their price, each with the price per share now, and its day when too old to fill at */
+  waiting: (PracticeOrder & { price: number | null; oldSince: string | null })[];
   /** Confirmed but never run: send again with the same id, or cancel */
   unfinished: PracticeOrder[];
   /** Rolls that stopped part way */
@@ -204,7 +204,12 @@ export function viewOf(state: PracticeState, market: Market, now: Date): Practic
       held: held(account, { kind: 'share', symbol }),
       free: freeShares(account, symbol),
     })),
-    waiting: state.orders.filter((o) => o.status === 'waiting').map((o) => ({ ...o, price: priceOf(state, market, o.instrument, now) })),
+    waiting: state.orders
+      .filter((o) => o.status === 'waiting')
+      .map((o) => {
+        const data = dataFor(market, o.instrument.symbol);
+        return { ...o, price: priceOf(state, market, o.instrument, now), oldSince: data && oldSince(data, now) };
+      }),
     unfinished: state.orders.filter((o) => o.status === 'pending'),
     rolls: state.rolls.map((r) => rollView(state, r)).filter((r) => r.step === 'notStarted' || r.step === 'boughtBack'),
     orders: state.orders,

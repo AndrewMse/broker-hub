@@ -100,6 +100,7 @@ export function Waiting({ view, actions }: Props) {
             <Text weight="semibold">{title}</Text>
             <Line label={o.side === 'buy' ? 'Buys at' : 'Sells at'} value={`${priceText(o.limit)} ${o.side === 'buy' ? 'or less' : 'or more'}`} />
             <Line label={o.instrument.kind === 'option' ? 'Price now (estimate)' : 'Price now'} value={priceText(o.price)} />
+            {o.oldSince && <Text variant="secondary">{`That price is from ${dataDate(o.oldSince)}, too old to fill at. The order waits for a newer one.`}</Text>}
             {blocked && <Text variant="secondary">{`Held until the expired ${o.instrument.symbol} option is settled.`}</Text>}
             <StockButton label="Cancel order" accessibilityLabel={`Cancel order: ${title}`} disabled={actions.busy} onPress={() => void actions.cancel(o)} />
           </Card>
