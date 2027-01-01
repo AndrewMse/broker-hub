@@ -1,6 +1,7 @@
 /** For tests only: invented prices, a clock that can be moved and a real SQLite in memory. */
 import assert from 'node:assert/strict';
 import { memoryDatabase } from '../book/memory-db.ts';
+import { isTradingDay, previousTradingDay } from '../logic/market-calendar.ts';
 import type { createDatabase } from '../lib/database.ts';
 import type { StockFacts } from '../prices/types.ts';
 import { createPractice, type Deps, type Outcome } from './engine.ts';
@@ -26,7 +27,7 @@ export function fakePrices() {
       const defaults: Omit<FakeStock, 'price'> = { volatility: 0.3, splits: [], currency: 'USD', type: 'stock' };
       stocks.set(symbol, { ...defaults, ...stocks.get(symbol), ...more, price });
     },
-    close(symbol: string, date: string, close: number, on = date) {
+    close(symbol: string, date: string, close: number, on = isTradingDay(date) ? date : previousTradingDay(date)) {
       closes.set(`${symbol} ${date}`, { date: on, close });
     },
     prices: null as unknown as Deps['prices'],

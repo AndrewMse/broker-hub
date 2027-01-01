@@ -1,7 +1,9 @@
 /** Changes to the saved account. Each function edits a fresh copy inside one transaction. Pure. */
+import { previousTradingDay, isTradingDay } from '../logic/market-calendar.ts';
 import { applyFill, fee, round4 } from './book.ts';
-import { amountText, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today } from './instruments.ts';
-import { closeKey, dataFor, termsFactor, type Market } from './market.ts';
+import { amountText, dayName, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today } from './instruments.ts';
+import type { Close } from '../prices/parse.ts';
+import { closeKey, dataFor, termsFactor, type Market, type StockData } from './market.ts';
 import { describeOrder, isExpired } from './rules.ts';
 import type { Fill, Instrument, Limits, NoticeCode, PracticeOrder, PracticeState, Problem, StockTerms } from './types.ts';
 
@@ -186,46 +188,70 @@ export function fillOrder(state: PracticeState, order: PracticeOrder, price: num
   if (order.reason && !state.notes.some((n) => n.key === key)) state.notes.push({ key, reason: order.reason, note: '' });
 }
 
-/** The close for the option's own day, or its proven last session. Null: still waiting. */
+/** The close for the option's own day, or of the session before when the market was shut. */
 export function usableClose(market: Market, symbol: string, expiry: string) {
   const found = market.closes.get(closeKey(symbol, expiry));
-  // A week covers the longest shutdown; anything older isn't that option's last session
-  if (!found || found.date > expiry || daysBetween(found.date, expiry) > 7 || !(found.close > 0)) return null;
-  return found;
+  const session = isTradingDay(expiry) ? expiry : previousTradingDay(expiry);
+  return found && found.date === session && found.close > 0 ? found : null;
+}
+
+/** A close from Yahoo in the state's terms: Yahoo divides old closes by later splits. */
+export const closeInTerms = (state: PracticeState, data: StockData, symbol: string, close: number, now: Date) =>
+  round4(close * termsFactor(state, data, symbol, now));
+
+/**
+ * What expiry does to a position at this share price. `price` is what is paid per share for an
+ * option settled in cash; 0 when it is assigned or ends worth nothing.
+ */
+export function expiryOutcome(state: PracticeState, i: Instrument & { kind: 'option' }, position: number, close: number) {
+  const short = position < 0;
+  const past = (i.right === 'call' ? close - i.strike : i.strike - close) >= 0.01 - 1e-9;
+  const heldShares = state.positions.find((p) => keyOf(p.instrument) === i.symbol)?.qty ?? 0;
+  const assigned = short && past && (i.right === 'put' || heldShares >= 100 * Math.abs(position) - 1e-9);
+  // Cash for what is past the strike: a held option, or a sold call without the shares behind it
+  const price = !assigned && (!short || past) ? round4(Math.max(0, i.right === 'call' ? close - i.strike : i.strike - close)) : 0;
+  return { assigned, price };
+}
+
+/** The expired option of each stock that is settled next. The others on that stock wait for it. */
+export function nextToSettle(state: PracticeState, now: Date) {
+  const next = new Map<string, Instrument & { kind: 'option' }>();
+  const expired = state.positions
+    .flatMap((p) => (p.instrument.kind === 'option' && isExpired(p.instrument.expiry, now) ? [p.instrument] : []))
+    .sort((a, b) => (a.expiry + keyOf(a) < b.expiry + keyOf(b) ? -1 : 1));
+  for (const i of expired) if (!next.has(i.symbol)) next.set(i.symbol, i);
+  return next;
 }
 
 /**
- * Settles one expired option at the close of its last session. False when the close isn't known
- * yet. Expiry skips the limits and the pause, and has no fee or slippage.
+ * Settles one expired option at the close of its last session, or at the one the owner chose by hand.
+ * False when the close isn't known yet. Expiry skips the limits and the pause, and has no fee or
+ * slippage.
  */
-export function settle(state: PracticeState, market: Market, key: string, now: Date): boolean {
+export function settle(state: PracticeState, market: Market, key: string, now: Date, byHand: Close | null = null): boolean {
   const position = state.positions.find((p) => keyOf(p.instrument) === key);
   if (!position || position.instrument.kind !== 'option') return true;
   const i = position.instrument;
   const data = dataFor(market, i.symbol);
-  const found = usableClose(market, i.symbol, i.expiry);
+  const found = byHand ?? usableClose(market, i.symbol, i.expiry);
   if (!data || !found) return false;
-  // Yahoo divides old closes by later splits: undo that to compare with the strike as it stands
-  const close = round4(found.close * termsFactor(state, data, i.symbol, now));
+  const close = closeInTerms(state, data, i.symbol, found.close, now);
   const qty = Math.abs(position.qty);
   const short = position.qty < 0;
-  const past = (i.right === 'call' ? close - i.strike : i.strike - close) >= 0.01 - 1e-9;
+  const { assigned, price } = expiryOutcome(state, i, position.qty, close);
   const shares: Instrument = { kind: 'share', symbol: i.symbol };
-  const heldShares = state.positions.find((p) => keyOf(p.instrument) === i.symbol)?.qty ?? 0;
-  const assigned = short && past && (i.right === 'put' || heldShares >= 100 * qty - 1e-9);
   const link = `${assigned ? 'assign' : 'expiry'}-${state.nextSeq}`;
   const base = { effectiveOn: i.expiry, orderId: null, link, source: assigned ? ('assignment' as const) : ('expiry' as const), fee: 0 };
   const name = instrumentName(i);
+  const how = byHand ? ` It was settled by hand at the close of ${dayName(byHand.date)}.` : '';
 
-  // Cash for what is past the strike: a held option, or a sold call without the shares behind it
-  const price = !assigned && (!short || past) ? round4(Math.max(0, i.right === 'call' ? close - i.strike : i.strike - close)) : 0;
   book(state, { ...base, instrument: i, side: short ? 'buy' : 'sell', qty, price }, now);
   if (assigned) {
     const side = i.right === 'put' ? 'buy' : 'sell';
     book(state, { ...base, instrument: shares, side, qty: 100 * qty, price: i.strike }, now);
-    notice(state, now, 'assigned', i.symbol, `${name} was assigned: you ${side === 'buy' ? 'bought' : 'sold'} ${quantityText(shares, 100 * qty)} at $${amountText(i.strike)}.`);
+    notice(state, now, 'assigned', i.symbol, `${name} was assigned: you ${side === 'buy' ? 'bought' : 'sold'} ${quantityText(shares, 100 * qty)} at $${amountText(i.strike)}.${how}`);
   } else {
-    notice(state, now, 'expired', i.symbol, price > 0 ? `${name} expired and was settled in cash at $${amountText(price)} a share.` : `${name} expired worth nothing.`);
+    notice(state, now, 'expired', i.symbol, `${price > 0 ? `${name} expired and was settled in cash at $${amountText(price)} a share.` : `${name} expired worth nothing.`}${how}`);
   }
   return true;
 }

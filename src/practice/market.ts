@@ -1,5 +1,6 @@
 /** What the prices said, and what it makes of the positions. Pure: fetched before, read here. */
 import { estimateOption } from '../logic/options.ts';
+import type { Close } from '../prices/parse.ts';
 import type { StockFacts } from '../prices/types.ts';
 import { today } from './instruments.ts';
 import { round4 } from './book.ts';
@@ -19,8 +20,12 @@ export interface Market {
   /** Missing or null: prices couldn't be reached. 'unknown': there is no such stock. */
   stocks: Map<string, StockData | 'unknown' | null>;
   /** The close for an expired option's day, by `closeKey`; absent: not known yet */
-  closes: Map<string, { date: string; close: number }>;
+  closes: Map<string, Close>;
+  /** Where that close isn't known: the last one before, to settle by hand. By `closeKey`. */
+  byHand: Map<string, Close>;
 }
+
+export const noMarket = (): Market => ({ stocks: new Map(), closes: new Map(), byHand: new Map() });
 
 export const closeKey = (symbol: string, expiry: string) => `${symbol} ${expiry}`;
 

@@ -75,8 +75,8 @@ export default function PracticePage() {
               </Card>
             ) : (
               <>
-                <Holdings positions={heldPositions(view)} />
-                <Sold sold={view.sold} />
+                <Holdings positions={heldPositions(view)} actions={actions} />
+                <Sold sold={view.sold} actions={actions} />
                 <Waiting view={view} actions={actions} />
                 <History history={view.history} />
               </>

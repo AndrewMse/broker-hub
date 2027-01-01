@@ -15,6 +15,7 @@ import {
   reopenedFigures,
   resultFraction,
   rollHref,
+  settleText,
   unpriced,
 } from './present.ts';
 
@@ -34,6 +35,7 @@ const position = (more: Partial<PositionView>): PositionView => ({
   sharesMissing: 0,
   waitingForClose: false,
   frozen: false,
+  byHand: null,
   reopened: null,
   ...more,
 });
@@ -103,4 +105,18 @@ test('empty, and what can be practised', () => {
 test('an order reads as on the order page', () => {
   assert.equal(orderTitle({ instrument: put, side: 'buy', qty: 2, closeOnly: true }, 'AAPL put'), 'Buy back 2 contracts of AAPL put');
   assert.equal(orderTitle({ instrument: { kind: 'share', symbol: 'AAPL' }, side: 'sell', qty: 1, closeOnly: false }, 'AAPL'), 'Sell 1 share of AAPL');
+});
+
+test('settling by hand says what will happen', () => {
+  const sold = (byHand: { assigned: boolean; price: number }, qty = -1, instrument: PositionView['instrument'] = put) =>
+    settleText(position({ instrument, name: 'AAPL put', qty, byHand: { date: '2027-01-14', close: 170, ...byHand } }), '14 Jan');
+  assert.equal(
+    sold({ assigned: true, price: 0 }),
+    '1 contract of AAPL put will be settled as if AAPL had closed at $170.00, its close on 14 Jan. You buy 100 AAPL shares at $182.50 each, $18,250.00 in all. There is no fee. This can’t be undone.',
+  );
+  assert.match(sold({ assigned: true, price: 0 }, -2, { ...put, right: 'call' }), /You sell 200 AAPL shares at \$182\.50 each/);
+  assert.match(sold({ assigned: false, price: 12.5 }, 1), /You are paid \$1,250\.00, \$12\.50 a share/);
+  assert.match(sold({ assigned: false, price: 12.5 }), /You pay \$1,250\.00/);
+  assert.match(sold({ assigned: false, price: 0 }, 1), /you lose what you paid/);
+  assert.match(sold({ assigned: false, price: 0 }), /keep what you were paid/);
 });

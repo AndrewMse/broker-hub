@@ -1,7 +1,8 @@
 /** What the page's own buttons change. Nothing here runs by itself: each needs a tap. */
 import { useRef, useState } from 'react';
-import { instrumentName, practice, type PracticeOrder, type Preview } from '@/practice';
-import { asInput, closeFrozenText, orderHref, orderTitle, type FrozenStock } from './present';
+import { dataDate } from '@/lib/format';
+import { instrumentName, practice, type PositionView, type PracticeOrder, type Preview } from '@/practice';
+import { asInput, closeFrozenText, orderHref, orderTitle, settleText, type FrozenStock } from './present';
 import { go } from './ui';
 import { dollars, priceText } from './words';
 
@@ -92,13 +93,34 @@ export function useActions() {
       ],
     });
 
+  const askSettle = (position: PositionView) => {
+    const shown = position.byHand;
+    if (!shown) return;
+    setDialog({
+      title: 'Settle this option by hand?',
+      message: settleText(position, dataDate(shown.date)),
+      cancelLabel: 'Not now',
+      choices: [
+        {
+          label: 'Settle it',
+          tone: 'danger',
+          onPress: () =>
+            void run(async () => {
+              const result = await practice.settleByHand(position.key, shown);
+              return result.ok ? null : done('Nothing was settled', result.problem.message);
+            }),
+        },
+      ],
+    });
+  };
+
   const dismiss = (id: string) =>
     run(async () => {
       await practice.dismissNotice(id);
       return null;
     });
 
-  return { dialog, busy, close: () => setDialog(null), cancel, retry, askCloseFrozen, dismiss };
+  return { dialog, busy, close: () => setDialog(null), cancel, retry, askCloseFrozen, askSettle, dismiss };
 }
 
 export type Actions = ReturnType<typeof useActions>;

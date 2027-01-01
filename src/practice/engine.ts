@@ -5,10 +5,11 @@
  */
 import type { createDatabase, Reader, Tx } from '../lib/database.ts';
 import { createQueue } from '../lib/queue.ts';
+import type { Close, CloseAnswer } from '../prices/parse.ts';
 import type { Prices } from '../prices/types.ts';
 import { checkState } from './check.ts';
 import { instrumentName, keyOf, today, validInstrument } from './instruments.ts';
-import { closeKey, priceOf, stockData, type Market } from './market.ts';
+import { closeKey, dataFor, noMarket, priceOf, stockData, type Market } from './market.ts';
 import { historyCsv, trades, type Trade } from './replay.ts';
 import {
   checkWaiting,
@@ -25,9 +26,12 @@ import {
   book,
   cancelExpired,
   cancelOrder,
+  closeInTerms,
   emptyState,
+  expiryOutcome,
   fillOrder,
   isLive,
+  nextToSettle,
   notice,
   settle,
   startingCashRange,
@@ -36,7 +40,7 @@ import {
   tidy,
 } from './state.ts';
 import type { Instrument, Limits, OrderInput, PracticeOrder, PracticeState, Problem, RollStep } from './types.ts';
-import { closable, rollStep, viewOf, type PracticeView } from './view.ts';
+import { closable, rollStep, viewOf, type ByHand, type PracticeView } from './view.ts';
 
 export interface Outcome {
   /** `notPlaced`: nothing was saved; the same id can be sent again */
@@ -149,7 +153,7 @@ export function createPractice({ db, prices, now }: Deps) {
       ...state.orders.filter(isLive).map((o) => o.instrument.symbol),
       ...extra.map((i) => i.symbol),
     ]);
-    const market: Market = { stocks: new Map(), closes: new Map() };
+    const market = noMarket();
     const expired = state.positions.flatMap((p) =>
       p.instrument.kind === 'option' && isExpired(p.instrument.expiry, at) ? [p.instrument] : [],
     );
@@ -159,8 +163,9 @@ export function createPractice({ db, prices, now }: Deps) {
         market.stocks.set(symbol, facts?.ok ? stockData(facts.value) : facts?.problem === 'notFound' ? 'unknown' : null);
       }),
       ...expired.map(async ({ symbol, expiry }) => {
-        const close = await prices.closeOn(symbol, expiry).catch(() => null);
+        const close: CloseAnswer | null = await prices.closeOn(symbol, expiry).catch(() => null);
         if (close?.ok) market.closes.set(closeKey(symbol, expiry), close.value);
+        else if (close && 'byHand' in close) market.byHand.set(closeKey(symbol, expiry), close.byHand as Close);
       }),
     ]);
     return market;
@@ -232,9 +237,9 @@ export function createPractice({ db, prices, now }: Deps) {
     if (!extra.length && !state.positions.length && !state.orders.some((o) => o.status === 'waiting')) {
       await change((s) => {
         cancelExpired(s, now(), null);
-        recordTotal(s, { stocks: new Map(), closes: new Map() });
+        recordTotal(s, noMarket());
       });
-      return { state, market: { stocks: new Map(), closes: new Map() } as Market, split: new Set<string>() };
+      return { state, market: noMarket(), split: new Set<string>() };
     }
     const market = await gather(state, extra);
     const split = await settleAndFill(market, null);
@@ -462,6 +467,37 @@ export function createPractice({ db, prices, now }: Deps) {
     catchUp: () =>
       inTurn(async () => {
         await catchUpNow();
+      }),
+
+    /**
+     * The owner's way out when an expiry's own close never arrives: settles it at the last close
+     * before, but only at the figures that were shown and confirmed.
+     */
+    settleByHand: (key: string, shown: ByHand) =>
+      inTurn(async (): Promise<Done> => {
+        const { market } = await catchUpNow();
+        const no = (code: 'noPrices' | 'priceMoved' | 'waitingForExpiry', message: string): Done => ({ ok: false, problem: problem(code, message) });
+        const done = await change((state): Done => {
+          const at = now();
+          const position = state.positions.find((p) => keyOf(p.instrument) === key);
+          const i = position?.instrument;
+          if (!position || i?.kind !== 'option' || nextToSettle(state, at).get(i.symbol) !== i) {
+            return no('waitingForExpiry', 'This option is no longer waiting. Look at what you hold.');
+          }
+          const found: Close | undefined = market.byHand.get(closeKey(i.symbol, i.expiry));
+          const data = dataFor(market, i.symbol);
+          if (!found || !data) return no('noPrices', 'The last close couldn’t be checked. Nothing was settled; try again.');
+          const close = closeInTerms(state, data, i.symbol, found.close, at);
+          const outcome = expiryOutcome(state, i, position.qty, close);
+          if (found.date !== shown.date || close !== shown.close || outcome.assigned !== shown.assigned || outcome.price !== shown.price) {
+            return no('priceMoved', 'The figures have changed. Nothing was settled; look again and confirm.');
+          }
+          settle(state, market, key, at, found);
+          return { ok: true };
+        });
+        // What waited for it can move on
+        if (done.ok) await catchUpNow();
+        return done;
       }),
 
     /** The way out of a split that couldn't be applied: sells everything of that stock at the latest price. */

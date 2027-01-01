@@ -177,26 +177,91 @@ const chart = (days: Record<string, number>) => ({
   },
 });
 
-test('a holiday expiry settles at the last session, once a later one proves the market was shut', async () => {
+/** A practice account reading closes from Yahoo's own answer shape, through the real reader. */
+function realCloses(d: ReturnType<typeof desk>, days: () => Record<string, number>) {
+  const real = createPrices({
+    fetch: async () => ({ status: 200, json: async () => chart(days()) }),
+    now: () => d.now().getTime(),
+  });
+  return createPractice({ ...d.deps, prices: { facts: d.world.prices.facts, closeOn: real.closeOn } });
+}
+
+test('a holiday expiry settles at the session before, the market being shut by rule', async () => {
   const d = desk('2026-03-25T15:00:00Z');
   await d.limitsOff();
   // Good Friday, 3 April 2026
   await d.filled(put(190, '2026-04-03'), 'sell', 1);
-  let days: Record<string, number> = { '2026-04-01': 195, '2026-04-02': 180 };
-  const real = createPrices({
-    fetch: async () => ({ status: 200, json: async () => chart(days) }),
-    now: () => d.now().getTime(),
-  });
-  const practice = createPractice({ ...d.deps, prices: { facts: d.world.prices.facts, closeOn: real.closeOn } });
+  const practice = realCloses(d, () => ({ '2026-04-01': 195, '2026-04-02': 180 }));
   d.at('2026-04-03T21:00:00Z');
-  await practice.catchUp();
-  assert.equal((await practice.state()).positions.length, 1);
-  days = { ...days, '2026-04-06': 300 };
-  d.at('2026-04-06T21:00:00Z');
   await practice.catchUp();
   const state = await practice.state();
   assert.equal(state.fills.at(-1)!.price, 190);
   assert.equal(state.fills.at(-1)!.effectiveOn, '2026-04-03');
+});
+
+test('a missing price on an ordinary Friday is not settled from Thursday', async () => {
+  const d = desk();
+  await d.filled(put(100), 'sell', 1);
+  let days: Record<string, number> = { '2026-03-19': 120, '2026-03-23': 90 };
+  // A new reader each time: answers are kept for five minutes
+  d.at(after);
+  await realCloses(d, () => days).catchUp();
+  assert.equal((await d.state()).positions.length, 1);
+  days = { ...days, '2026-03-20': 90 };
+  d.at('2026-03-24T15:00:00Z');
+  await realCloses(d, () => days).catchUp();
+  const state = await d.state();
+  assert.deepEqual([state.positions[0].instrument.kind, state.fills.at(-1)!.source], ['share', 'assignment']);
+});
+
+test('after two later sessions an option can be settled by hand, once, and only as shown', async () => {
+  const d = desk();
+  await d.filled(put(190), 'sell', 1);
+  const cash = (await d.state()).cash;
+  const practice = realCloses(d, () => ({ '2026-03-19': 170, '2026-03-23': 200, '2026-03-24': 200 }));
+  d.at('2026-03-24T21:00:00Z');
+  await practice.catchUp();
+  const view = await practice.view();
+  const [waiting] = view.positions;
+  assert.deepEqual(waiting.byHand, { date: '2026-03-19', close: 170, assigned: true, price: 0 });
+  assert.equal((await d.state()).positions[0].instrument.kind, 'option');
+
+  const other = await practice.settleByHand(waiting.key, { ...waiting.byHand!, close: 171 });
+  assert.equal(other.ok, false);
+  assert.equal((await d.state()).fills.length, 1);
+
+  const results = await Promise.all([practice.settleByHand(waiting.key, waiting.byHand!), practice.settleByHand(waiting.key, waiting.byHand!)]);
+  assert.deepEqual(results.map((r) => r.ok), [true, false]);
+  const state = await d.state();
+  assert.equal(state.cash, cash - 19_000);
+  assert.deepEqual(state.positions.map((p) => [p.instrument.kind, p.qty]), [['share', 100]]);
+  assert.deepEqual(state.fills.slice(1).map((f) => [f.source, f.effectiveOn]), [['assignment', '2026-03-20'], ['assignment', '2026-03-20']]);
+  assert.match(state.notices.at(-1)!.message, /settled by hand.*19 Mar 2026/);
+});
+
+test('one later session offers nothing to settle by hand', async () => {
+  const d = desk();
+  await d.filled(put(190), 'sell', 1);
+  const practice = realCloses(d, () => ({ '2026-03-19': 170, '2026-03-23': 200 }));
+  d.at(after);
+  await practice.catchUp();
+  const [waiting] = (await practice.view()).positions;
+  assert.equal(waiting.byHand, null);
+  assert.equal((await practice.settleByHand(waiting.key, { date: '2026-03-19', close: 170, assigned: true, price: 0 })).ok, false);
+});
+
+test('by hand, the earlier expiry on a stock is offered first, and a held option is paid in cash', async () => {
+  const d = desk();
+  await d.filled(put(210), 'buy', 1);
+  await d.filled(put(150, '2026-03-27'), 'sell', 1);
+  const cash = (await d.state()).cash;
+  const practice = realCloses(d, () => ({ '2026-03-19': 190, '2026-03-30': 190, '2026-03-31': 190 }));
+  d.at('2026-03-31T21:00:00Z');
+  await practice.catchUp();
+  const view = await practice.view();
+  assert.deepEqual(view.positions.map((p) => p.byHand && [p.byHand.price, p.byHand.assigned]), [[20, false], null]);
+  assert.deepEqual(await practice.settleByHand(view.positions[0].key, view.positions[0].byHand!), { ok: true });
+  assert.equal((await d.state()).cash, cash + 2000);
 });
 
 test('a close from long before the expiry is not believed', async () => {

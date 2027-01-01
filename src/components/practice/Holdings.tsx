@@ -4,6 +4,7 @@ import { Text } from '@/components/Text';
 import { dataDate, number } from '@/lib/format';
 import type { PositionView, SoldView } from '@/practice';
 import { color, space } from '@/theme/tokens';
+import type { Actions } from './actions';
 import { orderHref, reopenedFigures, rollHref } from './present';
 import { Buttons, Card, go, Line, Title, Warn } from './ui';
 import { dollars, priceText, signed, toneOf } from './words';
@@ -28,15 +29,32 @@ function Reopened({ position }: { position: PositionView }) {
 const amount = (n: number, unit: string) => `${number(Math.abs(n), 4)} ${unit}${Math.abs(n) === 1 ? '' : 's'}`;
 
 /** Why a position can't be traded now, if it can't. */
-function Held({ position }: { position: PositionView }) {
+function Held({ position, actions }: { position: PositionView; actions: Actions }) {
+  if (position.waitingForClose) {
+    const h = position.byHand;
+    return (
+      <>
+        <Warn title="Expired">
+          {h
+            ? 'Its closing price never arrived, though the market has traded since. You can settle it yourself at the last close before expiry.'
+            : 'Waiting for the closing price, then it is settled. How it ended isn’t known yet.'}
+        </Warn>
+        {h && (
+          <>
+            <Line label={`Last close before expiry, ${dataDate(h.date)}`} value={priceText(h.close)} />
+            <StockButton label="Settle by hand" accessibilityLabel={`Settle by hand: ${position.name}`} disabled={actions.busy} onPress={() => actions.askSettle(position)} />
+          </>
+        )}
+      </>
+    );
+  }
   if (position.frozen) return <Warn title="Frozen after a split">Close it at the last price, at the top of this page.</Warn>;
-  if (position.waitingForClose) return <Warn title="Expired">Waiting for the closing price, then it is settled. How it ended isn’t known yet.</Warn>;
   return null;
 }
 
 const tradable = (p: PositionView) => !p.frozen && !p.waitingForClose;
 
-export function Holdings({ positions }: { positions: PositionView[] }) {
+export function Holdings({ positions, actions }: { positions: PositionView[]; actions: Actions }) {
   if (!positions.length) return null;
   return (
     <View style={{ gap: space.m }}>
@@ -57,7 +75,7 @@ export function Holdings({ positions }: { positions: PositionView[] }) {
                 <Reopened position={p} />
               </>
             )}
-            <Held position={p} />
+            <Held position={p} actions={actions} />
             {tradable(p) && (
               <Buttons>
                 {!option && <StockButton label="Buy or sell" accessibilityLabel={`Buy or sell ${p.name}`} onPress={() => go(orderHref(p.instrument))} />}
@@ -80,7 +98,7 @@ function strikeText(s: SoldView) {
   return s.pastStrike ? 'Yes' : 'No';
 }
 
-export function Sold({ sold }: { sold: SoldView[] }) {
+export function Sold({ sold, actions }: { sold: SoldView[]; actions: Actions }) {
   if (!sold.length) return null;
   return (
     <View style={{ gap: space.m }}>
@@ -105,7 +123,7 @@ export function Sold({ sold }: { sold: SoldView[] }) {
             </Warn>
           )}
           {!s.waitingForClose && <Reopened position={s} />}
-          <Held position={s} />
+          <Held position={s} actions={actions} />
           {tradable(s) && (
             <Buttons>
               <StockButton label="Buy back" accessibilityLabel={`Buy back ${s.name}`} onPress={() => go(orderHref(s.instrument, { close: true }))} />

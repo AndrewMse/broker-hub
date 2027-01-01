@@ -106,6 +106,7 @@ export function frozenStocks(v: Pick<PracticeView, 'positions'>): FrozenStock[] 
   return [...by].map(([symbol, positions]) => ({ symbol, positions }));
 }
 
+const moneyText = (n: number) => `$${n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
 const plural = (n: number, word: string) => `${Number(n.toFixed(4))} ${word}${n === 1 ? '' : 's'}`;
 
 /** What closing a frozen stock will do, for the confirmation. */
@@ -115,6 +116,26 @@ export function closeFrozenText({ symbol, positions }: FrozenStock) {
     return `${p.qty > 0 ? 'Sells' : 'Buys back'} ${what}.`;
   });
   return `${parts.join(' ')} Each is closed at the latest price, with no fee. Waiting orders on ${symbol} are cancelled. This can’t be undone.`;
+}
+
+/** What settling an expired option by hand will do, for the confirmation. `day` is the close's, ready to show. */
+export function settleText(p: Pick<PositionView, 'name' | 'qty' | 'instrument' | 'byHand'>, day: string) {
+  const i = p.instrument;
+  const h = p.byHand;
+  if (!h || i.kind !== 'option') return '';
+  const count = Math.abs(p.qty);
+  const shares = 100 * count;
+  const many = plural(shares, `${i.symbol} share`);
+  const then = h.assigned
+    ? i.right === 'put'
+      ? `You buy ${many} at ${moneyText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
+      : `You sell ${many} at ${moneyText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
+    : h.price > 0
+      ? `You ${p.qty > 0 ? 'are paid' : 'pay'} ${moneyText(h.price * shares)}, ${moneyText(h.price)} a share.`
+      : p.qty > 0
+        ? 'It ends worth nothing and you lose what you paid.'
+        : 'It ends and you keep what you were paid.';
+  return `${plural(count, 'contract')} of ${p.name} will be settled as if ${i.symbol} had closed at ${moneyText(h.close)}, its close on ${day}. ${then} There is no fee. This can’t be undone.`;
 }
 
 /** Practice trading has US shares and funds priced in dollars. */
