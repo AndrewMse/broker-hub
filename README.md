@@ -49,7 +49,9 @@ The market list, the calendar, the trade preview and income still work only with
 Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania. **XTB isn't included**, in the tax or in CASS, and the screens say so.
 
 - Results are worked out from your trades and dividends, in lei at the year's average rate. You can type in a rate, old losses, other income, and any dividend the broker didn't report.
-- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known. Only the dates a report or file really holds count as covered.
+- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known. Only the dates a report or file really holds count as covered. A file counts only while the trades it brought are still saved.
+- If a file and the connection list a trade that might be the same one, the app asks you: same trade, or two.
+- An old loss is carried forward only when every year in between is covered in full, or when you type in what was left.
 - Anything the app can't work out is listed as left out, never counted as 0.
 - Rates and CASS steps are in a table by year in `src/tax/rules.ts`. They come from news articles and not from the law itself, and a year missing from the table shows as not known yet.
 

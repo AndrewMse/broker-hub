@@ -1,4 +1,4 @@
-import type { BrokerId, RealTaxYear, TaxGap, TaxInputs, TaxKind } from '../../api/types.ts';
+import type { BrokerId, DividendPair, RealTaxYear, TaxGap, TaxInputs, TaxKind, TradePair } from '../../api/types.ts';
 import type { BookData } from '../../book/types.ts';
 import { dayIn } from '../../tax/dates.ts';
 
@@ -59,6 +59,19 @@ export function holdingName(id: string, held: { id: string; name: string }[]) {
 
 const sales = (count: number) => (count === 1 ? '1 sale' : `${count} sales`);
 
+const figure = (value: number) => value.toLocaleString('en-GB', { maximumFractionDigits: 5 });
+
+/** One side of a flagged pair, as its source lists it. */
+export function entryLine(row: TradePair['rows'][number], currency: string) {
+  const time = row.at.slice(11, 16);
+  const result = row.realized === null ? ', result unknown' : row.realized ? `, result ${figure(row.realized)} ${currency}` : '';
+  const when = `${longDate(row.at.slice(0, 10))}${time ? ` at ${time}` : ''}`;
+  return `${row.from === 'statement' ? 'Statement' : 'Connection'}: ${row.qty > 0 ? 'bought' : 'sold'} ${figure(Math.abs(row.qty))} at ${figure(row.price)} ${currency}, ${when}${result}.`;
+}
+
+export const dividendLine = (pair: DividendPair) =>
+  `${figure(pair.gross)} ${pair.currency} on ${longDate(pair.on)}, listed as ${pair.names[0] || 'no name'} in your statement and ${pair.names[1] || 'no name'} in your connection.`;
+
 export function describeGap(gap: TaxGap): string {
   switch (gap.code) {
     case 'xtbNotIncluded':
@@ -100,12 +113,20 @@ export function describeGap(gap: TaxGap): string {
       return 'The US kept more than 10% of a dividend. Only 10% counts. Your broker can correct this.';
     case 'carriedUnchecked':
       return `The app couldn’t check whether earlier losses were already used in ${gap.years.join(', ')}.`;
-    case 'tradesToCheck': {
-      const days = [...new Set(gap.items.map((i) => longDate(i.on)))];
-      return `Your statement and your connection list trades differently on ${days.slice(0, 3).join(', ')}${days.length > 3 ? ` and ${days.length - 3} more days` : ''}. They may be counted twice or left out. Check them with your broker.`;
+    case 'tradesToCheck':
+      return `${gap.items.length === 1 ? 'Two entries may be the same trade' : `${gap.items.length} sets of entries may each be one trade`} listed twice. Say which below. Until you do, the figures could be wrong.`;
+    case 'dividendsToCheck':
+      return `${gap.items.length === 1 ? 'Two entries may be the same dividend' : `${gap.items.length} pairs of entries may each be one dividend`}. ${gap.items.length === 1 ? 'It is' : 'Each is'} counted once until you say.`;
+    case 'carriedUnknown': {
+      const last = Math.max(...gap.years);
+      const missing = gap.uncovered
+        ? `the app doesn’t have the whole sales history of ${gap.uncovered.join(', ')}`
+        : `a sale in ${gap.years.join(', ')} has no result, country or exchange rate, or may be listed twice`;
+      const settle = gap.uncovered
+        ? `Add the statement for ${gap.uncovered.length === 1 ? 'that year' : 'those years'}, or enter what was left of the loss after ${last}.`
+        : `Settle or fill in what’s missing, or enter what was left of the loss after ${last}.`;
+      return `What’s left of your earlier losses in ${gap.countries.map(countryName).join(', ')} isn’t known, because ${missing}. The tax is worked out without them, so it could be lower. ${settle}`;
     }
-    case 'carriedUnknown':
-      return `What’s left of your earlier losses in ${gap.countries.map(countryName).join(', ')} isn’t known, because a sale in ${gap.years.join(', ')} has no result, country or exchange rate. The tax is worked out without them, so it could be lower. Fill in what’s missing, or enter what was left of the loss after that year.`;
     case 'cassDividends':
       return `It isn’t settled whether CASS counts dividends before or after foreign tax. The figures count them before. After, CASS would be ${lei(gap.contribution)}.`;
     case 'lateFundSale':
@@ -139,7 +160,7 @@ export function splitGaps(year: KnownYear) {
 export function taxStatus(year: KnownYear): 'estimate' | 'atLeast' | 'check' | 'unknown' {
   if (year.cass.certainty === 'unknown') return 'unknown';
   const codes = new Set(splitGaps(year).toCheck.map((gap) => gap.code));
-  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck'] as const;
+  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck', 'dividendsToCheck'] as const;
   if (either.some((code) => codes.has(code))) return 'check';
   return codes.has('etoroNoDividends') || year.leftOut.length ? 'atLeast' : 'estimate';
 }

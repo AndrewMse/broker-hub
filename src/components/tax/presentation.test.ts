@@ -7,7 +7,7 @@ import { computeYear, type YearData } from '../../tax/year.ts';
 import { readAmount, readCountry, readCurrency, readYear } from './entry.ts';
 import {
   availableYears, byHand, cassHeadline, declarationText, hasForeignFigures, holdingName, romanianYear, shownCountries,
-  splitGaps, taxHeadline, taxStatus, type KnownYear,
+  splitGaps, taxHeadline, taxStatus, dividendLine, entryLine, type KnownYear,
 } from './presentation.ts';
 
 const known = (more: Partial<YearData> = {}): KnownYear => {
@@ -123,4 +123,10 @@ test('what isn’t settled is said in the list', () => {
   const text = declarationText(year);
   assert.match(text, /isn’t settled which should/);
   assert.match(text, /average rate. It isn’t settled/);
+});
+
+test('each side of a flagged pair reads plainly', () => {
+  assert.equal(entryLine({ from: 'statement', at: '2026-03-02T10:00:05', qty: -10, price: 200, realized: 1199 }, 'USD'), 'Statement: sold 10 at 200 USD, 2 March 2026 at 10:00, result 1,199 USD.');
+  assert.equal(entryLine({ from: 'connection', at: '2026-03-02', qty: 5, price: 80, realized: null }, 'USD'), 'Connection: bought 5 at 80 USD, 2 March 2026, result unknown.');
+  assert.equal(dividendLine({ key: 'k', holding: 'ibkr:csv-AAA', on: '2026-05-01', currency: 'USD', gross: 7, names: ['AAA', 'BBB'] }), '7 USD on 1 May 2026, listed as AAA in your statement and BBB in your connection.');
 });

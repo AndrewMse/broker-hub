@@ -17,6 +17,11 @@ const nullable = (check: Check): Check => (v) => v === null || check(v);
 const whole: Check = (v) => Number.isInteger(v) && (v as number) >= 0;
 const text: Check = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
 
+/** Whatever the fields in `more`, which older records don't have, each one present or not */
+const withSome = (fields: Record<string, Check>, more: Record<string, Check>): Check => (v) =>
+  record(v) && shape({ ...fields, ...Object.fromEntries(Object.entries(more).filter(([k]) => Object.hasOwn(v, k))) })(v);
+const long: Check = (v) => typeof v === 'string' && v.length > 0 && v.length <= 100_000;
+
 /** Rows of a list, no two with the same key. */
 const rows = <T>(check: Check, key: (row: T) => string): Check => (v) =>
   Array.isArray(v) && v.length <= 10_000 && v.every(check) && new Set((v as T[]).map(key)).size === v.length;
@@ -44,14 +49,17 @@ const checks: { [K in keyof TaxInputs]: Check } = {
   ),
   statements: rows<TaxInputs['statements'][number]>(
     // `unreadable` only when there were any, so what was saved before still passes
-    (v) => {
-      const span = { from: day, to: day, trades: whole };
-      return shape(span)(v) || (shape({ ...span, unreadable: whole })(v) && (v as { unreadable: number }).unreadable > 0);
-    },
+    withSome(
+      { from: day, to: day, trades: whole },
+      { unreadable: (v) => whole(v) && (v as number) > 0, ids: (v) => Array.isArray(v) && v.length <= 100_000 && v.every(text) },
+    ),
     (s) => `${s.from}:${s.to}`,
   ),
+  answers: rows<NonNullable<TaxInputs['answers']>[number]>(shape({ key: long, same: (v) => typeof v === 'boolean' }), (a) => a.key),
 };
 
 export function checkInputs(value: unknown): value is TaxInputs {
-  return record(value) && Object.keys(value).length === Object.keys(checks).length && Object.entries(checks).every(([key, check]) => check(value[key]));
+  // There are no answers until the first one
+  const { answers, ...needed } = checks;
+  return record(value) && withSome(needed, { answers: answers! })(value);
 }
