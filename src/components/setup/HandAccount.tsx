@@ -1,18 +1,21 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NotAvailableError } from '@/api/errors';
+import { useDataMode } from '@/api/mode';
 import { useBookAccounts } from '@/api/queries';
 import type { BrokerId } from '@/api/types';
 import { book } from '@/book/current';
+import { findSplits } from '@/book/split-actions';
 import type { BookAccount, BookHolding } from '@/book/types';
 import { brokerInfo } from '@/brokers/info';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { Button } from '@/components/Button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { FormPill } from '@/components/Pill';
+import { SplitQuestionCard } from '@/components/SplitQuestionCard';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { dataDate, money, number, optionLabel, price as formatPrice } from '@/lib/format';
@@ -73,11 +76,21 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
   const { fontScale } = useWindowDimensions();
   const stacked = fontScale >= 1.35;
   const queryClient = useQueryClient();
+  const mode = useDataMode();
   const broker = brokerInfo[brokerId];
   const existing = initialAccount;
 
   const [holdings, setHoldings] = useState<BookHolding[]>(() => initialAccount?.holdings ?? []);
   const [cash, setCash] = useState<{ currency: string; amount: number }[]>(() => initialAccount?.cash ?? []);
+  const [dismissedSplits, setDismissedSplits] = useState<Record<string, boolean>>({});
+
+  const splitsQuery = useQuery({
+    queryKey: [mode, 'pendingSplits', brokerId, holdings.map((h) => `${h.id}:${h.qty}`).join(',')],
+    queryFn: async () => (await findSplits()).filter((s) => s.broker === brokerId),
+    enabled: Boolean(initialAccount && initialAccount.source === 'typed'),
+  });
+  const activeSplits = (splitsQuery.data ?? []).filter((s) => !dismissedSplits[`${s.holding}:${s.date}`]);
+  const awaitingSplitAnswer = activeSplits.length > 0;
 
   // Holding editor state
   const [editorDraft, setEditorDraft] = useState<HoldingDraft | null>(() =>
@@ -278,7 +291,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
               </Text>
               <Text variant="small" tone="inkMuted">
                 {broker.taxedHere
-                  ? 'Local broker · Withholds 3% or 6% Romanian tax itself'
+                  ? 'Local broker · Tax is withheld at the broker'
                   : 'Foreign broker · Typed in by hand'}
               </Text>
             </View>
@@ -290,7 +303,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
               </Text>
               <Pressable
                 accessibilityRole="button"
-                disabled={saving}
+                disabled={saving || awaitingSplitAnswer}
                 onPress={() => persist(holdings, cash, `Marked ${broker.shortName} up to date today.`)}
                 style={({ pressed }) => ({
                   minHeight: 44,
@@ -300,7 +313,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
                   borderWidth: 1,
                   borderColor: color.line,
                   justifyContent: 'center',
-                  opacity: saving ? 0.45 : pressed ? 0.75 : 1,
+                  opacity: saving || awaitingSplitAnswer ? 0.45 : pressed ? 0.75 : 1,
                 })}
               >
                 <Text variant="small" weight="semibold" tone="accent">
@@ -310,6 +323,38 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
             </View>
           )}
         </View>
+
+        {activeSplits.length > 0 && (
+          <View style={{ gap: space.m }}>
+            <Text variant="secondary" weight="semibold">
+              Confirm stock splits before editing
+            </Text>
+            {activeSplits.map((pending) => {
+              const oldId = pending.holding;
+              const match = holdings.find((h) => h.id === oldId);
+              return (
+                <SplitQuestionCard
+                  key={`${pending.broker}:${pending.holding}:${pending.date}`}
+                  pending={pending}
+                  holding={match}
+                  onApplied={async () => {
+                    const refreshed = (await book.accounts()).find((a) => a.broker === brokerId);
+                    if (refreshed) {
+                      setHoldings(refreshed.holdings);
+                      setCash(refreshed.cash);
+                      if (editorDraft && editorDraft.id === oldId) {
+                        const updated = refreshed.holdings.find((h) => h.id.startsWith(oldId.replace(/~\d{4}-\d{2}-\d{2}$/, '')));
+                        if (updated) setEditorDraft(draftFromHolding(updated));
+                      }
+                    }
+                    await queryClient.invalidateQueries();
+                  }}
+                  onDismiss={() => setDismissedSplits((prev) => ({ ...prev, [`${pending.holding}:${pending.date}`]: true }))}
+                />
+              );
+            })}
+          </View>
+        )}
 
         {savedBanner && (
           <View style={{ backgroundColor: '#DDF4F4', borderRadius: radius.row, padding: 12 }}>
@@ -334,7 +379,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
                 <Text variant="title" accessibilityRole="header">
                   Holdings ({holdings.length})
                 </Text>
-                {!editorDraft && (
+                {!editorDraft && !awaitingSplitAnswer && (
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => {
@@ -380,7 +425,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
                   key={h.id}
                   holding={h}
                   stacked={stacked}
-                  disabled={saving}
+                  disabled={saving || awaitingSplitAnswer}
                   onEdit={() => {
                     setSaveError(null);
                     setEditingExistingHolding(true);
@@ -390,7 +435,7 @@ function HandAccountScreen({ brokerId, initialAccount }: { brokerId: BrokerId; i
                 />
               ))}
 
-              {editorDraft && (
+              {editorDraft && !awaitingSplitAnswer && (
                 <HoldingEditor
                   key={editorDraft.id + (editingExistingHolding ? ':edit' : ':new')}
                   broker={brokerId}

@@ -70,11 +70,34 @@ export default function Brokers() {
   const addedIds = new Set<BrokerId>(realList.map((a) => a.broker.id));
   const addableBrokers = allBrokerIds.filter((id) => !addedIds.has(id)).map((id) => brokerInfo[id]);
 
+  const connectionReadyFor = (id: BrokerId): boolean => {
+    if (!isConnectable(id)) return false;
+    const status = id === 'ibkr' ? ibkrStatus.data : etoroStatus.data;
+    return status ? status.connected : true;
+  };
+
   const problemFor = (id: BrokerId): ConnectProblem | null => {
-    if (!isConnectable(id)) return null;
+    if (!isConnectable(id) || !connectionReadyFor(id)) return null;
     if (id in localProblems) return localProblems[id] ?? null;
     return (id === 'ibkr' ? ibkrStatus.data?.problem : etoroStatus.data?.problem) ?? null;
   };
+
+  async function convertRestoredToTyped(id: Connected) {
+    if (actionLocks.current[id]) return;
+    actionLocks.current[id] = true;
+    try {
+      const current = (await book.accounts()).find((a) => a.broker === id);
+      if (current) {
+        await book.save({ ...current, source: 'typed' });
+        await accounts.refetch();
+      }
+      router.push({ pathname: '/account/[broker]', params: { broker: id } });
+    } catch {
+      setNotice('Couldn’t open that account for editing right now.');
+    } finally {
+      actionLocks.current[id] = false;
+    }
+  }
 
   async function handleUpdate(id: Connected) {
     if (actionLocks.current[id]) return;
@@ -107,7 +130,7 @@ export default function Brokers() {
     try {
       if (mode === 'real') {
         for (const a of realList) {
-          if (a.source === 'connected' && isConnectable(a.broker.id)) {
+          if (a.source === 'connected' && isConnectable(a.broker.id) && connectionReadyFor(a.broker.id)) {
             await handleUpdate(a.broker.id);
           }
         }
@@ -215,8 +238,10 @@ export default function Brokers() {
             stacked={stacked}
             now={now}
             updating={updating}
+            connectionReadyFor={connectionReadyFor}
             problemFor={problemFor}
             onUpdate={handleUpdate}
+            onConvertRestoredToTyped={convertRestoredToTyped}
             onDisconnect={setDisconnectTarget}
             onRemoveTyped={setRemoveTypedTarget}
           />
@@ -229,8 +254,10 @@ export default function Brokers() {
             stacked={stacked}
             now={now}
             updating={updating}
+            connectionReadyFor={connectionReadyFor}
             problemFor={problemFor}
             onUpdate={handleUpdate}
+            onConvertRestoredToTyped={convertRestoredToTyped}
             onDisconnect={setDisconnectTarget}
             onRemoveTyped={setRemoveTypedTarget}
           />
@@ -307,8 +334,10 @@ function BrokerGroupSection({
   stacked,
   now,
   updating,
+  connectionReadyFor,
   problemFor,
   onUpdate,
+  onConvertRestoredToTyped,
   onDisconnect,
   onRemoveTyped,
 }: {
@@ -319,8 +348,10 @@ function BrokerGroupSection({
   stacked: boolean;
   now: Date;
   updating: Record<string, boolean>;
+  connectionReadyFor: (id: BrokerId) => boolean;
   problemFor: (id: BrokerId) => ConnectProblem | null;
   onUpdate: (id: Connected) => void;
+  onConvertRestoredToTyped: (id: Connected) => void;
   onDisconnect: (broker: Broker) => void;
   onRemoveTyped: (broker: Broker) => void;
 }) {
@@ -372,8 +403,10 @@ function BrokerGroupSection({
               stacked={stacked}
               now={now}
               isUpdating={Boolean(updating[a.broker.id])}
+              connectionReady={connectionReadyFor(a.broker.id)}
               problem={problemFor(a.broker.id)}
               onUpdate={onUpdate}
+              onConvertRestoredToTyped={onConvertRestoredToTyped}
               onDisconnect={onDisconnect}
               onRemoveTyped={onRemoveTyped}
             />
@@ -390,8 +423,10 @@ function BrokerAccountCard({
   stacked,
   now,
   isUpdating,
+  connectionReady,
   problem,
   onUpdate,
+  onConvertRestoredToTyped,
   onDisconnect,
   onRemoveTyped,
 }: {
@@ -400,8 +435,10 @@ function BrokerAccountCard({
   stacked: boolean;
   now: Date;
   isUpdating: boolean;
+  connectionReady: boolean;
   problem: ConnectProblem | null;
   onUpdate: (id: Connected) => void;
+  onConvertRestoredToTyped: (id: Connected) => void;
   onDisconnect: (broker: Broker) => void;
   onRemoveTyped: (broker: Broker) => void;
 }) {
@@ -409,12 +446,15 @@ function BrokerAccountCard({
   const stale = isBrokerDataStale(a, now);
   const ageDays = calendarDaysOld(a.asOf, now);
   const connectable = isConnectable(brokerId);
-  const problemInfo = connectable && problem ? describeConnectProblem(brokerId, problem) : null;
+  const restoredNeedsKey = a.source === 'connected' && connectable && !connectionReady;
+  const problemInfo = connectable && !restoredNeedsKey && problem ? describeConnectProblem(brokerId, problem) : null;
 
   const sourceLine =
     a.source === 'sample'
       ? `Sample · ${dataDate(a.asOf)}`
-      : `${a.source === 'typed' ? 'Typed in' : 'Connected'} · Data from ${dataDate(a.asOf)}`;
+      : restoredNeedsKey
+        ? `Restored copy · Data from ${dataDate(a.asOf)}`
+        : `${a.source === 'typed' ? 'Typed in' : 'Connected'} · Data from ${dataDate(a.asOf)}`;
 
   const openSetup = () => {
     if (a.broker.id === 'ibkr') router.push('/connect/ibkr');
@@ -442,11 +482,25 @@ function BrokerAccountCard({
           <Text variant="body" weight="semibold">
             {a.broker.name}
           </Text>
-          <Text variant="small" tone={a.source === 'sample' ? 'inkMuted' : stale ? flagPalette.warn.fg : 'gain'}>
+          <Text
+            variant="small"
+            tone={a.source === 'sample' ? 'inkMuted' : restoredNeedsKey || stale ? flagPalette.warn.fg : 'gain'}
+          >
             {sourceLine}
           </Text>
         </View>
       </View>
+
+      {restoredNeedsKey && (
+        <View style={{ backgroundColor: flagPalette.warn.bg, borderRadius: radius.control, padding: 14, gap: 6 }}>
+          <Text variant="secondary" weight="semibold" tone={flagPalette.warn.fg}>
+            Connect again to update
+          </Text>
+          <Text variant="small" weight="regular" tone={flagPalette.warn.fg}>
+            Backup copies leave out keys for safety, so this phone doesn’t have a saved key for {a.broker.name} yet.
+          </Text>
+        </View>
+      )}
 
       {stale && (
         <View style={{ backgroundColor: flagPalette.warn.bg, borderRadius: radius.control, padding: 12, gap: 2 }}>
@@ -521,17 +575,25 @@ function BrokerAccountCard({
         <StatBox label="Cash" value={moneyOrUnknown(a.cash, a.currency, { decimals: 0 })} />
       </View>
 
-      {a.source === 'connected' && connectable && (
+      {a.source === 'connected' && connectable && restoredNeedsKey && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          <ActionChip label="Connect again" primary onPress={openSetup} />
+          <ActionChip label="Edit by hand" onPress={() => onConvertRestoredToTyped(brokerId)} />
+          <ActionChip label="Remove" danger onPress={() => onRemoveTyped(a.broker)} />
+        </View>
+      )}
+
+      {a.source === 'connected' && connectable && !restoredNeedsKey && (
         <View style={{ gap: 10 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
             <ActionChip
               label={isUpdating ? 'Updating…' : 'Update'}
               primary
               disabled={isUpdating}
-              onPress={() => onUpdate(a.broker.id as Connected)}
+              onPress={() => onUpdate(brokerId)}
             />
             <ActionChip
-              label={a.broker.id === 'ibkr' ? 'New token' : 'New key'}
+              label={brokerId === 'ibkr' ? 'New token' : 'New key'}
               onPress={openSetup}
               disabled={isUpdating}
             />

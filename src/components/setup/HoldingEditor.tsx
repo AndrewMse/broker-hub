@@ -771,15 +771,9 @@ export function HoldingEditor({
           <Text variant="secondary" weight="semibold">
             {draft.lots.length > 1 ? `Purchases (${draft.lots.length})` : 'Purchase details'}
           </Text>
-          {broker === 'xtb' ? (
-            <Text variant="small" weight="regular" tone="inkMuted">
-              Purchase date is required at XTB because holding at least 365 days decides the 3% or 6% tax.
-            </Text>
-          ) : (
-            <Text variant="small" weight="regular" tone="inkMuted">
-              Add one purchase, or add each purchase separately if you bought on several dates.
-            </Text>
-          )}
+          <Text variant="small" weight="regular" tone="inkMuted">
+            Add one purchase, or add each purchase separately if you bought on several dates.
+          </Text>
         </View>
 
         {draft.lots.map((lot, index) => {
@@ -884,7 +878,7 @@ export function HoldingEditor({
               <View style={{ gap: 6 }}>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <Text variant="secondary" weight="medium">
-                    {broker === 'xtb' ? 'Purchase date (required)' : 'Purchase date (optional)'}
+                    Purchase date (optional)
                   </Text>
                   <Pressable
                     accessibilityRole="button"

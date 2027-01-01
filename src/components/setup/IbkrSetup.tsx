@@ -1,12 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { NotAvailableError } from '@/api/errors';
 import { connections } from '@/book/current';
 import { brokerInfo } from '@/brokers/info';
 import type { Credentials } from '@/brokers/types';
-import { Icon } from '@/components/Icon';
 import { Text } from '@/components/Text';
 import {
   canTestCredentials,
@@ -15,49 +14,25 @@ import {
   sameCredentials,
   type ProblemGuidance,
 } from '@/logic/connect-problems';
-import { color, radius } from '@/theme/tokens';
+import { color, flagPalette, radius } from '@/theme/tokens';
 import { SecretField, SetupScaffold } from './SetupParts';
 
-const requiredSections: { name: string; detail: string; fields: string }[] = [
+const requiredSections: { name: string; detail: string }[] = [
   {
     name: 'Open Positions',
-    detail: 'Set Level of detail to Lot',
-    fields: 'Symbol, ISIN, Asset Class, Quantity, Multiplier, Mark Price, Position Value, Cost Basis Money, Open Price, Open Date Time, Currency, FX Rate to Base',
+    detail: 'Set Level of detail to Lot, tick All fields, and make sure the “Level of detail” field itself is ticked',
   },
   {
     name: 'Cash Report',
-    detail: 'Cash per currency',
-    fields: 'Currency, Starting Cash, Ending Cash, Dividends, Withholding Tax, Deposits, Withdrawals',
+    detail: 'Per currency (not Base Currency Summary only), with All fields ticked',
   },
   {
     name: 'Trades',
-    detail: 'Tick Executions and Closed Lots',
-    fields: 'Symbol, ISIN, Asset Class, Buy/Sell, Open/Close Indicator, Quantity, Trade Price, Trade Date, Open Date Time, Proceeds, Cost Basis, Realized PNL, IB Commission, Taxes, Currency, FX Rate to Base, Strike, Expiry, Put/Call, Multiplier',
+    detail: 'Tick Executions, with All fields ticked',
   },
   {
     name: 'Cash Transactions',
-    detail: 'Tick the dividend and withholding types',
-    fields: 'Type, Amount, Date/Time, Symbol, ISIN, Currency, FX Rate to Base',
-  },
-  {
-    name: 'Open Dividend Accruals',
-    detail: 'Dividends announced and not yet paid',
-    fields: 'Symbol, ISIN, Ex Date, Pay Date, Quantity, Gross Rate, Gross Amount, Tax, Net Amount',
-  },
-  {
-    name: 'Financial Instrument Information',
-    detail: 'ISINs and option terms',
-    fields: 'Symbol, ISIN, Conid, Listing Exchange, Asset Class, Multiplier, Strike, Expiry, Type, Underlying Symbol',
-  },
-  {
-    name: 'Account Information',
-    detail: 'Tick Currency only — leave out your name and address',
-    fields: 'Currency',
-  },
-  {
-    name: 'Currency Conversion Rate',
-    detail: 'Exchange rates on report dates',
-    fields: 'Date/Time, From Currency, To Currency, Rate',
+    detail: 'Tick All fields (covers dividends and withholding tax)',
   },
 ];
 
@@ -66,11 +41,10 @@ export function IbkrSetup() {
   const queryClient = useQueryClient();
   const [queryNumber, setQueryNumber] = useState('');
   const [token, setToken] = useState('');
-  const [showFields, setShowFields] = useState(false);
   const [tested, setTested] = useState<Credentials | null>(null);
   const [busyAction, setBusyAction] = useState<'testing' | 'connecting' | null>(null);
   const [problem, setProblem] = useState<ProblemGuidance | null>(null);
-  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [saveFailedMessage, setSaveFailedMessage] = useState<string | null>(null);
   const busyLock = useRef(false);
 
   const clearAll = useCallback(() => {
@@ -78,7 +52,7 @@ export function IbkrSetup() {
     setToken('');
     setTested(null);
     setProblem(null);
-    setUnavailable(null);
+    setSaveFailedMessage(null);
   }, []);
 
   // Clear keys and state whenever leaving this screen; never read or keep navigation parameters
@@ -99,7 +73,7 @@ export function IbkrSetup() {
     busyLock.current = true;
     setBusyAction('testing');
     setProblem(null);
-    setUnavailable(null);
+    setSaveFailedMessage(null);
     const snapshot = normalizeCredentials(current);
     try {
       const outcome = await connections.open(snapshot).test();
@@ -111,10 +85,10 @@ export function IbkrSetup() {
       }
     } catch (err) {
       setTested(null);
-      setUnavailable(
+      setSaveFailedMessage(
         err instanceof NotAvailableError
           ? err.message
-          : 'Couldn’t test the connection right now. Please try again.',
+          : 'Couldn’t test the connection right now. What you typed is still here — please try again.',
       );
     } finally {
       setBusyAction(null);
@@ -127,7 +101,7 @@ export function IbkrSetup() {
     busyLock.current = true;
     setBusyAction('connecting');
     setProblem(null);
-    setUnavailable(null);
+    setSaveFailedMessage(null);
     const snapshot = normalizeCredentials(current);
     try {
       const outcome = await connections.connect(snapshot);
@@ -140,10 +114,11 @@ export function IbkrSetup() {
       }
       setProblem(describeConnectProblem('ibkr', outcome.problem));
     } catch (err) {
-      setUnavailable(
+      // Keep what was typed (and its passed test) in memory until the owner leaves
+      setSaveFailedMessage(
         err instanceof NotAvailableError
           ? err.message
-          : 'Couldn’t save the connection right now. Nothing was changed.',
+          : 'This phone couldn’t save your account right now. What you typed is still here — check free storage and device lock, then tap Connect again.',
       );
     } finally {
       setBusyAction(null);
@@ -153,11 +128,11 @@ export function IbkrSetup() {
 
   const steps = [
     <Text key="1" variant="secondary">
-      Sign in to Interactive Brokers Client Portal, open{' '}
+      In Interactive Brokers Client Portal, open{' '}
       <Text variant="secondary" weight="semibold">
         Performance & Reports {'>'} Flex Queries
-      </Text>
-      , and create a new{' '}
+      </Text>{' '}
+      and create one{' '}
       <Text variant="secondary" weight="semibold">
         Activity
       </Text>{' '}
@@ -165,7 +140,11 @@ export function IbkrSetup() {
     </Text>,
     <View key="2" style={{ gap: 8 }}>
       <Text variant="secondary">
-        Tick these eight sections (selecting all fields in each is the safest choice, except Account Information where you only tick Currency):
+        Include these four sections with{' '}
+        <Text variant="secondary" weight="semibold">
+          all fields
+        </Text>{' '}
+        ticked in each (Financial Instrument Information is optional for full names and ISINs; leave out Account Information so your name and address aren’t included):
       </Text>
       <View style={{ backgroundColor: color.sunken, borderRadius: radius.control, padding: 12, gap: 8 }}>
         {requiredSections.map((s) => (
@@ -181,11 +160,27 @@ export function IbkrSetup() {
       </View>
     </View>,
     <Text key="3" variant="secondary">
-      Save the Activity Flex Query and note its{' '}
+      Set{' '}
+      <Text variant="secondary" weight="semibold">
+        Period
+      </Text>{' '}
+      to{' '}
+      <Text variant="secondary" weight="semibold">
+        Last 365 Calendar Days
+      </Text>
+      , and set{' '}
+      <Text variant="secondary" weight="semibold">
+        Date Format
+      </Text>{' '}
+      to{' '}
+      <Text variant="secondary" weight="semibold">
+        yyyyMMdd
+      </Text>{' '}
+      (dates with slashes such as MM/dd/yyyy or dd/MM/yyyy are refused). Save the query and copy its{' '}
       <Text variant="secondary" weight="semibold">
         Query ID
-      </Text>{' '}
-      (query number).
+      </Text>
+      .
     </Text>,
     <Text key="4" variant="secondary">
       Open{' '}
@@ -207,7 +202,7 @@ export function IbkrSetup() {
       <Text variant="secondary" weight="semibold">
         “Should Expire After”
       </Text>
-      , choose the longest time it offers (otherwise a token lasts only 6 hours). Leave{' '}
+      , choose the longest time it can last (otherwise a token expires after 6 hours). Leave{' '}
       <Text variant="secondary" weight="semibold">
         “Valid For IP Address”
       </Text>{' '}
@@ -216,41 +211,22 @@ export function IbkrSetup() {
   ];
 
   const extraGuide = (
-    <View style={{ borderTopWidth: 1, borderTopColor: color.line, paddingTop: 10, gap: 10 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: showFields }}
-        onPress={() => setShowFields((v) => !v)}
-        style={({ pressed }) => ({
-          minHeight: 44,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          opacity: pressed ? 0.7 : 1,
-        })}
-      >
-        <Text variant="secondary" weight="medium" tone="accent">
-          {showFields ? 'Hide field list per section' : 'Show exact fields for each section'}
-        </Text>
-        <View style={{ transform: [{ rotate: showFields ? '180deg' : '0deg' }] }}>
-          <Icon name="chevron-down" size={18} tint={color.accent} />
-        </View>
-      </Pressable>
-      {showFields && (
-        <View style={{ gap: 10 }}>
-          {requiredSections.map((s) => (
-            <View key={s.name} style={{ gap: 2 }}>
-              <Text variant="small" weight="semibold">
-                {s.name}
-              </Text>
-              <Text variant="small" weight="regular" tone="inkMuted">
-                {s.fields}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
+    <View
+      style={{
+        backgroundColor: flagPalette.info.bg,
+        borderRadius: radius.control,
+        padding: 12,
+        gap: 4,
+      }}
+    >
+      <Text variant="small" weight="semibold" tone={flagPalette.info.fg}>
+        If the app says the report is incomplete, check:
+      </Text>
+      <Text variant="small" weight="regular" tone={flagPalette.info.fg}>
+        1. Open Positions is set to Lot and has the “Level of detail” field ticked.{'\n'}
+        2. Cash Report includes per-currency rows (not Base Summary alone), Trades includes Executions, and Cash Transactions is ticked, with all fields in each.{'\n'}
+        3. Period is “Last 365 Calendar Days” and Date Format is “yyyyMMdd” without slashes.
+      </Text>
     </View>
   );
 
@@ -264,7 +240,7 @@ export function IbkrSetup() {
       isTested={isTested}
       busyAction={busyAction}
       problem={problem}
-      unavailableMessage={unavailable}
+      unavailableMessage={saveFailedMessage}
       onTest={handleTest}
       onConnect={handleConnect}
       onTypeInstead={() => {
@@ -280,7 +256,7 @@ export function IbkrSetup() {
             onChangeText={(text) => {
               setQueryNumber(text);
               setProblem(null);
-              setUnavailable(null);
+              setSaveFailedMessage(null);
             }}
             placeholder="Query ID"
             masked
@@ -293,7 +269,7 @@ export function IbkrSetup() {
             onChangeText={(text) => {
               setToken(text);
               setProblem(null);
-              setUnavailable(null);
+              setSaveFailedMessage(null);
             }}
             placeholder="Paste token"
             masked

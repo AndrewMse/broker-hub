@@ -84,7 +84,7 @@ export function describeConnectProblem(broker: Connected, problem: ConnectProble
         ? {
             title: 'The report from Interactive Brokers was incomplete, so nothing was changed.',
             nextStep:
-              'Check that your Activity Flex Query includes Open Positions (set to Lot), Cash Report and the other required sections, then try again.',
+              'Check your Activity Flex Query: tick Open Positions (Level of detail: Lot, with the "Level of detail" field ticked), Cash Report per currency, Trades (Executions) and Cash Transactions with all fields in each, Period "Last 365 Calendar Days", and Date format "yyyyMMdd" (dates with slashes are refused).',
             needsSetup: true,
           }
         : {

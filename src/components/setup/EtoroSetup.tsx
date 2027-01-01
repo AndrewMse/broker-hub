@@ -96,10 +96,11 @@ export function EtoroSetup() {
       }
       setProblem(describeConnectProblem('etoro', outcome.problem));
     } catch (err) {
+      // Keep what was typed (and its passed test) in memory until the owner leaves
       setUnavailable(
         err instanceof NotAvailableError
           ? err.message
-          : 'Couldn’t save the connection right now. Nothing was changed.',
+          : 'This phone couldn’t save your account right now. What you typed is still here — check free storage and device lock, then tap Connect again.',
       );
     } finally {
       setBusyAction(null);

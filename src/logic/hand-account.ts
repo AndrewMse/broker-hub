@@ -31,17 +31,11 @@ export function validateCurrencyCode(raw: string): { ok: true; code: string } | 
 
 export function validatePurchaseDate(
   raw: string,
-  broker: BrokerId,
+  _broker: BrokerId,
   today: string,
 ): { ok: true; date: string | null } | { ok: false; message: string } {
   const text = raw.trim();
   if (!text) {
-    if (broker === 'xtb') {
-      return {
-        ok: false,
-        message: 'Enter the purchase date — at XTB, holding 365 days decides the 3% or 6% tax.',
-      };
-    }
     return { ok: true, date: null };
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
@@ -185,13 +179,15 @@ export function validateHoldingDraft(
   const qty = builtLots.reduce((s, l) => s + l.qty, 0);
   const form: BookHolding['form'] = draft.exposureKind === 'cfd' ? 'cfd' : realFormFor(draft);
 
+  const isin = draft.isin?.trim() || null;
+
   return {
     ok: true,
     holding: {
       id: draft.id,
       broker,
       code: code || null,
-      isin: draft.isin,
+      isin,
       name: name || code,
       form,
       qty,
@@ -211,20 +207,29 @@ export function draftFromHolding(h: BookHolding): HoldingDraft {
   const listingType: Listing['type'] = h.form === 'etf' ? 'etf' : h.form === 'crypto' ? 'crypto' : 'stock';
   const lots: LotDraft[] =
     h.lots.length > 0
-      ? h.lots.map((l, index) => ({
-          id: `${h.id}-lot-${index}`,
-          shares: String(Math.abs(l.qty)),
-          price: String(l.price),
-          boughtOn: l.boughtOn ?? '',
-        }))
+      ? h.lots.map((l, index) => {
+          const shares = String(Math.abs(l.qty));
+          const price = String(l.price);
+          return {
+            id: `${h.id}-lot-${index}`,
+            shares,
+            sharesConfirmed: { forText: shares, value: Math.abs(l.qty) },
+            price,
+            priceConfirmed: { forText: price, value: l.price },
+            boughtOn: l.boughtOn ?? '',
+          };
+        })
       : [
           {
             id: `${h.id}-lot-0`,
             shares: String(Math.abs(h.qty)),
+            sharesConfirmed: { forText: String(Math.abs(h.qty)), value: Math.abs(h.qty) },
             price: '',
             boughtOn: '',
           },
         ];
+
+  const moneyInText = h.moneyIn !== null ? String(h.moneyIn) : '';
 
   return {
     id: h.id,
@@ -237,7 +242,8 @@ export function draftFromHolding(h: BookHolding): HoldingDraft {
     realForm,
     exposureKind: isCfd ? 'cfd' : 'real',
     direction: isCfd && isShort ? 'short' : 'long',
-    moneyIn: h.moneyIn !== null ? String(h.moneyIn) : '',
+    moneyIn: moneyInText,
+    moneyInConfirmed: h.moneyIn !== null ? { forText: moneyInText, value: h.moneyIn } : null,
     lots,
     stated: h.stated,
   };

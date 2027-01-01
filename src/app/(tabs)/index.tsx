@@ -5,9 +5,10 @@ import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NotAvailableError } from '@/api/errors';
 import { useDataMode } from '@/api/mode';
-import { useHistory, usePortfolio, useTaxYear } from '@/api/queries';
+import { useBookAccounts, useHistory, usePortfolio, useTaxYear } from '@/api/queries';
 import { ranges, type Broker, type BrokerId, type Currency, type Range } from '@/api/types';
 import { book, connections } from '@/book/current';
+import { findSplits } from '@/book/split-actions';
 import type { Connected, ConnectProblem } from '@/brokers/types';
 import { BarFieldChart } from '@/components/BarFieldChart';
 import { BrokerDisc } from '@/components/BrokerDisc';
@@ -18,6 +19,7 @@ import { FormPill } from '@/components/Pill';
 import { PositionGroupRow } from '@/components/PositionGroupRow';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SplitBar } from '@/components/SplitBar';
+import { SplitQuestionCard } from '@/components/SplitQuestionCard';
 import { LoadError, Loading } from '@/components/States';
 import { SwitchTabs } from '@/components/SwitchTabs';
 import { Text } from '@/components/Text';
@@ -41,14 +43,22 @@ export default function Overview() {
   const [showLeftOut, setShowLeftOut] = useState(false);
   const [refreshingBrokers, setRefreshingBrokers] = useState(false);
   const [refreshFailures, setRefreshFailures] = useState<{ broker: Connected; problem: ConnectProblem }[]>([]);
+  const [dismissedSplits, setDismissedSplits] = useState<Record<string, boolean>>({});
   const refreshLock = useRef(false);
 
   const portfolio = usePortfolio();
   const history = useHistory('portfolio', range);
   const tax = useTaxYear(2026);
+  const bookAccounts = useBookAccounts();
   const savedTotals = useQuery({
     queryKey: [mode, 'savedDayTotals'],
     queryFn: async () => (await book.everything()).totals,
+    enabled: mode === 'real',
+  });
+  const accountsStamp = (bookAccounts.data ?? []).map((a) => `${a.broker}:${a.asOf}:${a.holdings.length}`).join('|');
+  const pendingSplits = useQuery({
+    queryKey: [mode, 'pendingSplits', accountsStamp],
+    queryFn: findSplits,
     enabled: mode === 'real',
   });
 
@@ -57,15 +67,24 @@ export default function Overview() {
   const brokers = useMemo(() => new Map<BrokerId, Broker>(p?.byBroker.map((s) => [s.broker.id, s.broker]) ?? []), [p]);
 
   const seriesPoints = history.data?.v.length ?? 0;
-  const hasTwoSavedDays =
-    mode === 'sample' ? seriesPoints >= 2 : seriesPoints >= 2 || ((savedTotals.data?.length ?? 0) >= 2 && !history.isError);
-  const waitingForTomorrow =
-    mode === 'real' &&
-    ((history.data !== undefined && history.data.v.length < 2) ||
-      (savedTotals.data !== undefined && savedTotals.data.length < 2));
-
-  const change = hasTwoSavedDays && history.data && history.data.v[0] ? history.data.v[history.data.v.length - 1] / history.data.v[0] - 1 : null;
-  const changedDays = useMemo(() => (savedTotals.data ?? []).filter((d) => d.changed), [savedTotals.data]);
+  const savedDaysForCurrency = useMemo(
+    () => (savedTotals.data ?? []).filter((d) => !p || d.currency === p.currency).length,
+    [savedTotals.data, p],
+  );
+  const rawChange =
+    seriesPoints >= 2 && history.data && history.data.v[0] > 0
+      ? history.data.v[seriesPoints - 1] / history.data.v[0] - 1
+      : null;
+  const change = rawChange !== null && Number.isFinite(rawChange) ? rawChange : null;
+  const changedDays = useMemo(
+    () => (savedTotals.data ?? []).filter((d) => d.changed && (!p || d.currency === p.currency)),
+    [savedTotals.data, p],
+  );
+  const visibleSplits = (pendingSplits.data ?? []).filter((s) => !dismissedSplits[`${s.broker}:${s.holding}:${s.date}`]);
+  const holdingsById = useMemo(
+    () => new Map((bookAccounts.data ?? []).flatMap((a) => a.holdings.map((h) => [`${a.broker}:${h.id}`, h] as const))),
+    [bookAccounts.data],
+  );
 
   async function onPullRefresh() {
     if (refreshLock.current) return;
@@ -75,14 +94,11 @@ export default function Overview() {
       const failures: { broker: Connected; problem: ConnectProblem }[] = [];
       if (mode === 'real') {
         for (const id of connectedIds) {
-          const hasConnectedAccount = p?.byBroker.some((s) => s.broker.id === id && s.source === 'connected') ?? false;
-          let isConnected = hasConnectedAccount;
-          if (!isConnected) {
-            try {
-              isConnected = (await connections.status(id)).connected;
-            } catch {
-              isConnected = false;
-            }
+          let isConnected = false;
+          try {
+            isConnected = (await connections.status(id)).connected;
+          } catch {
+            isConnected = false;
           }
           if (!isConnected) continue;
           try {
@@ -97,7 +113,13 @@ export default function Overview() {
       }
       setRefreshFailures(failures);
       await queryClient.invalidateQueries({ queryKey: [mode, 'connection'] });
-      await Promise.all([portfolio.refetch(), history.refetch(), tax.refetch(), mode === 'real' ? savedTotals.refetch() : Promise.resolve()]);
+      await Promise.all([
+        portfolio.refetch(),
+        history.refetch(),
+        tax.refetch(),
+        mode === 'real' ? savedTotals.refetch() : Promise.resolve(),
+        mode === 'real' ? pendingSplits.refetch() : Promise.resolve(),
+      ]);
     } finally {
       setRefreshingBrokers(false);
       refreshLock.current = false;
@@ -232,6 +254,24 @@ export default function Overview() {
             )}
           </View>
 
+          {visibleSplits.length > 0 && (
+            <View style={{ gap: space.m }}>
+              {visibleSplits.map((pending) => (
+                <SplitQuestionCard
+                  key={`${pending.broker}:${pending.holding}:${pending.date}`}
+                  pending={pending}
+                  holding={holdingsById.get(`${pending.broker}:${pending.holding}`)}
+                  onApplied={async () => {
+                    await queryClient.invalidateQueries();
+                  }}
+                  onDismiss={() =>
+                    setDismissedSplits((prev) => ({ ...prev, [`${pending.broker}:${pending.holding}:${pending.date}`]: true }))
+                  }
+                />
+              ))}
+            </View>
+          )}
+
           {refreshFailures.length > 0 && (
             <View
               style={{
@@ -274,7 +314,11 @@ export default function Overview() {
             </View>
           )}
 
-          {waitingForTomorrow ? (
+          {history.error instanceof NotAvailableError ? (
+            <Text variant="secondary" tone="inkMuted">
+              The chart isn’t available with your real data yet.
+            </Text>
+          ) : mode === 'real' && savedTotals.data !== undefined && savedDaysForCurrency < 2 ? (
             <View
               style={{
                 backgroundColor: color.surface,
@@ -292,10 +336,45 @@ export default function Overview() {
                 One portfolio total is saved on each day you open the app. Once a second day is saved, your chart appears here.
               </Text>
             </View>
-          ) : history.error instanceof NotAvailableError ? (
-            <Text variant="secondary" tone="inkMuted">
-              The chart isn’t available with your real data yet.
-            </Text>
+          ) : history.isPending ? (
+            <Loading />
+          ) : !history.data || seriesPoints < 2 ? (
+            mode === 'real' && savedDaysForCurrency >= 2 ? (
+              <View style={{ gap: space.m }}>
+                <SwitchTabs compact options={ranges} value={range} onChange={setRange} accessibilityLabel="Chart time range" />
+                <View
+                  style={{
+                    backgroundColor: color.surface,
+                    borderRadius: radius.panel,
+                    borderWidth: 1,
+                    borderColor: color.line,
+                    padding: 16,
+                  }}
+                >
+                  <Text variant="secondary" tone="inkMuted">
+                    Fewer than two saved days fall inside {range}. Pick a wider range such as 1M or 1Y to view your chart.
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <View
+                style={{
+                  backgroundColor: color.surface,
+                  borderRadius: radius.panel,
+                  borderWidth: 1,
+                  borderColor: color.line,
+                  padding: 16,
+                  gap: 4,
+                }}
+              >
+                <Text variant="body" weight="semibold">
+                  The chart starts tomorrow
+                </Text>
+                <Text variant="secondary" tone="inkMuted">
+                  One portfolio total is saved on each day you open the app. Once a second day is saved, your chart appears here.
+                </Text>
+              </View>
+            )
           ) : (
             <View style={{ gap: space.l }}>
               <SwitchTabs compact options={ranges} value={range} onChange={setRange} accessibilityLabel="Chart time range" />
