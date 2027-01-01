@@ -339,8 +339,11 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   /* ---------- What is missing ---------- */
 
   const covered = coverage(data);
-  // Only what can touch this year: a day in it, or a thing sold in it
-  const unsure = tradesToCheck(data.trades).filter((u) => u.on.startsWith(String(data.year)) || mine.some((r) => r.holding === u.holding));
+  // Only what can touch this year: a day in it, or an earlier one that an average price is built on
+  const unsure = tradesToCheck(data.trades).filter((u) => {
+    const year = Number(u.on.slice(0, 4));
+    return year === data.year || (year < data.year && mine.some((r) => r.holding === u.holding && r.basis === 'average'));
+  });
   const missingHistory = covered.some((c) => c.status === 'part' || c.status === 'none');
   const doubtful = new Set(unsure.map((u) => u.holding));
   const doubtfulIn = new Set(mine.filter((r) => doubtful.has(r.holding) && r.kind !== 'crypto').map((r) => r.country));

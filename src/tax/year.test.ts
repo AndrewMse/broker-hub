@@ -326,3 +326,9 @@ test('a fund sold in the last days of December counts this year, and is said not
   const at = (day: string) => gap(run({ trades: [sale({ form: 'etf', at: `${day}T10:00:00` })] }), 'lateFundSale')?.count;
   assert.deepEqual([at('2026-12-30'), at('2026-12-31')], [undefined, 1]);
 });
+
+test('a mismatch in an earlier year matters only when this year’s figure is worked out from it', () => {
+  const old = [sell('a', -4, 100, 40, '2025-05-04T10:00:00'), sell('csv:a:1', -10, 106, 100, '2025-05-04T10:00:00')];
+  const f = run({ accounts: [account({ source: 'typed' })], trades: [...old, sale({ at: '2026-03-02T10:00:00' })] });
+  assert.equal(gap(f, 'tradesToCheck'), undefined);
+});
