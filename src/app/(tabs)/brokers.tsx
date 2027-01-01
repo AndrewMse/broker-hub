@@ -19,7 +19,7 @@ import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { dataDate, money, moneyOrUnknown } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
-import { calendarDaysOld, isBrokerDataStale, subtotalOf } from '@/logic/overview';
+import { calendarDaysOld, isBrokerDataStale, leftOutText, subtotalOf } from '@/logic/overview';
 import { useSettings } from '@/state/settings';
 import { color, flagPalette, radius, space } from '@/theme/tokens';
 
@@ -358,6 +358,8 @@ function BrokerGroupSection({
 }) {
   const hasAccounts = accounts.length > 0;
   const subtotalBase = hasAccounts ? subtotalOf(accounts) : null;
+  const missing = (of: 'holdings' | 'cash') => accounts.reduce((n, a) => n + (a.baseLeftOut?.[of] ?? 0), 0);
+  const notCounted = leftOutText(missing('holdings'), missing('cash'));
 
   return (
     <View style={{ gap: space.m }}>
@@ -379,6 +381,11 @@ function BrokerGroupSection({
         </View>
         {hasAccounts && <Text variant="title">{moneyOrUnknown(subtotalBase, currency)}</Text>}
       </View>
+      {notCounted !== '' && (
+        <Text variant="small" weight="regular" tone="loss">
+          Not in this subtotal: {notCounted}.
+        </Text>
+      )}
 
       {!hasAccounts ? (
         <View
@@ -576,6 +583,7 @@ function BrokerAccountCard({
         {a.currency !== displayCurrency && a.valueBase !== null && (
           <Text variant="secondary" tone="inkMuted">
             About {money(a.valueBase, displayCurrency)}
+            {(a.baseLeftOut?.holdings ?? 0) > a.leftOut || (a.baseLeftOut?.cash ?? 0) > (a.cashLeftOut ?? 0) ? ', without what has no exchange rate' : ''}
           </Text>
         )}
         {a.leftOut > 0 && (
