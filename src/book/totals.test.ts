@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Prices, Problem, Quote, StockFacts } from '../prices/types.ts';
+import { brokerAccountsOf, portfolioOf } from './portfolio.ts';
+import { todaysTotals } from './totals.ts';
+import type { BookAccount, BookHolding } from './types.ts';
+import { subtotalOf } from '../logic/overview.ts';
+
+const now = new Date('2026-12-31T18:00:00Z');
+const apple: BookHolding = {
+  id: 'a', broker: 'xtb', code: 'AAPL', isin: null, name: 'Apple', form: 'share', qty: 10, currency: 'USD',
+  lots: [], moneyIn: null, option: null, stated: { price: 200, on: '2026-01-10' },
+};
+const typed = (holdings: BookHolding[], cash: BookAccount['cash'] = []): BookAccount => ({ broker: 'xtb', source: 'typed', asOf: '2026-12-01', cash, holdings });
+const empty: BookAccount = { broker: 'etoro', source: 'connected', asOf: '2026-12-31', cash: [], holdings: [] };
+// Friday's price, asked for at a weekend or holiday
+const quote = { price: 50, at: '2026-12-24T17:00:00Z', previousClose: null, listing: { code: 'AAPL', currency: 'USD' } } as Quote;
+
+const prices = (failing: Partial<Record<'quote' | 'facts' | 'rate', Problem>> = {}) => {
+  const answer = <T>(what: 'quote' | 'facts' | 'rate', value: T) => async () =>
+    failing[what] ? { ok: false as const, problem: failing[what] } : { ok: true as const, value };
+  return { quote: answer('quote', quote), facts: answer('facts', { splits: [] } as unknown as StockFacts), rate: answer('rate', { rate: 1, at: '' }) } as unknown as Prices;
+};
+const usd = async (accounts: BookAccount[], failing = {}) => (await todaysTotals(accounts, prices(failing), now)).find((t) => t.currency === 'USD')?.total;
+
+test('no total is saved when something couldn’t be reached, whatever price could stand in', async () => {
+  assert.equal(await usd([typed([apple])]), 500);
+  for (const failing of [{ quote: 'offline' }, { quote: 'busy' }, { facts: 'busy' }, { quote: 'unreadable' }]) {
+    assert.equal(await usd([typed([apple])], failing), undefined, JSON.stringify(failing));
+  }
+  // A rate: only the currencies that need it wait
+  const totals = await todaysTotals([typed([apple])], prices({ rate: 'offline' }), now);
+  assert.deepEqual(totals.map((t) => t.currency), ['USD']);
+});
+
+test('a holding that never has a price is left out without stopping the chart', async () => {
+  const uncoded = { ...apple, id: 'n', code: null, stated: null };
+  assert.equal(await usd([typed([apple, uncoded])]), 500);
+  assert.equal(await usd([typed([apple, { ...apple, id: 'u', code: 'UNKNOWN', stated: null }])], {}), 1000);
+  assert.equal(await usd([typed([uncoded], [{ currency: 'USD', amount: 7 }])]), 7);
+});
+
+test('nothing known is unknown, never 0, and real zero cash is 0', async () => {
+  const unpriced = typed([{ ...apple, code: null, stated: null }]);
+  assert.equal(portfolioOf([unpriced, empty], 'USD', { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false }, now).totalBase, null);
+  assert.equal(await usd([unpriced, empty]), undefined);
+  assert.equal(await usd([typed([], [{ currency: 'USD', amount: 0 }])]), 0);
+  assert.equal(await usd([empty]), 0);
+
+  const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
+  const unknownBroker = brokerAccountsOf([{ ...unpriced, broker: 'ibkr', holdings: [{ ...unpriced.holdings[0], broker: 'ibkr' }] }, empty], 'USD', market, now);
+  assert.equal(subtotalOf(unknownBroker), null);
+  assert.equal(subtotalOf(brokerAccountsOf([empty], 'USD', market, now)), 0);
+});

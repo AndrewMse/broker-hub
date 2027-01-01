@@ -71,7 +71,7 @@ export interface Call {
   headers: Record<string, string>;
 }
 
-/** A number is a status; an Error is a network failure; a string is sent as it is. */
+/** A number is a status; an Error is a network failure; a string is sent as it is; a function gets the address. */
 export function fakeEtoro(over: Answers = {}) {
   const calls: Call[] = [];
   const answers = { pnl: portfolio(), history, instruments, exchanges, types, me, breakdown, ...over };
@@ -85,7 +85,8 @@ export function fakeEtoro(over: Answers = {}) {
     : 'me';
   const fetch: Fetch = async (url, init) => {
     calls.push({ url, method: init.method, headers: init.headers });
-    const answer = answers[which(url)];
+    const given = answers[which(url)];
+    const answer = typeof given === 'function' ? given(url) : given;
     if (answer instanceof Error) throw answer;
     if (typeof answer === 'number') return { status: answer, text: async () => '' };
     return { status: 200, text: async () => (typeof answer === 'string' ? answer : JSON.stringify(answer)) };

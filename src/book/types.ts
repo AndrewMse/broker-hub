@@ -51,6 +51,8 @@ export interface BookTrade {
   currency: string;
   realized: number | null;
   country: string | null;
+  /** As the broker calls it: still needed once it is no longer held */
+  name?: string;
 }
 
 export interface BookDividend {
@@ -62,6 +64,7 @@ export interface BookDividend {
   withheld: number;
   currency: string;
   country: string | null;
+  name?: string;
 }
 
 /** The total of one day the app was opened, for the chart. */
@@ -81,6 +84,13 @@ export interface BookData {
   totals: DayTotal[];
 }
 
+/** What `update` saves: the account as it should be, and any history to add. */
+export interface BookChange {
+  account: BookAccount;
+  trades?: BookTrade[];
+  dividends?: BookDividend[];
+}
+
 export interface Book {
   accounts(): Promise<BookAccount[]>;
   trades(year?: number): Promise<BookTrade[]>;
@@ -89,6 +99,13 @@ export interface Book {
    * so the same one sent twice counts once.
    */
   save(account: BookAccount, trades?: BookTrade[], dividends?: BookDividend[]): Promise<void>;
+  /**
+   * Reads the broker's account and saves what `change` makes of it, in one step of the write queue,
+   * so nothing can happen in between. False when `change` returned null and nothing was saved.
+   */
+  update(broker: BrokerId, change: (before: BookAccount | null) => BookChange | null): Promise<boolean>;
+  /** Changes whenever this broker's account is removed, or everything is replaced by a copy */
+  discards(broker: BrokerId): number;
   remove(broker: BrokerId): Promise<void>;
   /** For saving a copy */
   everything(): Promise<BookData>;

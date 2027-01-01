@@ -77,8 +77,9 @@ export function portfolioOf(accounts: BookAccount[], base: Currency, market: Mar
     const value = sum([...mine, ...cash.filter((c) => c.brokerId === account.broker).map((c) => c.valueBase)]);
     return { account, value, leftOut: mine.filter((v) => v === null).length };
   });
-  // The brokers' subtotals and nothing else
-  const total = sum(each.map((e) => e.value));
+  // What the brokers' subtotals are made of, and nothing else. Added up from the parts: an empty
+  // account's 0 mustn't turn a total with nothing known into 0.
+  const total = sum([...valued.flatMap((a) => a.values.map((v) => convert(v.value, v.holding.currency, market))), ...cash.map((c) => c.valueBase)]);
   return {
     currency: base,
     totalBase: total,

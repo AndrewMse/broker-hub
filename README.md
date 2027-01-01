@@ -37,6 +37,9 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 - Interactive Brokers and eToro are listed as foreign brokers, XTB as a local one, each with its own subtotal.
 - Keys are kept in the phone's Keychain and never leave it, except to the broker itself. Holdings are kept in a database on the phone. Nothing goes through another server. Prices come from Yahoo, which only sees stock and currency codes.
 - A holding without a price stays listed and is left out of the total, and the total says so. Every broker shows the date of its data.
+- A typed account can hold shares, funds, crypto and cash, also cash you owe. Options and short positions that came from a broker can be removed by hand, but not edited.
+- After a share split the app asks before it changes a typed holding, and remembers your answer.
+- eToro's closed trades are read up to 10,000 back. With more than that, or if eToro stops answering, the app says that trades are missing.
 - A copy of your data is saved on the phone every day, without keys. You can also save one elsewhere, or restore one, in Settings.
 
 Markets, the calendar, the trade preview and income still work only with the sample data, and say so.

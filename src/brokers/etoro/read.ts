@@ -1,3 +1,4 @@
+import { isoMoment } from '../../book/moment.ts';
 import type { BookHolding, BookTrade, Lot } from '../../book/types.ts';
 import { yahooFromEtoro } from '../yahooCodes.ts';
 
@@ -12,7 +13,9 @@ const isRow = (x: unknown): x is Row => typeof x === 'object' && x !== null && !
 const row = (x: unknown): Row => (isRow(x) ? x : incomplete());
 const maybeNumber = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 const number = (x: unknown) => maybeNumber(x) ?? incomplete();
-const word = (x: unknown) => (typeof x === 'string' && x ? x : null);
+const word = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : null);
+/** The day of a date or time. Null when it is neither. */
+const dayOf = (x: unknown) => isoMoment(word(x) ?? '')?.slice(0, 10) ?? null;
 
 /** The answer is the list itself, or an object that holds it. */
 export function list(body: unknown): Row[] {
@@ -39,11 +42,10 @@ function position(value: unknown): Position {
   const p = row(value);
   const now = isRow(p.unrealizedPnL) ? p.unrealizedPnL : {};
   if (typeof p.isBuy !== 'boolean') incomplete();
-  const opened = word(p.openDateTime)?.slice(0, 10) ?? null;
   return {
     positionId: number(p.positionID),
     instrumentId: number(p.instrumentID),
-    openedOn: opened && /^\d{4}-\d{2}-\d{2}$/.test(opened) ? opened : null,
+    openedOn: dayOf(p.openDateTime),
     openRate: number(p.openRate),
     openConversion: maybeNumber(p.openConversionRate),
     units: Math.abs(number(p.units)),
@@ -128,8 +130,9 @@ export function readHoldings(positions: Position[], instruments: Map<number, Ins
 
   return [...groups].map(([id, group]) => {
     const first = group[0];
-    const instrument = instruments.get(first.instrumentId);
-    const type = instrument?.type ?? '';
+    // A holding eToro doesn't describe can't be named, priced or told apart from a CFD on a commodity
+    const instrument = instruments.get(first.instrumentId) ?? incomplete();
+    const type = instrument.type || incomplete();
     const crypto = /crypto/i.test(type);
     let { currency, units } = currencyOf(first.instrumentId, currencies, instrument);
     const conversion = first.closeConversion ?? first.openConversion;
@@ -151,9 +154,9 @@ export function readHoldings(positions: Position[], instruments: Map<number, Ins
     return {
       id,
       broker: 'etoro',
-      code: native && instrument ? yahooFromEtoro(instrument.symbol, instrument.exchange, currency, crypto) : null,
+      code: native ? yahooFromEtoro(instrument.symbol, instrument.exchange, currency, crypto) : null,
       isin: null,
-      name: instrument?.name ?? 'Unknown',
+      name: instrument.name,
       // A borrowed or sold position in something that isn't a share still counts as money in plus profit
       form: cfd ? (/commodit|currenc|forex/i.test(type) ? 'other' : 'cfd') : crypto ? 'crypto' : /etf/i.test(type) ? 'etf' : stock ? 'share' : 'other',
       qty: sign * group.reduce((s, p) => s + p.units, 0),
@@ -193,7 +196,7 @@ export function readTrades(rows: Row[], instruments: Map<number, Instrument>, cu
       broker: 'etoro',
       holding: `etoro:${instrumentId}`,
       form: closedForm(instruments.get(instrumentId)?.type ?? '', t.isBuy as boolean, maybeNumber(t.leverage)),
-      at: closed,
+      at: isoMoment(closed) ?? incomplete(),
       // Closing a purchase is a sale
       qty: t.isBuy ? -units : units,
       price: number(t.closeRate) / minor,
@@ -202,6 +205,7 @@ export function readTrades(rows: Row[], instruments: Map<number, Instrument>, cu
       currency: currency ?? 'XXX',
       realized: dollars ? maybeNumber(t.netProfit) : null,
       country: null,
+      name: instruments.get(instrumentId)?.name,
     };
   });
 }
