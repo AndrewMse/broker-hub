@@ -39,7 +39,16 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 - A holding without a price stays listed and is left out of the total, and the total says so. Every broker shows the date of its data.
 - A copy of your data is saved on the phone every day, without keys. You can also save one elsewhere, or restore one, in Settings.
 
-Markets, the calendar, the trade preview and income still work only with the sample data, and say so.
+The market list, the calendar, the trade preview and income still work only with the sample data, and say so.
+
+## Tax
+
+Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania. **XTB isn't included**, in the tax or in CASS, and the screens say so.
+
+- Results are worked out from your trades and dividends, in lei at the year's average rate. You can type in a rate, old losses, other income, and any dividend the broker didn't report.
+- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known.
+- Anything the app can't work out is listed as left out, never counted as 0.
+- Rates and CASS steps are in a table by year in `src/tax/rules.ts`. They come from news articles and not from the law itself, and a year missing from the table shows as not known yet.
 
 ## Features
 
@@ -52,8 +61,13 @@ Markets, the calendar, the trade preview and income still work only with the sam
 | **Markets** | Indexes, stocks, ETFs, crypto, forex, commodities and bonds, each showing the forms every broker offers it in. |
 | **Trade preview** | Buy/sell sheet that compares every route (broker × form) by fee and spread, preselects the cheapest usable one, and explains why the others can't be quoted. |
 | **Calendar** | Earnings and ex-dividend dates for what you hold, the short options still open on each date, and projected dividends net of withholding. |
-| **Tax (Romania)** | Per-year, per-source-country results: losses carried forward, dividend tax after foreign-withholding credit, and a CASS threshold meter. |
-| **Alerts** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
+| **Watchlist** | Stocks you follow, in the Markets tab, with the latest price. Search by name or code. |
+| **Stock page** | Price, chart, the year's highest and lowest, how much it swings, dividends, what you hold of it, its news and your alerts. |
+| **News** | Headlines for the stocks you hold and follow, from Yahoo. A story opens in the browser. |
+| **Price alerts** | Told once when a stock reaches your price, or the strike of an option you sold. Prices are checked only while the app is open. A split cancels the alert, since the old price no longer compares. |
+| **Tax (Romania)** | An estimate per year and country: gains, losses carried forward, dividend tax after what was withheld abroad, and how close you are to each CASS step. A helper lists the figures for the yearly declaration (Declarația Unică). See [Tax](#tax). |
+| **Close a loss** | What selling a losing holding before the year ends would do to this year's tax. Nothing is sold. |
+| **Reminders** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
 
 ## Screenshots
 
@@ -117,10 +131,13 @@ The sample's "today" is fixed at 2026-09-25 so days-to-expiry stay stable, and p
 ```
 src/
   app/                    Expo Router routes
-    (tabs)/               Overview (index), Exposure, Options, Markets, Brokers
-    instrument/[id].tsx   Instrument detail
+    (tabs)/               Overview (index), Exposure, Options, Markets, News, Brokers
+    instrument/[id].tsx   Instrument detail (sample data)
+    stock/[code].tsx      Stock page
     calendar.tsx          Earnings, ex-dividend and projected dividends
-    tax.tsx               Tax view
+    tax.tsx               Tax for a year
+    tax/                  Declaration helper, typed-in figures, older statements
+    close-loss.tsx        What closing a loss would change
     trade.tsx             Buy/sell preview sheet
     settings.tsx          Display currency, tax country rule, alerts, copies
     connect/              Connecting Interactive Brokers and eToro
@@ -133,6 +150,10 @@ src/
   brokers/                Read-only connections
   prices/                 Yahoo prices and exchange rates
   copies/                 Saving and restoring copies
+  watchlist/              Stocks you follow, and the stock page's data
+  news/                   Headlines for what you hold and follow
+  price-alerts/           Saved alerts and the check that settles them
+  tax/                    Tax rules by year, results, older statements, closing a loss
   mock-server/            Sample data
     brokers/etoro.ts      Raw eToro-shaped payloads + adapter
     brokers/ibkr.ts       Raw IBKR-shaped payloads + adapter
@@ -162,11 +183,11 @@ src/
 - [ ] More brokers: Trading 212, Revolut
 - [ ] Real IBKR Greeks via a market data subscription (the mock uses Black-Scholes)
 - [ ] Options chain in the trade preview and a roll helper for calls near assignment
-- [ ] Tax: RON conversion at BNR daily rates, export for the Declarația Unică
+- [ ] Tax: XTB accounts, and official BNR rates
 - [ ] Editable concentration limits
 - [ ] Dark mode (colors are already tokens)
 
 Design notes, decisions and status are in [PLANNING.md](PLANNING.md).
 
 > [!IMPORTANT]
-> Not financial or tax advice. Tax rates in `market.ts` are unverified and need checking every year.
+> Not financial or tax advice. Tax rates are unverified and need checking every year. Ask an accountant before you declare.
