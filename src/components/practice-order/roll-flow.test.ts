@@ -26,7 +26,8 @@ async function sheet(edit: (engine: RollDeps['engine']) => Partial<RollDeps['eng
     deps,
     flow: createRollFlow(deps),
     later: () => (clock += 1000),
-    async confirm(flow: RollFlow = self.flow, input = draft) {
+    async confirm(given?: RollFlow, input = draft) {
+      const flow: RollFlow = given ?? self.flow;
       await flow.review(input);
       self.later();
       await flow.confirm();
