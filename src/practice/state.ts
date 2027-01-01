@@ -2,7 +2,6 @@
 import { previousTradingDay, isTradingDay } from '../logic/market-calendar.ts';
 import { applyFill, fee, round4 } from './book.ts';
 import { amountText, dayName, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
-import type { Close } from '../prices/parse.ts';
 import { closeKey, dataFor, stoppedSince, termsFactor, type Market, type StockData } from './market.ts';
 import { appliedThrough } from './replay.ts';
 import { describeOrder, isExpired, unsettled } from './rules.ts';
