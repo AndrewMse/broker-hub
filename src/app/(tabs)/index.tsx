@@ -60,7 +60,7 @@ export default function Overview() {
         <>
           <View style={{ gap: 2, marginTop: -8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-              <Text variant="hero" accessibilityLabel={`Total value ${moneyOrUnknown(p.totalBase, p.currency)}`}>
+              <Text variant="hero" numberOfLines={1} adjustsFontSizeToFit style={{ maxWidth: '100%' }} accessibilityLabel={`Total value ${moneyOrUnknown(p.totalBase, p.currency)}`}>
                 {moneyOrUnknown(p.totalBase, p.currency)}
               </Text>
               {change !== null && (

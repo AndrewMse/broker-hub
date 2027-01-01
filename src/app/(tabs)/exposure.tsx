@@ -41,7 +41,9 @@ export default function ExposureScreen() {
       {e && (
         <>
           <View style={{ gap: 2, marginTop: -8 }}>
-            <Text variant="hero">{moneyOrUnknown(e.equity, e.currency, { decimals: 0 })}</Text>
+            <Text variant="hero" numberOfLines={1} adjustsFontSizeToFit>
+              {moneyOrUnknown(e.equity, e.currency, { decimals: 0 })}
+            </Text>
             <Text variant="secondary" tone="inkMuted">
               Stock exposure, delta-adjusted.
               {e.equity !== null && e.netLiquidation
