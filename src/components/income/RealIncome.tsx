@@ -6,7 +6,7 @@ import { Text } from '@/components/Text';
 import type { RealIncome as Income } from '@/income/income';
 import { dataDate, money, price, shortDate } from '@/lib/format';
 import { space } from '@/theme/tokens';
-import { AfterLines, Note, Notes, Row, total } from './parts';
+import { AfterLines, Note, Notes, Row, signed, total } from './parts';
 
 const monthName = (month: string) => new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -36,7 +36,7 @@ export function RealIncome({ income }: { income: Income }) {
         warn
         lines={[
           income.from === null && 'There are no trades on record yet, so income isn’t known.',
-          ...income.unconverted.map((u) => `Not in these totals, no exchange rate: ${money(u.amount, u.currency, { sign: true })} in the last 12 months.`),
+          ...income.unconverted.map((u) => `Not in these totals, no exchange rate: ${signed(u.amount, u.currency)} in the last 12 months.`),
           income.unknownResults > 0 &&
             `Not complete: the broker gives no result for ${income.unknownResults === 1 ? '1 option trade' : `${income.unknownResults} option trades`}.`,
           income.feeUnknown && 'Some fees aren’t known, so these figures may be before fees.',
@@ -75,7 +75,7 @@ export function RealIncome({ income }: { income: Income }) {
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: space.m }}>
                   <Text variant="secondary">{monthName(m.month)}</Text>
                   <Text variant="secondary" weight="medium" tone={amount > 0 ? 'gain' : amount < 0 ? 'loss' : 'ink'}>
-                    {money(amount, c, { sign: true })}
+                    {signed(amount, c)}
                   </Text>
                 </View>
               </Row>

@@ -7,7 +7,7 @@ import type { RealWheels, WheelEntry, WheelStage, WheelStock } from '@/income/wh
 import { optionWords, shareWords } from '@/income/words';
 import { money, price, shortDate } from '@/lib/format';
 import { space } from '@/theme/tokens';
-import { AfterLines, Notes, Row } from './parts';
+import { AfterLines, Notes, Row, signed } from './parts';
 
 const stages: Record<WheelStage, string> = { shares: 'Holding shares', puts: 'Selling puts', calls: 'Selling calls', none: 'Nothing open' };
 const shown = 5;
@@ -84,7 +84,7 @@ function Entry({ entry, currency }: { entry: WheelEntry; currency: string }) {
     words = optionWords(e, e.option ? price(e.option.strike, currency) : null, e.option ? shortDate(e.option.expiry, true) : null);
     if (e.what === 'sold') figure = e.cash === null ? null : `Received ${money(e.cash, currency)}`;
     else if (e.what === 'bought') figure = e.cash === null ? null : `Paid ${money(-e.cash, currency)}`;
-    else if (e.result !== null && e.result !== 0) figure = `Result ${money(e.result, currency, { sign: true })}`;
+    else if (e.result !== null && e.result !== 0) figure = `Result ${signed(e.result, currency)}`;
   }
   return (
     <Row first={false}>

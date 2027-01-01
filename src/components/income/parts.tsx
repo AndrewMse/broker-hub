@@ -27,15 +27,17 @@ export function Notes({ lines, warn }: { lines: (string | false | null)[]; warn?
   if (!list.length) return null;
   return (
     <View style={{ gap: space.s }}>
-      {list.map((line) => (
-        <Note key={line} warn={warn}>{line}</Note>
+      {list.map((line, i) => (
+        <Note key={`${i}:${line}`} warn={warn}>{line}</Note>
       ))}
     </View>
   );
 }
 
 export const inStock = (value: number | null, currency: string) => (value === null ? unknown : price(value, currency));
-export const total = (value: number | null, currency: string, sign = true) => (value === null ? unknown : money(value, currency, { sign }));
+/** The plus is added by hand: the iPhone ignores the option that asks for it */
+export const signed = (value: number, currency: string, decimals?: number) => `${value > 0 ? '+' : ''}${money(value, currency, { decimals })}`;
+export const total = (value: number | null, currency: string, sign = true) => (value === null ? unknown : sign ? signed(value, currency) : money(value, currency));
 
 /** What the shares cost once option income is taken off. */
 export function AfterLines({ after, currency }: { after: AfterOptions; currency: string }) {

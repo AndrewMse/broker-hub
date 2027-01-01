@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { brokerInfo } from '@/brokers/info';
 import { Choice, Choices, NumberField, useNumberField } from '@/components/find/Controls';
-import { Note, Notes, Row } from '@/components/income/parts';
+import { Note, Notes, Row, signed } from '@/components/income/parts';
 import { Section } from '@/components/Section';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
@@ -103,7 +103,7 @@ function Result({ result: r, move }: { result: Stress; move: number }) {
           <Text variant="secondary" tone="inkMuted">Total would be</Text>
           <Text variant="title">{moneyOrUnknown(r.totalAfter, c, { decimals: 0 })}</Text>
           <Text variant="secondary" weight="medium" tone={r.change === null || r.change === 0 ? 'ink' : r.change > 0 ? 'gain' : 'loss'}>
-            Change {moneyOrUnknown(r.change, c, { decimals: 0, sign: true })}
+            Change {r.change === null ? 'unknown' : signed(r.change, c, 0)}
             {r.change !== null && r.totalNow !== null && r.totalNow > 0 ? ` (${percent(r.change / r.totalNow)})` : ''}
           </Text>
           <Text variant="secondary" tone="inkMuted">Now {moneyOrUnknown(r.totalNow, c, { decimals: 0 })}</Text>
@@ -116,7 +116,7 @@ function Result({ result: r, move }: { result: Stress; move: number }) {
             <Row key={b.key} first={i === 0}>
               <Text variant="secondary">{b.name}</Text>
               <Text variant="secondary" weight="medium" tone={b.change > 0 ? 'gain' : 'loss'}>
-                {money(b.change, c, { decimals: 0, sign: true })}
+                {signed(b.change, c, 0)}
               </Text>
             </Row>
           ))}
