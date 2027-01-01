@@ -36,7 +36,7 @@ function setup() {
 
 test('the year from the saved book, with rates for it and for the years a loss was used in', async () => {
   const { book, service, told } = setup();
-  await book.save(account(), [sale({ realized: 1000 }), sale({ at: '2025-03-02', realized: 100 })]);
+  await book.save(account({ covered: [{ from: '2025-01-01', to: '2026-12-30' }] }), [sale({ realized: 1000 }), sale({ at: '2025-03-02', realized: 100 })]);
   await service.setLoss(2024, 'US', { amount: 5000 });
   const result = await service.year(2026, 'issuer');
   assert.ok(result.kind === 'real' && result.known);
@@ -77,7 +77,9 @@ test('a statement is shown first, then saved beside the holdings, once', async (
   await service.saveStatement(preview);
   assert.equal((await book.trades()).length, 3);
   assert.deepEqual((await book.accounts()).map((a) => [a.broker, a.source]), [['ibkr', 'typed']]);
-  assert.deepEqual((await store.read()).statements, [{ from: '2026-01-01', to: '2026-12-24', trades: 3 }]);
+  const [span] = (await store.read()).statements;
+  assert.deepEqual([span.from, span.to, span.trades], ['2026-01-01', '2026-12-24', 3]);
+  assert.deepEqual((await book.trades()).filter((t) => !span.ids!.includes(t.id)), []);
 
   await book.save(account({ holdings: [holding()] }));
   await service.saveStatement(preview);
@@ -114,8 +116,8 @@ test('unreadable rows are kept with the saved file, in copies too, and older cop
   const { book, store, service } = setup();
   const damaged = file.replaceAll(',-10,200,', ',x,200,').replaceAll(',10,80,', ',x,80,');
   await service.saveStatement(await service.previewStatement(damaged));
-  const span = { from: '2026-01-01', to: '2026-12-24', trades: 1, unreadable: 2 };
-  assert.deepEqual((await store.read()).statements, [span]);
+  const [span] = (await store.read()).statements;
+  assert.deepEqual({ ...span, ids: undefined }, { from: '2026-01-01', to: '2026-12-24', trades: 1, unreadable: 2, ids: undefined });
   const year = await service.year(2026, 'issuer');
   assert.ok(year.kind === 'real' && year.known);
   assert.equal(year.gaps.find((g) => g.code === 'coverage' && g.status === 'part')?.code, 'coverage');
