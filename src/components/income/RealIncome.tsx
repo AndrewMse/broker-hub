@@ -24,7 +24,6 @@ export function RealIncome({ income }: { income: Income }) {
     );
   }
   const assigned = income.stocks.some((s) => s.broker === 'ibkr');
-  const mixed = income.unconverted.length > 0;
   return (
     <>
       <StatGrid>
