@@ -98,6 +98,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
       }));
       return {
         instrument: instrumentOf(id, s.parts),
+        code: (s.parts.find((v) => !v.holding.option && v.holding.code) ?? s.parts.find((v) => v.holding.code))?.holding.code ?? null,
         sector: knownSectors.size === 1 ? [...knownSectors][0] : unknown,
         country: unknown,
         beta: null,

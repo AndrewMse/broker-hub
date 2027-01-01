@@ -1,11 +1,11 @@
 /** Everything the practice screens show, from the saved account and the prices. Pure. */
 import { freeShares, held, totalsOf, waitingQty } from './book.ts';
 import { daysBetween, instrumentName, keyOf, multiplierOf, today } from './instruments.ts';
-import { closeKey, dataFor, oldSince, priceOf, sharePrice, type Market } from './market.ts';
+import { dataFor, oldSince, priceOf, sharePrice, type Market } from './market.ts';
 import { reopened, type Reopened } from './replay.ts';
 import { accountOf, awaitingClose, isExpired, lossToday, valuesOf } from './rules.ts';
-import { closeInTerms, expiryOutcome, nextToSettle } from './state.ts';
-import type { DayTotal, Fill, Instrument, Limits, Notice, PracticeOrder, PracticeState, Roll, RollStep } from './types.ts';
+import { byHandFor, nextToSettle, stoppedStock } from './state.ts';
+import type { ByHand, DayTotal, Fill, Instrument, Limits, Notice, PracticeOrder, PracticeState, Roll, RollStep } from './types.ts';
 
 export interface PositionView {
   key: string;
@@ -31,18 +31,9 @@ export interface PositionView {
   frozen: boolean;
   /** Set when it waits and can be settled by hand instead */
   byHand: ByHand | null;
+  /** Set when the stock has stopped trading and all of it can be closed by hand: the last price */
+  stopped: { date: string; price: number } | null;
   reopened: Reopened | null;
-}
-
-/** What settling by hand would use and do. Shown first, and checked again when it is done. */
-export interface ByHand {
-  /** The day of the last close before expiry */
-  date: string;
-  /** The share price then */
-  close: number;
-  assigned: boolean;
-  /** Paid per share when settled in cash; 0 when assigned or worth nothing */
-  price: number;
 }
 
 export interface SoldView extends PositionView {
@@ -136,15 +127,6 @@ function missingShares(state: PracticeState) {
   return missing;
 }
 
-function byHandOf(state: PracticeState, market: Market, i: Instrument, qty: number, now: Date): ByHand | null {
-  if (i.kind !== 'option' || nextToSettle(state, now).get(i.symbol) !== i) return null;
-  const found = market.byHand.get(closeKey(i.symbol, i.expiry));
-  const data = dataFor(market, i.symbol);
-  if (!found || !data) return null;
-  const close = closeInTerms(state, data, i.symbol, found.close, now);
-  return { date: found.date, close, ...expiryOutcome(state, i, qty, close) };
-}
-
 export function viewOf(state: PracticeState, market: Market, now: Date): PracticeView {
   const account = accountOf(state);
   const pairs = reopened(state);
@@ -173,7 +155,8 @@ export function viewOf(state: PracticeState, market: Market, now: Date): Practic
         sharesMissing: missing.get(key) ?? 0,
         waitingForClose,
         frozen: !!state.stocks.find((s) => s.symbol === i.symbol)?.frozen,
-        byHand: byHandOf(state, market, i, qty, now),
+        byHand: i.kind === 'option' && nextToSettle(state, now).get(i.symbol) === i ? byHandFor(state, market, i, qty, now) : null,
+        stopped: stoppedStock(state, market, i.symbol, now),
         reopened: pairs.get(key) ?? null,
       };
     })

@@ -35,13 +35,15 @@ function Held({ position, actions }: { position: PositionView; actions: Actions 
     return (
       <>
         <Warn title="Expired">
-          {h
-            ? 'Its closing price never arrived, though the market has traded since. You can settle it yourself at the last close before expiry.'
-            : 'Waiting for the closing price, then it is settled. How it ended isn’t known yet.'}
+          {h?.stopped
+            ? `${position.instrument.symbol} has had no newer price for a week. You can settle it yourself at the last known price.`
+            : h
+              ? 'It couldn’t be settled by itself, though the market has traded since. You can settle it yourself at a close before expiry.'
+              : 'Waiting for the closing price, then it is settled. How it ended isn’t known yet.'}
         </Warn>
         {h && (
           <>
-            <Line label={`Last close before expiry, ${dataDate(h.date)}`} value={priceText(h.close)} />
+            <Line label={`${h.stopped ? 'Last known price' : 'Closing price'}, ${dataDate(h.date)}`} value={priceText(h.close)} />
             <StockButton label="Settle by hand" accessibilityLabel={`Settle by hand: ${position.name}`} disabled={actions.busy} onPress={() => actions.askSettle(position)} />
           </>
         )}
@@ -69,7 +71,10 @@ export function Holdings({ positions, actions }: { positions: PositionView[]; ac
             <Line label={short ? 'Average price sold at' : 'Average price paid'} value={priceText(p.average)} />
             {!p.waitingForClose && (
               <>
-                <Line label={option ? 'Price now (estimate)' : 'Price now'} value={priceText(p.price)} />
+                <Line
+                  label={p.stopped && !option ? `Last known price, ${dataDate(p.stopped.date)}` : option ? 'Price now (estimate)' : 'Price now'}
+                  value={priceText(p.price)}
+                />
                 <Line label="Value" value={dollars(p.value)} />
                 <Line label="Result before fees" value={signed(p.unrealized)} tone={toneOf(p.unrealized)} />
                 <Reopened position={p} />
@@ -113,7 +118,10 @@ export function Sold({ sold, actions }: { sold: SoldView[]; actions: Actions }) 
               <Line label="Cost to buy back (estimate)" value={dollars(s.buyBack)} />
               <Line label="Result before fees" value={signed(s.unrealized)} tone={toneOf(s.unrealized)} />
               <Line label="Days left" value={s.daysLeft === 0 ? 'Expires today' : number(s.daysLeft ?? 0)} />
-              <Line label={`${s.instrument.symbol} price now`} value={priceText(s.sharePrice)} />
+              <Line
+                label={s.stopped ? `${s.instrument.symbol} last known price, ${dataDate(s.stopped.date)}` : `${s.instrument.symbol} price now`}
+                value={priceText(s.sharePrice)}
+              />
               <Line label="Past its strike" value={strikeText(s)} />
             </>
           )}

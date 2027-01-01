@@ -111,8 +111,10 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
     async closeOn(code, date) {
       if (!dates.test(date)) return fail('notFound');
       const at = Date.parse(`${date}T00:00:00Z`);
-      // Enough either side for holidays before, and for the later sessions that allow settling by hand
-      const c = await chart(code, `period1=${seconds(at - 14 * dayMs)}&period2=${seconds(at + 14 * dayMs)}&interval=1d&events=splits`);
+      // Enough before for holidays, and everything since: trading may resume long after, and later
+      // sessions are what allow settling by hand. Whole days, so that answers can be kept.
+      const until = Math.max(at + 14 * dayMs, Math.ceil(now() / dayMs) * dayMs);
+      const c = await chart(code, `period1=${seconds(at - 14 * dayMs)}&period2=${seconds(until)}&interval=1d&events=splits`);
       return c.ok ? closeFrom(c.value, date, now()) : c;
     },
 

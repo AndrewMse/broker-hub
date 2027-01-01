@@ -34,6 +34,7 @@ export function PositionGroupRow({ group, brokers, currency, hideSingleBrokerDis
   const brokerIds = [...new Set(holdings.map((h) => h.brokerId))];
   const multi = holdings.length > 1;
   const single = holdings[0];
+  const leftOut = holdings.filter((h) => h.valueBase === null).length;
   const value = group.valueBase === null ? missingValue(holdings) : money(group.valueBase, currency);
   const returnText = group.returnPct === null ? unknown : percent(group.returnPct);
 
@@ -86,6 +87,7 @@ export function PositionGroupRow({ group, brokers, currency, hideSingleBrokerDis
                 {multi ? (
                   <Text variant="small" tone="inkMuted">
                     {brokerIds.length > 1 ? `${brokerIds.length} brokers` : `${holdings.length} holdings`}
+                    {leftOut > 0 && group.valueBase !== null ? ` · ${leftOut} of ${holdings.length} not counted` : ''}
                   </Text>
                 ) : (
                   <>

@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import { dataDate } from '@/lib/format';
 import { instrumentName, practice, type PositionView, type PracticeOrder, type Preview } from '@/practice';
-import { asInput, closeFrozenText, orderHref, orderTitle, settleText, type FrozenStock } from './present';
+import { asInput, closeFrozenText, closeStoppedText, orderHref, orderTitle, settleText, type FrozenStock, type StoppedStock } from './present';
 import { go } from './ui';
 import { dollars, priceText } from './words';
 
@@ -93,6 +93,24 @@ export function useActions() {
       ],
     });
 
+  const askCloseStopped = (stock: StoppedStock) =>
+    setDialog({
+      title: `Close ${stock.symbol} at its last known price?`,
+      message: closeStoppedText(stock, dataDate(stock.last.date)),
+      cancelLabel: 'Not now',
+      choices: [
+        {
+          label: 'Close it by hand',
+          tone: 'danger',
+          onPress: () =>
+            void run(async () => {
+              const result = await practice.closeStopped(stock.symbol, stock.last);
+              return result.ok ? null : done('Nothing was closed', result.problem.message);
+            }),
+        },
+      ],
+    });
+
   const askSettle = (position: PositionView) => {
     const shown = position.byHand;
     if (!shown) return;
@@ -120,7 +138,7 @@ export function useActions() {
       return null;
     });
 
-  return { dialog, busy, close: () => setDialog(null), cancel, retry, askCloseFrozen, askSettle, dismiss };
+  return { dialog, busy, close: () => setDialog(null), cancel, retry, askCloseFrozen, askCloseStopped, askSettle, dismiss };
 }
 
 export type Actions = ReturnType<typeof useActions>;

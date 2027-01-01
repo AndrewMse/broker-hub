@@ -108,7 +108,8 @@ export interface FrozenStock {
 export function frozenStocks(v: Pick<PracticeView, 'positions'>): FrozenStock[] {
   const by = new Map<string, PositionView[]>();
   for (const p of v.positions) {
-    if (p.frozen) by.set(p.instrument.symbol, [...(by.get(p.instrument.symbol) ?? []), p]);
+    // One that has also stopped trading has no latest price: it is closed at the last known one
+    if (p.frozen && !p.stopped) by.set(p.instrument.symbol, [...(by.get(p.instrument.symbol) ?? []), p]);
   }
   return [...by].map(([symbol, positions]) => ({ symbol, positions }));
 }
@@ -142,7 +143,34 @@ export function settleText(p: Pick<PositionView, 'name' | 'qty' | 'instrument' |
       : p.qty > 0
         ? 'It ends worth nothing and you lose what you paid.'
         : 'It ends and you keep what you were paid.';
-  return `${plural(count, 'contract')} of ${p.name} will be settled as if ${i.symbol} had closed at ${moneyText(h.close)}, its close on ${day}. ${then} There is no fee. This can’t be undone.`;
+  const at = h.stopped
+    ? `at ${i.symbol}’s last known price, ${moneyText(h.close)}, from ${day}`
+    : `as if ${i.symbol} had closed at ${moneyText(h.close)}, its close on ${day}`;
+  return `${plural(count, 'contract')} of ${p.name} will be settled ${at}. ${then} There is no fee. This can’t be undone.`;
+}
+
+/** Stocks that stopped trading, each with everything held of it and the last price. */
+export function stoppedStocks(v: Pick<PracticeView, 'positions'>) {
+  const by = new Map<string, { symbol: string; last: NonNullable<PositionView['stopped']>; positions: PositionView[] }>();
+  for (const p of v.positions) {
+    if (!p.stopped) continue;
+    const found = by.get(p.instrument.symbol) ?? { symbol: p.instrument.symbol, last: p.stopped, positions: [] };
+    found.positions.push(p);
+    by.set(p.instrument.symbol, found);
+  }
+  return [...by.values()];
+}
+
+export type StoppedStock = ReturnType<typeof stoppedStocks>[number];
+
+/** What closing a stopped stock will do. `day` is the last price's, ready to show. */
+export function closeStoppedText({ symbol, last, positions }: StoppedStock, day: string) {
+  const parts = positions.map((p) => {
+    const unit = p.instrument.kind === 'share' ? 'share' : 'contract';
+    return `${p.qty > 0 ? 'Sells' : 'Buys back'} ${plural(Math.abs(p.qty), unit)} of ${p.name}.`;
+  });
+  const options = positions.some((p) => p.instrument.kind === 'option') ? ' Options are closed at what that price makes them worth, with nothing for time left.' : '';
+  return `${parts.join(' ')} ${symbol} is closed at its last known price, ${moneyText(last.price)} a share, from ${day}.${options} There is no fee. Waiting orders on ${symbol} are cancelled. This can’t be undone.`;
 }
 
 /** Practice trading has US shares and funds priced in dollars. */

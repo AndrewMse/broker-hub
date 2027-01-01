@@ -91,8 +91,8 @@ export function strikesFrom(accounts: readonly BookAccount[], today: string): St
 }
 
 /** The alert for a strike, or why there can't be one: no price, or a split the strike may not know about. */
-export function strikeAlert(strike: Strike, facts: StockFacts, id: string): PriceAlert | 'noPrice' | 'split' {
-  if (facts.listing.currency !== strike.currency) return 'noPrice';
+export function strikeAlert(strike: Strike, facts: StockFacts, id: string, now: number): PriceAlert | 'noPrice' | 'split' {
+  if (facts.listing.currency !== strike.currency || isOldFor(facts, now) || !(facts.price > 0)) return 'noPrice';
   if (facts.splits.some((s) => s.ratio !== 1 && s.date > strike.dataDay)) return 'split';
   const { code, direction, price, currency, until } = strike;
   return { id, code, name: facts.listing.name.slice(0, 200) || code, currency, direction, price, basis: priceDate(facts), until, status: { is: 'on' } };
@@ -150,4 +150,6 @@ const isAlert = shape({
 });
 
 export const isAlerts = (value: unknown): value is PriceAlert[] =>
-  Array.isArray(value) && value.length <= alertLimit && value.every(isAlert) && new Set(value.map((a) => a.id)).size === value.length;
+  Array.isArray(value) && value.length <= alertLimit && value.every(isAlert) && new Set(value.map((a) => a.id)).size === value.length &&
+  // Two waiting for the same price would tell the owner twice
+  value.filter((a) => a.status.is === 'on').every((a, i, on) => on.findIndex((b) => sameLine(a, b)) === i);

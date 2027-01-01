@@ -5,7 +5,7 @@ import { dataDate } from '@/lib/format';
 import { instrumentName, type PracticeView } from '@/practice';
 import { space } from '@/theme/tokens';
 import type { Actions } from './actions';
-import { frozenStocks, looseOrders, orderTitle, rollHref } from './present';
+import { frozenStocks, looseOrders, orderTitle, rollHref, stoppedStocks } from './present';
 import { Buttons, Card, go, Line, Title, Warn } from './ui';
 import { priceText } from './words';
 
@@ -22,6 +22,22 @@ export function Frozen({ view, actions }: Props) {
         accessibilityLabel={`Close ${stock.symbol} at the last price`}
         disabled={actions.busy}
         onPress={() => actions.askCloseFrozen(stock)}
+      />
+    </Card>
+  ));
+}
+
+export function Stopped({ view, actions }: Props) {
+  return stoppedStocks(view).map((stock) => (
+    <Card key={stock.symbol}>
+      <Text weight="semibold" accessibilityRole="header">{`${stock.symbol} has stopped trading`}</Text>
+      <Text variant="secondary">{`There has been no newer price since ${dataDate(stock.last.date)}. You can close it at that last known price.`}</Text>
+      <Line label={`Last known price, ${dataDate(stock.last.date)}`} value={priceText(stock.last.price)} />
+      <StockButton
+        label="Close by hand"
+        accessibilityLabel={`Close ${stock.symbol} by hand at its last known price`}
+        disabled={actions.busy}
+        onPress={() => actions.askCloseStopped(stock)}
       />
     </Card>
   ));

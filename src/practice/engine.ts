@@ -7,16 +7,17 @@ import type { createDatabase, Reader, Tx } from '../lib/database.ts';
 import { createQueue } from '../lib/queue.ts';
 import type { Close, CloseAnswer } from '../prices/parse.ts';
 import type { Prices } from '../prices/types.ts';
+import { round4 } from './book.ts';
 import { checkState } from './check.ts';
 import { instrumentName, keyOf, today, validInstrument } from './instruments.ts';
-import { closeKey, dataFor, noMarket, oldSince, priceOf, stockData, type Market } from './market.ts';
+import { closeKey, dataFor, fromFuture, noMarket, priceOf, sharePrice, stockData, type Market } from './market.ts';
 import { historyCsv, trades, type Trade } from './replay.ts';
 import {
   awaitingClose,
   checkWaiting,
   evaluate,
   isExpired,
-  oldPrice,
+  priceProblem,
   problem,
   retryCodes,
   shapeProblem,
@@ -28,21 +29,21 @@ import {
   book,
   cancelExpired,
   cancelOrder,
-  closeInTerms,
+  byHandFor,
   emptyState,
-  expiryOutcome,
   fillOrder,
   isLive,
   nextToSettle,
   notice,
   settle,
   startingCashRange,
+  stoppedStock,
   syncSplits,
   termsFor,
   tidy,
 } from './state.ts';
-import type { Instrument, Limits, OrderInput, PracticeOrder, PracticeState, Problem, RollStep } from './types.ts';
-import { closable, rollStep, viewOf, type ByHand, type PracticeView } from './view.ts';
+import type { ByHand, Instrument, Limits, OrderInput, PracticeOrder, PracticeState, Problem, RollStep } from './types.ts';
+import { closable, rollStep, viewOf, type PracticeView } from './view.ts';
 
 export interface Outcome {
   /** `notPlaced`: nothing was saved; the same id can be sent again */
@@ -113,6 +114,23 @@ const notPlaced = (why: Problem, price: number | null = null): Outcome => ({ sta
 const refusedUnsaved = (why: Problem): Outcome => ({ status: 'refused', problem: why, order: null, price: null });
 const changedMeanwhile = () => notPlaced(problem('noPrices', 'The practice account changed meanwhile. Nothing was placed; try again.'));
 
+type Closing = PracticeState['positions'][number] & { price: number };
+
+/** Sells everything of a stock, or buys it back, at these prices, with no fee, and cancels its orders. */
+function closeAll(state: PracticeState, symbol: string, source: 'frozen' | 'stopped', closing: Closing[], at: Date) {
+  const link = `${source}-${state.nextSeq}`;
+  for (const p of closing) {
+    const side = p.qty > 0 ? 'sell' : 'buy';
+    book(
+      state,
+      { effectiveOn: today(at), orderId: null, link, source, instrument: p.instrument, side, qty: Math.abs(p.qty), price: p.price, fee: 0 },
+      at,
+    );
+    notice(state, at, 'frozen', symbol, `${instrumentName(p.instrument)} was closed at $${p.price} a share.`);
+  }
+  for (const o of state.orders) if (isLive(o) && o.instrument.symbol === symbol) cancelOrder(state, o, null, at);
+}
+
 export function createPractice({ db, prices, now }: Deps) {
   db.register(schema);
   const inTurn = createQueue();
@@ -181,6 +199,8 @@ export function createPractice({ db, prices, now }: Deps) {
       }),
       ...expired.map(async ({ symbol, expiry }) => {
         const close: CloseAnswer | null = await prices.closeOn(symbol, expiry).catch(() => null);
+        // Offline or a busy service is no answer
+        if (close && (close.ok || close.problem === 'notYet' || close.problem === 'notFound')) market.answered.add(closeKey(symbol, expiry));
         if (close?.ok) market.closes.set(closeKey(symbol, expiry), close.value);
         else if (close && 'byHand' in close) market.byHand.set(closeKey(symbol, expiry), close.byHand as Close);
       }),
@@ -188,8 +208,20 @@ export function createPractice({ db, prices, now }: Deps) {
     return market;
   }
 
+  /** Keeps the last price seen of each stock, the only one left should it stop being listed. */
+  function remember(state: PracticeState, market: Market) {
+    const at = now();
+    for (const terms of state.stocks) {
+      const data = dataFor(market, terms.symbol);
+      const price = sharePrice(state, market, terms.symbol, at);
+      if (!data || price === null || !Number.isFinite(Date.parse(data.at)) || fromFuture(data, at)) continue;
+      if (!terms.last || Date.parse(data.at) >= Date.parse(terms.last.at)) terms.last = { price, at: new Date(data.at).toISOString() };
+    }
+  }
+
   function recordTotal(state: PracticeState, market: Market) {
     const at = now();
+    remember(state, market);
     if (!state.fills.length || awaitingClose(state, at)) return;
     const worth = valuesOf(state, market, at);
     if (!worth) return;
@@ -429,13 +461,15 @@ export function createPractice({ db, prices, now }: Deps) {
       return { step, buy: null, sell: refusedUnsaved(wrong ?? problem('badOrder', 'Sell an option on the same stock, or leave the roll.')) };
     }
     const taken = state.orders.find((o) => o.id === next.id);
-    if (next.id === roll.buyId || (taken && next.id !== roll.sell.id)) {
+    // A number already used stands for that order alone
+    if (next.id === roll.buyId || (taken && (next.id !== roll.sell.id || !sameOrder(taken, next)))) {
       return { step, buy: null, sell: refusedUnsaved(problem('idReused', 'Start the sale again.')) };
     }
     await change((s) => {
       const saved = s.rolls.find((r) => r.id === id)!;
       for (const o of s.orders) if (o.id === saved.sell.id && o.id !== next.id && o.status === 'pending') cancelOrder(s, o, null, now());
-      saved.sell = next;
+      // An order that has run keeps what it was: the saved sale must go on matching it
+      if (!taken || taken.status === 'pending') saved.sell = next;
     });
     return advanceRoll(id);
   }
@@ -503,12 +537,15 @@ export function createPractice({ db, prices, now }: Deps) {
           if (!position || i?.kind !== 'option' || nextToSettle(state, at).get(i.symbol) !== i) {
             return no('waitingForExpiry', 'This option is no longer waiting. Look at what you hold.');
           }
-          const found: Close | undefined = market.byHand.get(closeKey(i.symbol, i.expiry));
-          const data = dataFor(market, i.symbol);
-          if (!found || !data) return no('noPrices', 'The last close couldn’t be checked. Nothing was settled; try again.');
-          const close = closeInTerms(state, data, i.symbol, found.close, at);
-          const outcome = expiryOutcome(state, i, position.qty, close);
-          if (found.date !== shown.date || close !== shown.close || outcome.assigned !== shown.assigned || outcome.price !== shown.price) {
+          const found = byHandFor(state, market, i, position.qty, at);
+          if (!found) return no('noPrices', 'The last price couldn’t be checked. Nothing was settled; try again.');
+          if (
+            found.date !== shown.date ||
+            found.close !== shown.close ||
+            found.assigned !== shown.assigned ||
+            found.price !== shown.price ||
+            !found.stopped !== !shown.stopped
+          ) {
             return no('priceMoved', 'The figures have changed. Nothing was settled; look again and confirm.');
           }
           settle(state, market, key, at, found);
@@ -517,6 +554,34 @@ export function createPractice({ db, prices, now }: Deps) {
         // What waited for it can move on
         if (done.ok) await catchUpNow();
         return done;
+      }),
+
+    /**
+     * The way out of a stock that has stopped trading: closes everything of it at the last known
+     * price, options at what that price makes them worth, but only as shown and confirmed.
+     */
+    closeStopped: (symbol: string, shown: { date: string; price: number }) =>
+      inTurn(async (): Promise<Done> => {
+        const { market } = await catchUpNow();
+        return change((state): Done => {
+          const at = now();
+          const last = stoppedStock(state, market, symbol, at);
+          if (!last || !state.positions.some((p) => p.instrument.symbol === symbol)) {
+            return { ok: false, problem: problem('noPrices', `${symbol} can’t be closed this way now. Nothing was closed.`) };
+          }
+          if (last.date !== shown.date || last.price !== shown.price) {
+            return { ok: false, problem: problem('priceMoved', 'The figures have changed. Nothing was closed; look again and confirm.') };
+          }
+          const closing = state.positions
+            .filter((p) => p.instrument.symbol === symbol)
+            .map((p) => {
+              const i = p.instrument;
+              const price = i.kind === 'share' ? last.price : round4(Math.max(0, i.right === 'call' ? last.price - i.strike : i.strike - last.price));
+              return { ...p, price };
+            });
+          closeAll(state, symbol, 'stopped', closing, at);
+          return { ok: true };
+        });
       }),
 
     /** The way out of a split that couldn't be applied: sells everything of that stock at the latest price. */
@@ -531,23 +596,13 @@ export function createPractice({ db, prices, now }: Deps) {
           }
           const held = state.positions.filter((p) => p.instrument.symbol === symbol);
           const data = dataFor(market, symbol);
-          const since = data && oldSince(data, at);
-          if (since) return { ok: false, problem: oldPrice(symbol, since, 'Nothing was closed') };
+          const unusable = data && priceProblem(symbol, data, at, 'Nothing was closed');
+          if (unusable) return { ok: false, problem: unusable };
           const closing = held.map((p) => ({ ...p, price: priceOf(state, market, p.instrument, at) }));
           if (closing.some((p) => p.price === null)) {
             return { ok: false, problem: problem('noPrices', `The price of ${symbol} couldn’t be reached. Nothing was closed; try again.`) };
           }
-          const link = `frozen-${state.nextSeq}`;
-          for (const p of closing) {
-            const side = p.qty > 0 ? 'sell' : 'buy';
-            book(
-              state,
-              { effectiveOn: today(at), orderId: null, link, source: 'frozen', instrument: p.instrument, side, qty: Math.abs(p.qty), price: p.price!, fee: 0 },
-              at,
-            );
-            notice(state, at, 'frozen', symbol, `${instrumentName(p.instrument)} was closed at $${p.price} a share.`);
-          }
-          for (const o of state.orders) if (isLive(o) && o.instrument.symbol === symbol) cancelOrder(state, o, null, at);
+          closeAll(state, symbol, 'frozen', closing as Closing[], at);
           return { ok: true };
         });
       }),

@@ -20,7 +20,7 @@ import {
   type Proposed,
 } from './book.ts';
 import { amountText, dayName, instrumentName, isWeekend, keyOf, moneyText, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
-import { dataFor, oldSince, priceOf, sharePrice, type Market } from './market.ts';
+import { dataFor, fromFuture, oldSince, priceOf, sharePrice, type Market, type StockData } from './market.ts';
 import type { Code, OrderInput, PracticeState, Problem } from './types.ts';
 
 export const problem = (code: Code, message: string): Problem => ({ code, message });
@@ -29,8 +29,14 @@ export const retryCodes: Code[] = ['noPrices', 'oldPrice', 'noEstimate', 'priceM
 
 const noPrices = (name: string) => problem('noPrices', `The price of ${name} couldn’t be reached. Nothing was placed; try again.`);
 
-export const oldPrice = (symbol: string, day: string, nothing = 'Nothing was placed') =>
-  problem('oldPrice', `The last price of ${symbol} is from ${dayName(day)}, too old to trade on. ${nothing}; try again later.`);
+/** Why the price on file can't be traded at: from an earlier session, or stamped in the future. Null when it can. */
+export function priceProblem(symbol: string, data: StockData, now: Date, nothing = 'Nothing was placed'): Problem | null {
+  const since = oldSince(data, now);
+  if (since) return problem('oldPrice', `The last price of ${symbol} is from ${dayName(since)}, too old to trade on. ${nothing}; try again later.`);
+  return fromFuture(data, now)
+    ? problem('oldPrice', `The price of ${symbol} is stamped later than your phone’s time. ${nothing}; check the time on your phone and try again.`)
+    : null;
+}
 
 export const isExpired = (expiry: string, now: Date) => now.getTime() >= expiryMoment(expiry).getTime();
 
@@ -289,8 +295,8 @@ export function evaluate(state: PracticeState, market: Market, input: OrderInput
         : problem('noEstimate', `${i.symbol} hasn’t enough price history to estimate an option price.`),
     );
   }
-  const since = oldSince(data, now);
-  if (since) return stop(oldPrice(i.symbol, since));
+  const unusable = priceProblem(i.symbol, data, now);
+  if (unusable) return stop(unusable);
   result.fillPrice = input.limit ?? withSlippage(result.price, input.side);
   result.amount = input.qty * result.fillPrice * multiplierOf(i);
   const order: Proposed = { instrument: i, side: input.side, qty: input.qty, price: round4(result.fillPrice) };
@@ -320,7 +326,7 @@ export function checkWaiting(state: PracticeState, market: Market, id: string, p
   const order = state.orders.find((o) => o.id === id)!;
   const i = order.instrument;
   const data = dataFor(market, i.symbol);
-  if (!data || oldSince(data, now)) return 'hold';
+  if (!data || priceProblem(i.symbol, data, now)) return 'hold';
   const account = accountOf(state, id);
   const older = olderOnly(state, id);
   const shrinks = onlyShrinks(older, i, order.side, order.qty);

@@ -1,11 +1,11 @@
 /** Changes to the saved account. Each function edits a fresh copy inside one transaction. Pure. */
 import { previousTradingDay, isTradingDay } from '../logic/market-calendar.ts';
 import { applyFill, fee, round4 } from './book.ts';
-import { amountText, dayName, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today } from './instruments.ts';
-import type { Close } from '../prices/parse.ts';
-import { closeKey, dataFor, oldSince, termsFactor, type Market, type StockData } from './market.ts';
-import { describeOrder, isExpired } from './rules.ts';
-import type { Fill, Instrument, Limits, NoticeCode, PracticeOrder, PracticeState, Problem, StockTerms } from './types.ts';
+import { amountText, dayName, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
+import { closeKey, dataFor, stoppedSince, termsFactor, type Market, type StockData } from './market.ts';
+import { appliedThrough } from './replay.ts';
+import { describeOrder, isExpired, unsettled } from './rules.ts';
+import type { ByHand, Fill, Instrument, Limits, NoticeCode, PracticeOrder, PracticeState, Problem, StockTerms } from './types.ts';
 
 export const startingCashRange = { min: 100, max: 100_000_000, usual: 100_000 };
 
@@ -58,6 +58,10 @@ export function termsFor(state: PracticeState, symbol: string, now: Date): Stock
  * afresh, and rolls whose buy back was never placed.
  */
 export function tidy(state: PracticeState) {
+  // Saved terms from before a recorded split are put right, so that the account can go on being saved
+  for (const terms of state.stocks) {
+    for (const s of state.splits) if (s.symbol === terms.symbol && s.date > terms.splitsThrough) terms.splitsThrough = s.date;
+  }
   state.rolls = state.rolls.filter((r) => state.orders.some((o) => o.id === r.buyId));
   state.stocks = state.stocks.filter(
     (s) => state.positions.some((p) => p.instrument.symbol === s.symbol) || state.orders.some((o) => isLive(o) && o.instrument.symbol === s.symbol),
@@ -111,10 +115,14 @@ export function syncSplits(state: PracticeState, market: Market, symbol: string,
   }
   terms.checkedOn = day;
   let changed = false;
-  const due = data.splits.filter((s) => s.date > terms.splitsThrough && s.date <= upTo && s.date <= day && s.ratio > 0 && s.ratio !== 1);
+  const through = appliedThrough(state, terms);
+  const due = data.splits.filter((s) => s.date > through && s.date <= upTo && s.date <= day && s.ratio > 0 && s.ratio !== 1);
   for (const { date, ratio } of due.sort((a, b) => (a.date < b.date ? -1 : 1))) {
     changed = true;
-    if (!(Number.isInteger(ratio) && ratio > 1)) {
+    // Two strikes that round into one can't be told apart afterwards, so that split can't be applied either
+    const after = state.positions.filter((p) => p.instrument.symbol === symbol).map((p) => splitInstrument(p.instrument, ratio));
+    const apart = new Set(after.map(keyOf)).size === after.length && after.every(validInstrument);
+    if (!(Number.isInteger(ratio) && ratio > 1 && apart)) {
       freeze(state, terms, date, ratio, now, `${symbol} split in a way that can’t be applied, so it is frozen. You can close it at the latest price.`, except);
       break;
     }
@@ -129,6 +137,7 @@ export function syncSplits(state: PracticeState, market: Market, symbol: string,
         cancelOrder(state, order, { code: 'split', message: `${symbol} split, so its price and strikes changed.` }, now);
       }
     }
+    if (terms.last) terms.last.price = round4(terms.last.price / ratio);
     state.splits.push({ seq: state.nextSeq++, at: now.toISOString(), symbol, date, ratio });
     terms.splitsThrough = date;
     notice(state, now, 'split', symbol, `${symbol} split: one share became ${amountText(ratio)}. Your shares, contracts, average price and strikes were adjusted.`);
@@ -224,19 +233,51 @@ export function nextToSettle(state: PracticeState, now: Date) {
 }
 
 /**
- * Settles one expired option at the close of its last session, or at the one the owner chose by hand.
- * False when the close isn't known yet. Expiry skips the limits and the pause, and has no fee or
- * slippage.
+ * A stock without a newer price for a month, whose holdings can be closed by hand at the last one.
+ * Expired options on it are settled first.
  */
-export function settle(state: PracticeState, market: Market, key: string, now: Date, byHand: Close | null = null): boolean {
+export function stoppedStock(state: PracticeState, market: Market, symbol: string, now: Date) {
+  return unsettled(state, symbol, now) ? null : stoppedSince(state, market, symbol, now, 30);
+}
+
+/** More than a year old: Yahoo's split history may no longer reach back to it. */
+const beyondSplitHistory = (expiry: string, now: Date) => daysBetween(expiry, today(now)) > 360;
+
+/**
+ * What the owner may settle an expired option at when it can't settle by itself, or null. The last
+ * close before expiry once two later sessions have prices; after a week without any newer price,
+ * the last one there is.
+ */
+export function byHandFor(state: PracticeState, market: Market, i: Instrument & { kind: 'option' }, position: number, now: Date): ByHand | null {
+  const key = closeKey(i.symbol, i.expiry);
+  const data = dataFor(market, i.symbol);
+  const known = market.byHand.get(key) ?? (beyondSplitHistory(i.expiry, now) ? usableClose(market, i.symbol, i.expiry) : null);
+  if (known && data) {
+    const close = closeInTerms(state, data, i.symbol, known.close, now);
+    return { date: known.date, close, ...expiryOutcome(state, i, position, close) };
+  }
+  if (!market.answered.has(key) || daysBetween(i.expiry, today(now)) < 7) return null;
+  const last = stoppedSince(state, market, i.symbol, now, 7);
+  return last && { date: last.date, close: last.price, ...expiryOutcome(state, i, position, last.price), stopped: true };
+}
+
+/**
+ * Settles one expired option at the close of its last session, or at what the owner confirmed by
+ * hand. False when the close isn't known yet. Expiry skips the limits and the pause, and has no fee
+ * or slippage.
+ */
+export function settle(state: PracticeState, market: Market, key: string, now: Date, byHand: ByHand | null = null): boolean {
   const position = state.positions.find((p) => keyOf(p.instrument) === key);
   if (!position || position.instrument.kind !== 'option') return true;
   const i = position.instrument;
-  const data = dataFor(market, i.symbol);
-  const found = byHand ?? usableClose(market, i.symbol, i.expiry);
-  // An old price on file means the prices as a whole can't be relied on yet
-  if (!data || !found || (!byHand && oldSince(data, now))) return false;
-  const close = closeInTerms(state, data, i.symbol, found.close, now);
+  let close = byHand?.close;
+  if (close === undefined) {
+    // The close is from its own day, so no newer price is needed. The splits since must be known.
+    const data = dataFor(market, i.symbol);
+    const found = usableClose(market, i.symbol, i.expiry);
+    if (!data || !found || beyondSplitHistory(i.expiry, now)) return false;
+    close = closeInTerms(state, data, i.symbol, found.close, now);
+  }
   const qty = Math.abs(position.qty);
   const short = position.qty < 0;
   const { assigned, price } = expiryOutcome(state, i, position.qty, close);
@@ -244,7 +285,7 @@ export function settle(state: PracticeState, market: Market, key: string, now: D
   const link = `${assigned ? 'assign' : 'expiry'}-${state.nextSeq}`;
   const base = { effectiveOn: i.expiry, orderId: null, link, source: assigned ? ('assignment' as const) : ('expiry' as const), fee: 0 };
   const name = instrumentName(i);
-  const how = byHand ? ` It was settled by hand at the close of ${dayName(byHand.date)}.` : '';
+  const how = byHand ? ` It was settled by hand at the ${byHand.stopped ? 'last known price, from' : 'close of'} ${dayName(byHand.date)}.` : '';
 
   book(state, { ...base, instrument: i, side: short ? 'buy' : 'sell', qty, price }, now);
   if (assigned) {

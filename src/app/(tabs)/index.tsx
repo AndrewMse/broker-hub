@@ -30,7 +30,7 @@ import { Text } from '@/components/Text';
 import { WorthALook } from '@/components/worth/WorthALook';
 import { missingValue, dataDate, money, moneyOrUnknown, optionLabel, percent, quantity } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
-import { buildOverview, type LeftOutItem, type OverviewBrokerCard, type OverviewTaxSection } from '@/logic/overview';
+import { buildOverview, leftOutText, type LeftOutItem, type OverviewBrokerCard, type OverviewTaxSection } from '@/logic/overview';
 import { color, flagPalette, radius, space } from '@/theme/tokens';
 
 type Grouping = 'byBroker' | 'together';
@@ -138,16 +138,7 @@ export default function Overview() {
     }
   }
 
-  const leftOutSummary = view
-    ? [
-        view.leftOutCount > 0 &&
-          (view.leftOutCount === 1 ? '1 holding without a known value' : `${view.leftOutCount} holdings without a known value`),
-        view.cashLeftOutCount > 0 &&
-          (view.cashLeftOutCount === 1 ? '1 cash balance without an exchange rate' : `${view.cashLeftOutCount} cash balances without an exchange rate`),
-      ]
-        .filter(Boolean)
-        .join(' and ')
-    : '';
+  const leftOutSummary = view ? leftOutText(view.leftOutCount, view.cashLeftOutCount) : '';
 
   return (
     <ScrollView
@@ -457,6 +448,7 @@ export default function Overview() {
                         </Text>
                         <Text variant="secondary" tone={section.hasAccounts ? 'ink' : 'inkMuted'}>
                           {section.hasAccounts ? moneyOrUnknown(section.subtotalBase, p.currency) : 'None added'}
+                          {section.leftOut + section.cashLeftOut > 0 && section.subtotalBase !== null ? ', partly' : ''}
                         </Text>
                       </View>
                     ))}
@@ -593,6 +585,7 @@ function TaxBrokerSection({
           </Text>
         )}
       </View>
+      <NotCounted holdings={section.leftOut} cash={section.cashLeftOut} />
 
       {!section.hasAccounts ? (
         <View
@@ -723,13 +716,7 @@ function BrokerOverviewBlock({
           </Pressable>
         )}
 
-        {card.leftOut > 0 && (
-          <Text variant="small" weight="regular" tone="loss">
-            {card.leftOut === 1
-              ? '1 holding without a known value isn’t in this subtotal.'
-              : `${card.leftOut} holdings without a known value aren’t in this subtotal.`}
-          </Text>
-        )}
+        <NotCounted holdings={card.leftOut} cash={card.cashLeftOut} />
       </View>
 
       {card.groups.map((g) => (
@@ -791,6 +778,15 @@ function BrokerFreshnessLine({ card }: { card: OverviewBrokerCard }) {
   );
 }
 
+function NotCounted({ holdings, cash }: { holdings: number; cash: number }) {
+  if (!holdings && !cash) return null;
+  return (
+    <Text variant="small" weight="regular" tone="loss">
+      Not in this subtotal: {leftOutText(holdings, cash)}.
+    </Text>
+  );
+}
+
 function CashCard({
   title,
   totalBase,
@@ -841,6 +837,7 @@ function CashCard({
             </View>
             <Text variant="secondary" tone="inkMuted">
               {money(c.amount, c.currency)}
+              {c.valueBase === null ? ' · no exchange rate' : ''}
             </Text>
           </View>
         );

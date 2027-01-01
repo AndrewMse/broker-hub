@@ -1,5 +1,5 @@
 import type { BrokerId } from '../api/types.ts';
-import { withoutCancelled } from '../book/cancelled.ts';
+import { withoutCancelled, type Answer } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade, TradeOption } from '../book/types.ts';
 import { hasExpired } from '../logic/options.ts';
 import { exchangeDay } from '../tax/dates.ts';
@@ -147,8 +147,8 @@ function notesFor(accounts: BookAccount[], trades: BookTrade[]) {
   return notes;
 }
 
-export function optionBook(accounts: BookAccount[], allTrades: BookTrade[], now: Date): OptionBook {
-  const trades = countedTrades(withoutCancelled(allTrades));
+export function optionBook(accounts: BookAccount[], allTrades: BookTrade[], now: Date, answers: Answer[] = []): OptionBook {
+  const trades = countedTrades(withoutCancelled(allTrades, answers), answers);
   const holdings = accounts.flatMap((a) => a.holdings);
   const holdingOf = new Map(holdings.map((h) => [`${h.broker}|${h.id}`, h]));
 
