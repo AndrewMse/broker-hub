@@ -79,13 +79,15 @@ export default function StockPage() {
     }),
   });
 
-  // Chart metadata can omit the name, and chart data can be missing for a known listing.
+  const missingPrice = facts.error instanceof PriceError &&
+    (facts.error.problem === 'unreadable' || facts.error.problem === 'notFound');
+
+  // A listing can still be known when its chart is missing or doesn't include a price.
   const details = useQuery({
     ...marketQueryOptions,
     queryKey: [mode, 'stockListing', code],
     enabled: valid && mode !== 'finding' &&
-      (facts.error instanceof PriceError && facts.error.problem === 'unreadable' ||
-      !!facts.data && (!facts.data.listing.exchange || facts.data.listing.name === code)),
+      (missingPrice || !!facts.data && (!facts.data.listing.exchange || facts.data.listing.name === code)),
     queryFn: () => askYahoo(async () => {
       const matches = priceResult(await prices.search(code), 'Couldn’t read the stock details.');
       return matches.find((item) => cleanCode(item.code) === code) ?? null;
@@ -95,6 +97,12 @@ export default function StockPage() {
   const listing = details.data ?? facts.data?.listing;
   const name = listing?.name !== code ? listing?.name ?? saved?.name : saved?.name;
   const exchange = facts.data?.listing.exchange || listing?.exchange || saved?.exchange;
+  const loadingPrice = facts.isPending || (missingPrice && details.isPending && !saved);
+  const priceMessage = missingPrice && (listing || saved) ? 'Yahoo didn’t send a price.' : facts.error?.message ?? 'Price unknown.';
+  const retryPrice = () => {
+    void facts.refetch();
+    if (details.isError) void details.refetch();
+  };
   const currency = facts.data?.listing.currency;
   const move = facts.data ? dayMove(facts.data.price, facts.data.previousClose) : null;
   const canAdd = listing?.type === 'stock';
@@ -106,9 +114,9 @@ export default function StockPage() {
       <View style={panel}>
         <View style={{ gap: space.xs }}>
           <Text variant="title" accessibilityRole="header">{name ?? (code || 'Stock')}</Text>
-          {valid && <Text variant="secondary" tone="inkMuted">{[code, exchange].filter(Boolean).join(' · ')}</Text>}
+          {valid && (name || exchange) && <Text variant="secondary" tone="inkMuted">{[name ? code : null, exchange].filter(Boolean).join(' · ')}</Text>}
         </View>
-        {!valid ? <Text accessibilityRole="alert">That is not a stock code. Try a code like AAPL.</Text> : facts.isPending ? <Loading /> : (
+        {!valid ? <Text accessibilityRole="alert">That is not a stock code. Try a code like AAPL.</Text> : loadingPrice ? <Loading /> : (
           <>
             {facts.data && currency ? (
               <View style={{ gap: space.xs }}>
@@ -120,8 +128,8 @@ export default function StockPage() {
               </View>
             ) : (
               <>
-                <Text accessibilityRole="alert">{facts.error?.message ?? 'Price unknown.'}</Text>
-                <StockButton label="Try again" onPress={() => facts.refetch()} />
+                <Text accessibilityRole="alert">{priceMessage}</Text>
+                <StockButton label="Try again" onPress={retryPrice} />
               </>
             )}
             {watch.isError ? (

@@ -5,7 +5,7 @@ import type { StockFacts } from '../prices/types.ts';
 
 export function holdingsFor(accounts: BookAccount[], code: string, facts?: StockFacts) {
   const isins = new Set(accounts.flatMap((account) => account.holdings.flatMap((holding) =>
-    holding.code?.toUpperCase() === code && holding.isin ? [holding.isin] : [],
+    !holding.option && holding.code?.toUpperCase() === code && holding.isin ? [holding.isin] : [],
   )));
   const sameCompany = isins.size === 1 ? [...isins][0] : null;
 

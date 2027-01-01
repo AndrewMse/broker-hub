@@ -118,6 +118,8 @@ function SampleMarkets({ top, paddingTop }: { top: ReactNode; paddingTop: number
                     accessibilityState={{ selected: active }}
                     onPress={() => setAssetClass(c.id)}
                     style={{
+                      minHeight: 44,
+                      justifyContent: 'center',
                       paddingHorizontal: 14,
                       paddingVertical: 8,
                       borderRadius: radius.round,
@@ -135,7 +137,7 @@ function SampleMarkets({ top, paddingTop }: { top: ReactNode; paddingTop: number
             </ScrollView>
           )}
 
-          {brokers.length > 0 && !(markets.error instanceof NotAvailableError) && <Segmented options={brokerOptions} value={brokerFilter} onChange={setBrokerFilter} labels={brokerLabels} />}
+          {brokers.length > 0 && !(markets.error instanceof NotAvailableError) && <Segmented options={brokerOptions} value={brokerFilter} onChange={setBrokerFilter} labels={brokerLabels} style={{ minHeight: 52 }} />}
           {(markets.isPending || accounts.isPending) && <Loading />}
           {markets.isError && <LoadError what="markets" error={markets.error} onRetry={() => markets.refetch()} />}
         </View>
