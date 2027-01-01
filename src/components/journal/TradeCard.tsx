@@ -7,7 +7,7 @@ import { noteLength, reasonLength } from '@/journal/model';
 import { color, font, radius, space } from '@/theme/tokens';
 import { resultText, resultTone } from './words';
 
-// Tradeo's suggestions
+// Suggested reasons
 const ideas = ['Premium income', 'Good price', 'Rising trend', 'Bounce after a fall', 'News or earnings', 'Long-term hold', 'Protection', 'Gut feeling'];
 
 interface Props {

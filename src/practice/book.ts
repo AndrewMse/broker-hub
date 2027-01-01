@@ -1,5 +1,5 @@
 /**
- * Position arithmetic and what sold options tie up. Ported from Tradeo's `positions.py` and
+ * Position arithmetic and what sold options tie up. Ported from the older `positions.py` and
  * `cover.py`, priced per share. Pure.
  */
 import { keyOf, multiplierOf } from './instruments.ts';

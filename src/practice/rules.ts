@@ -1,6 +1,6 @@
 /**
  * Every check on one order, the same for the preview, for placing and for a waiting order about to
- * fill. Ported from Tradeo's `cover.py` and the risk service's `/check`. Pure.
+ * fill. Ported from the older `cover.py` and the risk service's `/check`. Pure.
  */
 import { expiryMoment } from '../logic/options.ts';
 import {

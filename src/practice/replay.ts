@@ -1,6 +1,6 @@
 /**
  * What the fills add up to, always in `seq` order: the account rebuilt, trades for the journal,
- * reopened positions and the history file. Ported from Tradeo's `journal.js` and `reopened.py`.
+ * reopened positions and the history file. Ported from the older `journal.js` and `reopened.py`.
  * Pure.
  */
 import { applyFill } from './book.ts';
