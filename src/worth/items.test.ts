@@ -57,3 +57,21 @@ test('close-a-loss is worked out only near the end of the year', () => {
   assert.equal(nearYearEnd('2026-11-16'), true);
   assert.equal(nearYearEnd('2026-11-15'), false);
 });
+
+test('from the New York close on the expiry day an option is no longer open', () => {
+  const accounts = [account([option('a', 'AAA', 'put', 90, '2026-12-28')])];
+  const open = look({ accounts, market: market([['AAA', facts(80)]]), now: new Date('2026-12-28T20:59:00Z') });
+  assert.equal(open.length, 1);
+  assert.deepEqual(look({ accounts, market: market([['AAA', facts(80)]]), now: new Date('2026-12-28T21:00:00Z') }), []);
+});
+
+test('tax dates count days by the Romanian calendar, option dates by New York’s', () => {
+  const declaration = { year: 2026, by: '2027-05-25' };
+  // 06:00 on 25 May in Bucharest, still the 24th in New York
+  assert.equal(look({ now: new Date('2027-05-25T03:00:00Z'), declaration })[0].text, 'Your 2026 tax declaration is due today.');
+  assert.deepEqual(look({ now: new Date('2027-05-25T21:00:00Z'), declaration }), []);
+  const lossDay = { year: 2026, day: '2026-12-28' };
+  assert.deepEqual(look({ now: new Date('2026-12-28T23:00:00Z'), lossDay }), []);
+  const got = look({ now: new Date('2026-12-28T23:00:00Z'), accounts: [account([option('b', 'BBB', 'put', 90, '2026-12-30')])], market: market([['BBB', facts(100)]]) });
+  assert.equal(got[0].text, 'Your BBB put at $90 expires in 2 days.');
+});
