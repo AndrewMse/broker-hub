@@ -86,8 +86,7 @@ test('a statement is shown first, then saved beside the holdings, once', async (
 
 test('a restore replaces the book and the tax figures together, or neither', async () => {
   const { book, store, service } = setup();
-  const { form: _, ...trade } = sale();
-  await book.save(account(), [trade]);
+  await book.save(account(), [sale()]);
   await service.setOtherIncome(2026, 100);
   const parts = [store.part];
   const restore = async (text: string, write = store.write) => {

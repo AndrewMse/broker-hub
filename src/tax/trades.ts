@@ -4,8 +4,7 @@ import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
 
 /** The book's trades into results, one per sale, in the trade's own currency. Pure. */
 
-/** The book's trade. `form` is read once the connections save it, as they do for holdings. */
-export type TaxTrade = BookTrade & { form?: BookHolding['form'] | null };
+export type TaxTrade = BookTrade;
 
 export type Result = Omit<RealTaxResult, 'lei'> & {
   countYear: number;

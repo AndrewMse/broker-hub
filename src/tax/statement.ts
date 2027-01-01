@@ -132,6 +132,7 @@ export function readActivityStatement(text: string): ImportedStatement {
     const commission = number(r['Comm/Fee']);
     const realized = number(r['Realized P/L']);
     const holding = `ibkr:${conid}`;
+    const kind = info[symbol].kind;
     const key = `csv:${conid}:${at[1]}T${at[2] ?? '00:00:00'}:${qty}:${price}`;
     const n = (occurrences.get(key) ?? 0) + 1;
     occurrences.set(key, n);
@@ -139,6 +140,7 @@ export function readActivityStatement(text: string): ImportedStatement {
       id: `${key}:${n}`,
       broker: 'ibkr',
       holding,
+      form: kind === 'fund' ? 'etf' : kind,
       at: at[2] ? `${at[1]}T${at[2]}` : at[1],
       qty,
       price: price / units,
