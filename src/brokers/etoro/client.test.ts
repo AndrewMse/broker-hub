@@ -50,11 +50,12 @@ test('holdings are gathered per stock, direction and kind, copies included', asy
 test('closed trades: money is in dollars, and unknown for other currencies', async () => {
   const { trades, dividends } = await read();
   assert.deepEqual(trades[0], {
-    id: '50:2026-02-02T10:00:00Z', broker: 'etoro', holding: 'etoro:101', at: '2026-02-02T10:00:00Z',
+    id: '50:2026-02-02T10:00:00Z', broker: 'etoro', holding: 'etoro:101', form: 'share', at: '2026-02-02T10:00:00Z',
     qty: -2, price: 95, fee: 1, currency: 'USD', realized: 30, country: null,
   });
   // Closing a sale is a buy. 12.5 put into 1 unit at 10: not a dollar price.
   assert.equal(trades[1].qty, 1);
+  assert.equal(trades[1].form, 'cfd');
   assert.equal(trades[1].realized, null);
   assert.equal(trades[1].currency, 'XXX');
   // eToro's interface has no dividends or tax withheld: none are returned, which is not "no income"

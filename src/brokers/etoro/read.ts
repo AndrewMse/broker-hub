@@ -166,6 +166,13 @@ export function readHoldings(positions: Position[], instruments: Map<number, Ins
   });
 }
 
+/** eToro doesn't mark closed CFDs. Borrowed, sold-first, and anything that can't be owned there was one. */
+function closedForm(type: string, isBuy: boolean, leverage: number | null): BookTrade['form'] {
+  if (!isBuy || (leverage ?? 1) > 1 || (!/crypto/i.test(type) && /commodit|currenc|indic|forex/i.test(type))) return 'cfd';
+  if (!type || leverage === null) return null;
+  return /crypto/i.test(type) ? 'crypto' : /etf/i.test(type) ? 'etf' : /stock|share|equit/i.test(type) ? 'share' : null;
+}
+
 /** Closed trades. The money fields' currency isn't stated; the account is in dollars. */
 export function readTrades(rows: Row[], instruments: Map<number, Instrument>, currencies: Map<number, string>): BookTrade[] {
   return rows.map((t) => {
@@ -185,6 +192,7 @@ export function readTrades(rows: Row[], instruments: Map<number, Instrument>, cu
       id: `${number(t.positionId)}:${closed}`,
       broker: 'etoro',
       holding: `etoro:${instrumentId}`,
+      form: closedForm(instruments.get(instrumentId)?.type ?? '', t.isBuy as boolean, maybeNumber(t.leverage)),
       at: closed,
       // Closing a purchase is a sale
       qty: t.isBuy ? -units : units,

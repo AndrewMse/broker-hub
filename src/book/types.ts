@@ -41,6 +41,8 @@ export interface BookTrade {
   id: string;
   broker: BrokerId;
   holding: string;
+  /** What was traded: still needed once it is no longer held. Null when the broker doesn't say. */
+  form: BookHolding['form'] | null;
   at: string;
   qty: number;
   price: number;

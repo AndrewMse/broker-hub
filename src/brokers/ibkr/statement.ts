@@ -74,6 +74,16 @@ function securities(statement: XmlElement) {
 const section = (statement: XmlElement, name: string) => statement.children.find((c) => c.name === name);
 const required = (statement: XmlElement, name: string) => section(statement, name) ?? incomplete();
 
+function formOf(row: Row, facts: Facts | null): BookHolding['form'] {
+  const category = need(row, 'assetCategory');
+  if (category === 'OPT' || category === 'FOP') return 'option';
+  if (category === 'STK') return /ETF/i.test(text(row, 'subCategory') ?? facts?.subCategory ?? '') ? 'etf' : 'share';
+  if (category === 'FUND') return 'etf';
+  if (category === 'CFD') return 'cfd';
+  if (category === 'CRYPTO') return 'crypto';
+  return category === 'BOND' ? 'bond' : 'other';
+}
+
 function holdingOf(rows: Row[], on: string, factsOf: (row: Row) => Facts | null): BookHolding | null {
   const first = rows[0];
   const category = need(first, 'assetCategory');
@@ -88,11 +98,7 @@ function holdingOf(rows: Row[], on: string, factsOf: (row: Row) => Facts | null)
   const qtyOf = (row: Row) => number(row, 'position', 'quantity');
   const qty = rows.reduce((s, row) => s + qtyOf(row), 0);
 
-  const form: BookHolding['form'] = isOption
-    ? 'option'
-    : category === 'STK'
-      ? /ETF/i.test(text(first, 'subCategory') ?? facts?.subCategory ?? '') ? 'etf' : 'share'
-      : category === 'FUND' ? 'etf' : category === 'CFD' ? 'cfd' : category === 'CRYPTO' ? 'crypto' : category === 'BOND' ? 'bond' : 'other';
+  const form = formOf(first, facts);
 
   const lots: Lot[] = [];
   for (const row of rows) {
@@ -201,6 +207,7 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
       id: need(attrs, 'tradeID', 'transactionID', 'ibExecID'),
       broker: 'ibkr' as const,
       holding: holdingId(attrs),
+      form: formOf(attrs, factsOf(attrs)),
       at: date(attrs, 'dateTime', 'tradeDate').at,
       qty,
       price: number(attrs, 'tradePrice') / units,

@@ -12,7 +12,7 @@ const make = () => {
   return { ...memory, book: createSavedBook(memory.db, () => now) };
 };
 const trade = (id: string, over: Partial<BookTrade> = {}): BookTrade => ({
-  id, broker: 'ibkr', holding: 'h', at: '2026-03-01T10:00:00', qty: 1, price: 10, fee: 1, currency: 'USD', realized: null, country: 'US', ...over,
+  id, broker: 'ibkr', holding: 'h', form: 'share', at: '2026-03-01T10:00:00', qty: 1, price: 10, fee: 1, currency: 'USD', realized: null, country: 'US', ...over,
 });
 const dividend: BookDividend = { id: 'd', broker: 'ibkr', holding: 'h', paidOn: '2026-04-01', gross: 10, withheld: 1, currency: 'USD', country: 'US' };
 
