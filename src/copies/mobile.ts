@@ -1,20 +1,31 @@
 import { getDocumentAsync } from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
-import { book, standInSwitch } from '@/book/current';
+import { book, changed, standInSwitch } from '@/book/current';
+import { savedBook } from '@/book/store';
+import type { Tx } from '@/lib/database';
 import { storage } from '@/lib/storage';
 import { CopyError, maxCopyBytes } from './format';
 import type { CheckedCopy, CopyPart } from './format';
 import { createCopyService } from './service';
 import type { CopyFiles } from './service';
+import { savedTaxStore } from '@/tax/app';
 
-const parts = new Map<string, CopyPart>();
-export function registerCopyPart(part: CopyPart) {
+/** A part of a copy besides the book. `write` saves it inside the restore's transaction. */
+export type SavedPart = CopyPart & { write(tx: Tx, value: unknown): Promise<void> };
+const parts = new Map<string, SavedPart>();
+export function registerCopyPart(part: SavedPart) {
   parts.set(part.name, part);
 }
+registerCopyPart(savedTaxStore.part);
 
-// Future modules share the book writer and supply one replacement that includes every registered part.
-let replaceTogether: ((copy: CheckedCopy) => Promise<void>) | undefined;
+// The book and every registered part, all or nothing
+let replaceTogether = async (copy: CheckedCopy) => {
+  await savedBook.replace(copy.book, async (tx) => {
+    for (const part of parts.values()) await part.write(tx, copy.parts[part.name]);
+  });
+  await changed().catch(() => {});
+};
 export function registerCopyReplacement(replace: (copy: CheckedCopy) => Promise<void>) {
   replaceTogether = replace;
 }
@@ -69,11 +80,8 @@ function service(standIn: boolean) {
     mobileFiles(new Directory(Paths.document, standIn ? 'test-copies' : 'copies')),
     {
       everything: () => book.everything(),
-      replace: (copy) => {
-        if (!Object.keys(copy.parts).length && !parts.size) return book.replace(copy.book);
-        if (replaceTogether) return replaceTogether(copy);
-        throw new CopyError('This version can’t restore all the data in this copy together.');
-      },
+      // Stand-in copies hold the invented book only
+      replace: (copy) => (standIn ? book.replace(copy.book) : replaceTogether(copy)),
     },
     () => standIn ? [] : [...parts.values()],
     standIn,
