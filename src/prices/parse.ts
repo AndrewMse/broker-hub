@@ -158,7 +158,7 @@ export function closeFrom(c: Chart, date: string, now: number): Result<{ date: s
   return { ok: true, value: { date: before.date, close: before.close } };
 }
 
-/* ---------- Facts, worked out as Tradeo does ---------- */
+/* ---------- Facts ---------- */
 
 const mean = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length;
 

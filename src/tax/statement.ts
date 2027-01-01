@@ -7,7 +7,7 @@ import { countedTrades, type TaxTrade } from './trades.ts';
 
 /**
  * An Interactive Brokers activity statement (CSV, English) into the book's trades and dividends, as
- * `readStatement` in Tradeo reads it. Only these sections are looked at: the period, trades, instrument
+ * an older reader did. Only these sections are looked at: the period, trades, instrument
  * information, dividends and withholding. The name and account number are never read.
  */
 
