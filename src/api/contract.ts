@@ -17,6 +17,8 @@ import type {
   TradePreviewRequest,
   WheelCycle,
 } from './types.ts';
+import type { RealIncome } from '../income/income.ts';
+import type { RealWheels } from '../income/wheel.ts';
 
 /** Everything screens can ask for. The sample side answers all of it, the real side what it can. */
 export interface Api {
@@ -28,9 +30,9 @@ export interface Api {
   previewTrade(request: TradePreviewRequest): Promise<TradePreview>;
   exposure(currency: Currency): Promise<Exposure>;
   options(currency: Currency): Promise<OptionsBook>;
-  premiumIncome(currency: Currency): Promise<PremiumIncome>;
+  premiumIncome(currency: Currency): Promise<PremiumIncome | RealIncome>;
   calendar(currency: Currency): Promise<CalendarEvent[]>;
-  wheels(currency: Currency): Promise<WheelCycle[]>;
+  wheels(currency: Currency): Promise<WheelCycle[] | RealWheels>;
   dividendProjection(currency: Currency): Promise<DividendProjection>;
   taxYear(currency: Currency, year: number, rule: CountryRule): Promise<TaxYear>;
 }
