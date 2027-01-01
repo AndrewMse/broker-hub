@@ -153,3 +153,14 @@ test('turning on again is refused while the same line waits, or with an old pric
   assert.equal(await turning, 'waiting');
   assert.deepEqual(await states(s), ['reached', 'on']);
 });
+
+test('a sold option on a line still waiting from before a split starts afresh', async () => {
+  const s = setup();
+  await s.service.save(alert({ basis: '2026-12-01', until: '2027-02-05' }));
+  const f = facts(150);
+  s.answer({ ok: true, value: { ...f, splits: [{ date: '2026-12-10', ratio: 2 }] } });
+  const added = alert({ id: 'new', basis: '2026-12-31', until: '2027-03-05' });
+  assert.equal(await s.service.addMany([added]), 1);
+  await s.service.check();
+  assert.deepEqual(await lines(s), [['a', '2026-12-31', '2027-03-05', 'on']]);
+});

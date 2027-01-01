@@ -120,7 +120,7 @@ export default function StockPage() {
           <>
             {facts.data && currency ? (
               <View style={{ gap: space.xs }}>
-                <Text variant="value">{price(facts.data.price, currency)}</Text>
+                <Text variant="value" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{price(facts.data.price, currency)}</Text>
                 <Text variant="secondary" tone="inkMuted">Price from {priceTime(facts.data.at)}</Text>
                 <Text variant="secondary" tone={move === null || move === 0 ? 'inkMuted' : move > 0 ? 'gain' : 'loss'}>
                   {move === null ? 'Day’s move unknown' : `${percent(move, 2)} on the day`}
