@@ -12,6 +12,8 @@ export function useHoldingsMarket() {
   return useQuery({
     queryKey: ['real', 'holdingsMarket', currency, standInSwitch.on()],
     enabled: mode === 'real',
+    // So that prices that couldn't be reached are asked for again while a screen stays open
+    refetchInterval: 5 * 60_000,
     queryFn: async () => {
       const accounts = await book.accounts();
       return { accounts, currency, market: await loadMarket(accounts, currency, pacedPrices), at: new Date() };
