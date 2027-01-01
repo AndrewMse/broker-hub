@@ -14,6 +14,14 @@ export function subtotalOf(accounts: { holdingsCount: number; valueBase: number 
   return sumKnown(accounts.filter((a) => a.holdingsCount > 0 || a.valueBase !== 0).map((a) => a.valueBase));
 }
 
+/** "1 holding without a known value and 2 cash balances without an exchange rate". Empty when nothing is left out. */
+export function leftOutText(holdings: number, cash: number): string {
+  return [
+    holdings > 0 && (holdings === 1 ? '1 holding without a known value' : `${holdings} holdings without a known value`),
+    cash > 0 && (cash === 1 ? '1 cash balance without an exchange rate' : `${cash} cash balances without an exchange rate`),
+  ].filter(Boolean).join(' and ');
+}
+
 function toUtcDayMs(year: number, monthIndex: number, day: number): number {
   return Date.UTC(year, monthIndex, day);
 }

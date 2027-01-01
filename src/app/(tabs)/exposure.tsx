@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDataMode } from '@/api/mode';
 import { useBookAccounts, useExposure } from '@/api/queries';
@@ -163,6 +163,8 @@ const parts = [
 ] as const;
 
 function StockRow({ s, currency, limit, real, incomplete }: { s: StockExposure; currency: Currency; limit: number; real: boolean; incomplete: boolean }) {
+  // Large text needs the whole width for the name
+  const stacked = useWindowDimensions().fontScale >= 1.35;
   const share = incomplete ? null : s.share;
   const over = share !== null && share > limit;
   const positive = parts.map((p) => ({ ...p, v: Math.max(0, s[p.key] ?? 0) }));
@@ -175,10 +177,10 @@ function StockRow({ s, currency, limit, real, incomplete }: { s: StockExposure; 
       onPress={() => router.push({ pathname: '/instrument/[id]', params: { id: s.instrument.id } })}
       style={({ pressed }) => ({ backgroundColor: color.surface, borderRadius: radius.row, borderWidth: 1, borderColor: color.line, padding: 14, gap: 12, opacity: pressed ? 0.7 : 1 })}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View style={{ flexDirection: stacked ? 'column' : 'row', alignItems: stacked ? 'stretch' : 'center', gap: 12 }}>
         <InstrumentAvatar instrument={s.instrument} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text variant="body" numberOfLines={1}>
+        <View style={{ flex: stacked ? undefined : 1, gap: 2 }}>
+          <Text variant="body" numberOfLines={stacked ? undefined : 1}>
             {s.instrument.name}
           </Text>
           <Text variant="small" weight="regular" tone="inkMuted">
@@ -186,7 +188,7 @@ function StockRow({ s, currency, limit, real, incomplete }: { s: StockExposure; 
           </Text>
           {real && <Text variant="small" weight="regular" tone="inkMuted">{s.country.toLowerCase() === 'unknown' ? 'Country unknown' : s.country} · {s.instrument.currency || 'Currency unknown'}</Text>}
         </View>
-        <View style={{ alignItems: 'flex-end', gap: 2 }}>
+        <View style={{ alignItems: stacked ? 'flex-start' : 'flex-end', gap: 2 }}>
           <Text variant="body">{moneyOrUnknown(s.total, currency, { decimals: 0 })}</Text>
           <Text variant="small" tone={over ? 'loss' : 'inkMuted'}>
             {share === null ? unknown : `${(share * 100).toFixed(1)}%`}
