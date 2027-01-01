@@ -1,5 +1,6 @@
 import { calendarDay, calendarDistance } from '../book/answers/option-dates.ts';
 import type { Market } from '../book/market.ts';
+import { oldShares } from '../book/splits.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { brokerInfo } from '../brokers/info.ts';
 import { calendarDaysOld, STALE_AFTER_DAYS } from '../logic/overview.ts';
@@ -42,10 +43,11 @@ const taxDays = 45;
 
 const when = (days: number) => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`);
 
-function spotOf(h: BookHolding, market: Market) {
+/** In the shares the agreed price was made for, also right after a split */
+function spotOf(account: BookAccount, h: BookHolding, market: Market) {
   if (!h.code) return null;
   const found = market.facts.get(h.code) ?? market.quotes.get(h.code);
-  return found && found.listing.currency === h.currency && found.price > 0 ? found.price : null;
+  return found && found.listing.currency === h.currency && found.price > 0 ? found.price * oldShares(account, h, market.facts) : null;
 }
 
 export function worthALook({ accounts, market, now, declaration, lossDay, money, date }: WorthInput): WorthItem[] {
@@ -69,7 +71,7 @@ export function worthALook({ accounts, market, now, declaration, lossDay, money,
     const at = money(o.strike, h.currency);
     const id = `option:${h.broker}:${h.id}`;
     const soon = days <= soonDays;
-    const spot = spotOf(h, market);
+    const spot = spotOf(accounts.find((a) => a.broker === h.broker)!, h, market);
     const past = spot !== null && (o.kind === 'put' ? spot < o.strike : spot > o.strike);
     const near = spot !== null && !past && Math.abs(spot / o.strike - 1) <= close;
 

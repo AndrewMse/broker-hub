@@ -155,7 +155,11 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
     const total = !list.length || (missing && !known) ? null : sum(list.map((m) => m.calls + m.puts + m.other));
     return { total, partial: missing > 0 && known > 0 };
   };
-  for (const m of months) Object.assign(m, period([m]));
+  for (const m of months) {
+    Object.assign(m, period([m]));
+    // Known only from a result booked later: the trades of that month aren't on record
+    if (book.from !== null && m.month < book.from.slice(0, 7) && m.total !== null) m.partial = true;
+  }
   const inMonth = period(months.filter((m) => m.month === thisMonth));
   const inYear = period(months.filter((m) => m.month.startsWith(thisMonth.slice(0, 4))));
   const in12m = period(months);
