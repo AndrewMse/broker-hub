@@ -41,6 +41,15 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 
 Markets, the calendar, the trade preview and income still work only with the sample data, and say so.
 
+## Tax
+
+Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania. **XTB isn't included**, in the tax or in CASS, and the screens say so.
+
+- Results are worked out from your trades and dividends, in lei at the year's average rate. You can type in a rate, old losses, other income, and any dividend the broker didn't report.
+- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known.
+- Anything the app can't work out is listed as left out, never counted as 0.
+- Rates and CASS steps are in a table by year in `src/tax/rules.ts`. They come from news articles and not from the law itself, and a year missing from the table shows as not known yet.
+
 ## Features
 
 | | |
@@ -52,7 +61,8 @@ Markets, the calendar, the trade preview and income still work only with the sam
 | **Markets** | Indexes, stocks, ETFs, crypto, forex, commodities and bonds, each showing the forms every broker offers it in. |
 | **Trade preview** | Buy/sell sheet that compares every route (broker × form) by fee and spread, preselects the cheapest usable one, and explains why the others can't be quoted. |
 | **Calendar** | Earnings and ex-dividend dates for what you hold, the short options still open on each date, and projected dividends net of withholding. |
-| **Tax (Romania)** | Per-year, per-source-country results: losses carried forward, dividend tax after foreign-withholding credit, and a CASS threshold meter. |
+| **Tax (Romania)** | An estimate per year and country: gains, losses carried forward, dividend tax after what was withheld abroad, and how close you are to each CASS step. A helper lists the figures for the yearly declaration (Declarația Unică). See [Tax](#tax). |
+| **Close a loss** | What selling a losing holding before the year ends would do to this year's tax. Nothing is sold. |
 | **Alerts** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
 
 ## Screenshots
@@ -120,7 +130,9 @@ src/
     (tabs)/               Overview (index), Exposure, Options, Markets, Brokers
     instrument/[id].tsx   Instrument detail
     calendar.tsx          Earnings, ex-dividend and projected dividends
-    tax.tsx               Tax view
+    tax.tsx               Tax for a year
+    tax/                  Declaration helper, typed-in figures, older statements
+    close-loss.tsx        What closing a loss would change
     trade.tsx             Buy/sell preview sheet
     settings.tsx          Display currency, tax country rule, alerts, copies
     connect/              Connecting Interactive Brokers and eToro
@@ -133,6 +145,7 @@ src/
   brokers/                Read-only connections
   prices/                 Yahoo prices and exchange rates
   copies/                 Saving and restoring copies
+  tax/                    Tax rules by year, results, older statements, closing a loss
   mock-server/            Sample data
     brokers/etoro.ts      Raw eToro-shaped payloads + adapter
     brokers/ibkr.ts       Raw IBKR-shaped payloads + adapter
@@ -162,11 +175,11 @@ src/
 - [ ] More brokers: Trading 212, Revolut
 - [ ] Real IBKR Greeks via a market data subscription (the mock uses Black-Scholes)
 - [ ] Options chain in the trade preview and a roll helper for calls near assignment
-- [ ] Tax: RON conversion at BNR daily rates, export for the Declarația Unică
+- [ ] Tax: XTB accounts, and official BNR rates
 - [ ] Editable concentration limits
 - [ ] Dark mode (colors are already tokens)
 
 Design notes, decisions and status are in [PLANNING.md](PLANNING.md).
 
 > [!IMPORTANT]
-> Not financial or tax advice. Tax rates in `market.ts` are unverified and need checking every year.
+> Not financial or tax advice. Tax rates are unverified and need checking every year. Ask an accountant before you declare.
