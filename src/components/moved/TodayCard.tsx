@@ -1,0 +1,76 @@
+import { router } from 'expo-router';
+import { ActivityIndicator, Pressable, View } from 'react-native';
+import { Icon } from '@/components/Icon';
+import { Text } from '@/components/Text';
+import { money } from '@/lib/format';
+import { partly } from '@/moved/moves';
+import { useMoves } from '@/moved/queries';
+import { dayName, phoneDay } from '@/moved/words';
+import { color, radius } from '@/theme/tokens';
+import { MoveRow, toneOf } from './MoveRow';
+
+/** Under Overview's total: how much it moved, and what moved it most. For your own accounts. */
+export function TodayCard() {
+  const query = useMoves();
+  const data = query.data;
+  if (data && !data.moves.held) return null;
+
+  const today = phoneDay(new Date());
+  const [latest, ...older] = data?.moves.days ?? [];
+  const title = latest ? dayName(latest.day, today) : 'Today';
+  const failed = query.isError && !data;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint={failed ? 'Tries again' : 'Shows every holding'}
+      onPress={() => (failed ? query.refetch() : router.push('/today'))}
+      style={({ pressed }) => ({
+        backgroundColor: color.surface, borderRadius: radius.panel, borderWidth: 1, borderColor: color.line,
+        padding: 14, gap: 6, opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <Text variant="body" weight="semibold" style={{ flexShrink: 1 }}>
+          {title}
+        </Text>
+        <Icon name="chevron-right" size={18} tint={color.inkMuted} />
+      </View>
+
+      {query.isPending && <ActivityIndicator color={color.accent} style={{ alignSelf: 'flex-start' }} accessibilityLabel="Loading" />}
+      {failed && <Muted>Couldn’t work out what moved. Tap to try again.</Muted>}
+
+      {data && latest && (
+        <>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 }}>
+            <Text variant="value" tone={toneOf(latest.total)}>
+              {money(latest.total, data.currency, { sign: true })}
+            </Text>
+            {partly(data.moves) && <Muted>so far known</Muted>}
+          </View>
+          <View>
+            {latest.rows.slice(0, 3).map((row, i) => (
+              <MoveRow key={row.id} row={row} currency={data.currency} first={i === 0} brief />
+            ))}
+          </View>
+          {older.slice(0, 2).map((d) => (
+            <Muted key={d.day}>
+              Not in that figure, {dayName(d.day, today)}: {money(d.total, data.currency, { sign: true })}
+            </Muted>
+          ))}
+          {older.length > 2 && <Muted>Earlier days are on the next page.</Muted>}
+        </>
+      )}
+      {data && !latest && (
+        <Muted>{data.unreached ? 'Couldn’t get prices. Tap for details.' : 'Not known yet. Tap to see why.'}</Muted>
+      )}
+      {data?.savedFrom && <Muted>Using saved prices. Tap for details.</Muted>}
+    </Pressable>
+  );
+}
+
+const Muted = ({ children }: { children: React.ReactNode }) => (
+  <Text variant="small" weight="regular" tone="inkMuted">
+    {children}
+  </Text>
+);
