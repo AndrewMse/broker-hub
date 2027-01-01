@@ -21,7 +21,9 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { SplitBar } from '@/components/SplitBar';
 import { SplitQuestionCard } from '@/components/SplitQuestionCard';
 import { LoadError, Loading } from '@/components/States';
+import { useStockCode } from '@/components/stock/use-stock-code';
 import { SwitchTabs } from '@/components/SwitchTabs';
+import { TaxCard } from '@/components/tax/TaxCard';
 import { Text } from '@/components/Text';
 import { dataDate, money, moneyOrUnknown, optionLabel, percent, quantity } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
@@ -487,13 +489,7 @@ export default function Overview() {
             </>
           )}
 
-          {tax.data?.kind === 'real' && (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/tax')} style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Text variant="secondary" tone="inkMuted">
-                Tax isn’t available with your real data yet.
-              </Text>
-            </Pressable>
-          )}
+          {mode === 'real' && <TaxCard />}
 
           {tax.data && tax.data.kind !== 'real' && (
             <Pressable
@@ -528,6 +524,9 @@ export default function Overview() {
                 {tax.data.cass.reached >= 0
                   ? ` · CASS ${money(tax.data.cass.tiers[tax.data.cass.reached].contribution, p.currency, { decimals: 0 })}`
                   : ''}
+              </Text>
+              <Text variant="small" weight="regular" tone="inkMuted">
+                XTB isn’t included.
               </Text>
             </Pressable>
           )}
@@ -832,6 +831,7 @@ function CashCard({
 }
 
 function LeftOutRow({ item, first }: { item: LeftOutItem; first: boolean }) {
+  const code = useStockCode(item.kind === 'holding' ? [item.holding] : []);
   if (item.kind === 'cash') {
     return (
       <View
@@ -868,7 +868,7 @@ function LeftOutRow({ item, first }: { item: LeftOutItem; first: boolean }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${item.instrument.name} at ${item.broker.name}, ${qtyText}, no price`}
-      onPress={() => router.push({ pathname: '/instrument/[id]', params: { id: item.instrument.id } })}
+      onPress={() => router.push(code ? { pathname: '/stock/[code]', params: { code } } : { pathname: '/instrument/[id]', params: { id: item.instrument.id } })}
       style={({ pressed }) => ({
         minHeight: 48,
         paddingVertical: 10,

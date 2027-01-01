@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { dataSwitch } from '@/api/client';
+import { useDataMode } from '@/api/mode';
+import { RealTax } from '@/components/tax/RealTax';
+import { TaxPage } from '@/components/tax/ui';
 import { useTaxYear } from '@/api/queries';
 import type { Currency, SampleTaxYear, TaxCountry } from '@/api/types';
 import { BrokerDisc } from '@/components/BrokerDisc';
@@ -19,18 +23,25 @@ const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
 
 /** Romanian declaration view: results by source country, dividend tax after withholding credit, CASS thresholds. */
 export default function Tax() {
+  const mode = useDataMode();
+  if (mode === 'real') return <RealTax />;
+  if (mode === 'sample') return <SampleTax />;
+  return <TaxPage title="Tax">{mode === 'finding' ? <Loading /> :
+    <LoadError what="your accounts" onRetry={() => dataSwitch.refresh()} />}</TaxPage>;
+}
+
+function SampleTax() {
   const insets = useSafeAreaInsets();
   const { countryRule, setCountryRule } = useSettings();
   const [year, setYear] = useState<(typeof years)[number]>('2026');
   const tax = useTaxYear(Number(year));
-  // The screen for real figures is built separately
-  const real = tax.data?.kind === 'real';
   const t = tax.data?.kind === 'real' ? undefined : tax.data;
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 4, paddingBottom: insets.bottom + 32, gap: space.xl }}>
       <View style={{ gap: space.m }}>
         <SampleLabel />
+        <Text variant="secondary" tone="inkMuted">XTB isn’t included.</Text>
         <Segmented options={years} value={year} onChange={setYear} labels={{ '2025': '2025', '2026': '2026, so far' }} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <Text variant="secondary" tone="inkMuted" style={{ flex: 1 }}>
@@ -39,12 +50,6 @@ export default function Tax() {
           <Segmented options={['issuer', 'broker'] as const} value={countryRule} onChange={setCountryRule} labels={{ issuer: 'The company', broker: 'The broker' }} style={{ flex: 1.6 }} />
         </View>
       </View>
-
-      {real && (
-        <Text variant="secondary" tone="inkMuted">
-          The tax screen for your own accounts isn’t ready yet.
-        </Text>
-      )}
 
       {tax.isPending && <Loading />}
       {tax.isError && <LoadError what="the tax summary" error={tax.error} onRetry={() => tax.refetch()} />}
@@ -193,6 +198,7 @@ function Cass({ t }: { t: SampleTaxYear }) {
   return (
     <Section title="Health contribution (CASS)" aside={tier ? money(tier.contribution, currency, { decimals: 0 }) : 'None'}>
       <View style={{ paddingVertical: 12, gap: 14 }}>
+        <Text variant="secondary" tone="inkMuted">XTB isn’t included.</Text>
         <View style={{ height: 28, justifyContent: 'center' }}>
           <View style={{ height: 8, borderRadius: 4, backgroundColor: color.sunken }}>
             <View style={{ width: `${fill * 100}%`, height: 8, borderRadius: 4, backgroundColor: tier ? color.accent : color.accentMid }} />
