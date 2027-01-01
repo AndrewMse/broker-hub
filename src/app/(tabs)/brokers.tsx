@@ -19,7 +19,7 @@ import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { dataDate, money, moneyOrUnknown } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
-import { calendarDaysOld, isBrokerDataStale, sumKnown } from '@/logic/overview';
+import { calendarDaysOld, isBrokerDataStale, subtotalOf } from '@/logic/overview';
 import { useSettings } from '@/state/settings';
 import { color, flagPalette, radius, space } from '@/theme/tokens';
 
@@ -357,7 +357,7 @@ function BrokerGroupSection({
   onRemoveTyped: (broker: Broker) => void;
 }) {
   const hasAccounts = accounts.length > 0;
-  const subtotalBase = hasAccounts ? sumKnown(accounts.map((a) => a.valueBase)) : null;
+  const subtotalBase = hasAccounts ? subtotalOf(accounts) : null;
 
   return (
     <View style={{ gap: space.m }}>

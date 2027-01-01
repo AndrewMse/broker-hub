@@ -86,6 +86,13 @@ export default function Overview() {
     [bookAccounts.data],
   );
 
+  // What the total leaves out, the chart leaves out too
+  const chartLeavesOut = view?.leftOutCount
+    ? 'Holdings without a price aren’t in the chart, just as they aren’t in the total.'
+    : view?.cashLeftOutCount
+      ? 'Cash without an exchange rate isn’t in the chart, just as it isn’t in the total.'
+      : null;
+
   async function onPullRefresh() {
     if (refreshLock.current) return;
     refreshLock.current = true;
@@ -379,6 +386,11 @@ export default function Overview() {
             <View style={{ gap: space.l }}>
               <SwitchTabs compact options={ranges} value={range} onChange={setRange} accessibilityLabel="Chart time range" />
               <BarFieldChart series={history.data} range={range} formatDelta={(d) => money(d, p.currency, { sign: true })} />
+              {mode === 'real' && chartLeavesOut && (
+                <Text variant="small" weight="regular" tone="inkMuted">
+                  {chartLeavesOut}
+                </Text>
+              )}
               {changedDays.length > 0 && (
                 <Text variant="small" weight="regular" tone="inkMuted">
                   Holdings or cash were updated on {changedDays.map((d) => dataDate(d.day)).join(', ')}.
