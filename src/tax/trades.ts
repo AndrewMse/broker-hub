@@ -1,5 +1,5 @@
 import type { BrokerId, CountryRule, RealTaxResult, TaxInputs, TaxKind } from '../api/types.ts';
-import { isCancel, withoutCancelled } from '../book/cancelled.ts';
+import { isCancel, matchSources, withoutCancelled } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade } from '../book/types.ts';
 import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
 
@@ -16,24 +16,14 @@ export type Result = Omit<RealTaxResult, 'lei'> & {
 const brokerCountry: Record<BrokerId, string> = { ibkr: 'IE', etoro: 'CY', xtb: 'RO' };
 const tiny = 1e-6;
 
-export const fromStatement = (id: string) => id.startsWith('csv:');
-
-/**
- * A statement and the connection can both report a trade, and a statement adds up the parts the
- * connection lists one by one. So per thing, day and direction, only one of the two is counted: the
- * one with more in it, the connection when equal. Identical trades from one source all count.
- */
+/** Each trade once, though a statement and the connection may both list it. See `matchSources`. */
 export function countedTrades<T extends BookTrade>(trades: T[]): T[] {
-  const groups = new Map<string, { file: T[]; connection: T[] }>();
-  for (const t of trades) {
-    const key = [t.broker, t.holding, t.at.slice(0, 10), Math.sign(t.qty), t.currency].join('|');
-    const group = groups.get(key) ?? { file: [], connection: [] };
-    (fromStatement(t.id) ? group.file : group.connection).push(t);
-    groups.set(key, group);
-  }
-  const size = (list: T[]) => list.reduce((s, t) => s + Math.abs(t.qty), 0);
-  return [...groups.values()].flatMap(({ file, connection }) => (size(connection) >= size(file) - tiny ? connection : file));
+  const { copies } = matchSources(trades);
+  return trades.filter((t) => !copies.has(t));
 }
+
+/** The days on which a statement and the connection can't be squared */
+export const tradesToCheck = (trades: TaxTrade[]) => matchSources(withoutCancelled(trades)).unsure;
 
 const kindOfForm: Record<BookHolding['form'], TaxKind | null> = { share: 'share', etf: 'fund', cfd: 'cfd', option: 'option', crypto: 'crypto', bond: null, other: null };
 
@@ -56,7 +46,7 @@ export function countryOf(holding: { broker: BrokerId; id: string; kind: TaxKind
  * is provably complete: a connected account whose trades add up to exactly what it holds now, never
  * short, every fee known. Otherwise null, and the broker's own figures are used.
  */
-function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookAccount | undefined): Map<TaxTrade, number> | null {
+function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookAccount | undefined): { results: Map<TaxTrade, number>; price: number; currency: string } | null {
   // Options and CFDs have a multiplier or funding the trades don't carry
   if (account?.source !== 'connected' || (kind !== 'share' && kind !== 'fund' && kind !== 'crypto')) return null;
   // A cancellation of a trade that isn't here can't be averaged
@@ -81,7 +71,22 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
     qty -= sold;
     cost -= part;
   }
-  return Math.abs(qty - held) <= tiny ? out : null;
+  // `price`: the average paid per unit of what is still held
+  return Math.abs(qty - held) <= tiny ? { results: out, price: qty > tiny ? cost / qty : 0, currency: first.currency } : null;
+}
+
+/** One kind for the thing, from whichever of its trades says */
+const groupKind = (group: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs) => group.map((t) => kindOf(t, accounts, inputs)).find((k) => k !== null) ?? null;
+
+/**
+ * What the tax year would take as the cost of one unit of a holding sold now, fees included. Null when
+ * the history isn't provably whole, and the broker's own purchases then stand in.
+ */
+export function averagePrice(trades: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs, of: { broker: BrokerId; id: string; currency: string }) {
+  const group = countedTrades(withoutCancelled(trades)).filter((t) => t.broker === of.broker && t.holding === of.id);
+  if (!group.length) return null;
+  const average = averageResults(group, groupKind(group, accounts, inputs), accounts.find((a) => a.broker === of.broker));
+  return average && average.price > 0 && average.currency === of.currency ? average.price : null;
 }
 
 export function resultsOf(trades: TaxTrade[], accounts: BookAccount[], rule: CountryRule, inputs: TaxInputs): Result[] {
@@ -92,15 +97,14 @@ export function resultsOf(trades: TaxTrade[], accounts: BookAccount[], rule: Cou
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
   return [...groups.values()].flatMap((group) => {
-    // One kind for the thing, from whichever of its trades says
-    const kind = group.map((t) => kindOf(t, accounts, inputs)).find((k) => k !== null) ?? null;
+    const kind = groupKind(group, accounts, inputs);
     const average = averageResults(group, kind, accounts.find((a) => a.broker === group[0].broker));
     const country = group.find((t) => t.country)?.country ?? null;
     return group.flatMap((t): Result[] => {
       let amount: number | null;
       if (average) {
-        if (!average.has(t)) return [];
-        amount = average.get(t)!;
+        if (!average.results.has(t)) return [];
+        amount = average.results.get(t)!;
       } else {
         // Nought is an opening trade: there is no result yet
         if (t.realized === 0) return [];

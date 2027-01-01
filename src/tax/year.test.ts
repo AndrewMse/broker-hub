@@ -155,7 +155,7 @@ test('dividends: the treaty rate limits the credit', () => {
   });
   assert.deepEqual(
     f.countries.map((c) => [c.country, c.dividends.tax, c.dividends.credit, c.dividends.due]),
-    [['DE', 160, 150, 10], ['FR', 160, 101, 59], ['NL', 160, 160, 0], ['US', 160, 100, 60]],
+    [['DE', 160, 150, 10], ['FR', 160, 100, 60], ['NL', 160, 160, 0], ['US', 160, 100, 60]],
   );
   assert.deepEqual(gap(f, 'treatyUnknown')!.countries, ['NL']);
   assert.equal(gap(f, 'usOverWithheld'), undefined);
@@ -230,4 +230,105 @@ test('a cancelled sale leaves no gain, and what was bought keeps its average', (
   assert.deepEqual(resultsOf([bought, wrong, back, sold], held, 'issuer', emptyInputs()), plain);
   // Without the trade it undoes, only the broker's own figures are used
   assert.deepEqual(resultsOf([bought, back, sold], held, 'issuer', emptyInputs()).map((r) => [r.amount, r.basis]), [[-80, 'broker'], [40, 'broker']]);
+});
+
+const ids = (trades: ReturnType<typeof sale>[]) => countedTrades(trades).map((t) => t.id);
+const sell = (id: string, qty: number, price: number, realized: number, at = '2026-03-02T10:00:00') => sale({ id, qty, price, realized, at });
+
+test('a file and the connection: matching trades count once, everything else is kept', () => {
+  // Two different sales on one day, one known to each source
+  assert.deepEqual(ids([sell('a', -1, 100, 1000), sell('csv:b:1', -1, 120, 500, '2026-03-02T15:00:00')]), ['a', 'csv:b:1']);
+  // The same figures at another time with another result are another trade
+  assert.deepEqual(ids([sell('a', -1, 100, 1000), sell('csv:b:1', -1, 100, 500, '2026-03-02T15:20:00')]), ['a', 'csv:b:1']);
+  // A row that adds up two executions, beside a third sale only the file has
+  assert.deepEqual(
+    ids([sell('a', -4, 100, 40), sell('b', -6, 110, 60), sell('csv:ab:1', -10, 106, 100), sell('csv:c:1', -3, 90, 7, '2026-03-02T16:00:00')]),
+    ['a', 'b', 'csv:c:1'],
+  );
+  assert.equal(gap(run({ trades: [sell('a', -4, 100, 40), sell('b', -6, 110, 60), sell('csv:ab:1', -10, 106, 100)] }), 'tradesToCheck'), undefined);
+  // A clock set to another zone is no second trade
+  assert.deepEqual(ids([sell('a', -1, 100, 10), sell('csv:a:1', -1, 100, 10, '2026-03-02T15:00:00')]), ['a']);
+});
+
+test('what can’t be decided between a file and the connection is shown to check', () => {
+  for (const trades of [
+    // Same figures, another time, nothing to tell them apart
+    [sell('a', -1, 100, 10), sell('csv:a:1', -1, 100, 10, '2026-03-02T10:20:00')],
+    // Same trade by its figures, but the two results differ
+    [sell('a', -1, 100, 1000), sell('csv:a:1', -1, 100, 500)],
+    // The file's total may hold the connection's part
+    [sell('a', -4, 100, 40), sell('csv:a:1', -10, 106, 100)],
+  ]) {
+    const f = run({ trades });
+    assert.equal(f.results.length, 1);
+    assert.deepEqual(gap(f, 'tradesToCheck')?.items, [{ broker: 'ibkr', holding: 'ibkr:1', on: '2026-03-02' }]);
+    assert.equal(f.cass.certainty, 'unknown');
+  }
+});
+
+test('a sale the connection cancelled leaves nothing, with a copy of it in the file', () => {
+  const trades = [sell('x', -10, 100, 50), sell('x:cancel', 10, 100, -50), sell('csv:x:1', -10, 100, 50)];
+  assert.deepEqual(run({ trades }).results, []);
+  // One execution of a summed row cancelled: the other one stays
+  const parts = [sell('a', -4, 100, 40), sell('b', -6, 110, 60), sell('b:cancel', 6, 110, -60), sell('csv:ab:1', -10, 106, 100)];
+  assert.deepEqual(run({ trades: parts }).results.map((r) => r.amount), [40]);
+});
+
+test('only the dates an answer really covers count as covered', () => {
+  const december = account({ asOf: '2026-12-31', covered: [{ from: '2026-12-01', to: '2026-12-31' }] });
+  const of = (accounts: YearData['accounts'], more: Partial<YearData> = {}) => gap(run({ accounts, today: '2027-01-02', ...more }), 'coverage')!;
+  assert.deepEqual([of([december]).status, of([december]).from], ['part', '2026-12-01']);
+  assert.equal(run({ accounts: [december], today: '2027-01-02' }).cass.certainty, 'unknown');
+  // Earlier answers still count, when they join up
+  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-02', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
+  assert.equal(of([joined]).status, 'whole');
+  const holed = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-01', to: '2026-06-01' }, { from: '2026-06-05', to: '2026-12-31' }] });
+  assert.equal(of([holed]).status, 'part');
+  // Nothing says which dates an account saved before covers
+  const unknown = account({ asOf: '2026-12-31', covered: undefined });
+  assert.deepEqual([of([unknown], { trades: [sale()] }).status, of([unknown], { trades: [sale()] }).from], ['part', null]);
+});
+
+test('a file with unreadable rows never covers its dates', () => {
+  const damaged = [{ from: '2026-01-01', to: '2026-12-31', trades: 0, unreadable: 3 }];
+  const f = run({ accounts: [account({ source: 'typed' })], today: '2027-01-02', inputs: typed({ statements: damaged }) });
+  assert.deepEqual([gap(f, 'coverage')?.status, gap(f, 'coverage')?.unreadable, f.cass.certainty], ['part', 3, 'unknown']);
+});
+
+test('a carried loss is not known when an earlier year’s gain can’t be worked out', () => {
+  const inputs = typed({ losses: [{ year: 2024, country: 'US', amount: 10000, leftAtStartOf: null }] });
+  const earlier = sale({ at: '2025-03-02', currency: 'USD', realized: 10000 });
+  const now = sale({ currency: 'RON', realized: 10000 });
+  const rate = (currency: string) => (currency === 'RON' ? 1 : 4);
+  assert.equal(run({ trades: [earlier, now], inputs, rate }).totals.gainsTax, 1600);
+  for (const [why, trades, rates] of [
+    ['no rate', [earlier, now], (_: string, year: number) => (year === 2025 ? null : 4)],
+    ['unknown result', [{ ...earlier, realized: null }, now], rate],
+  ] as const) {
+    const f = run({ trades: [...trades], inputs, rate: rates });
+    assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown, country(f, 'US').carryUnknown], [1600, true, true], why);
+    assert.deepEqual(gap(f, 'carriedUnknown'), { code: 'carriedUnknown', years: [2025], countries: ['US'] }, why);
+  }
+});
+
+test('the foreign tax allowed goes over the treaty rate by rounding alone', () => {
+  const of = (withheld: number) => country(run({ dividends: [dividend({ gross: 1000, withheld })] }), 'US').dividends.credit;
+  assert.deepEqual([of(100), of(100.01), of(101), of(99)], [100, 100.01, 100, 99]);
+});
+
+test('CASS counts dividends before foreign tax, and says when after would change the step', () => {
+  const at = (other: number) => run({ dividends: [dividend({ gross: 1000, withheld: 100 })], inputs: typed({ otherIncome: [{ year: 2026, amount: other }] }) });
+  assert.deepEqual([at(23350).cass.contribution, gap(at(23350), 'cassDividends')?.contribution], [2430, 0]);
+  assert.equal(gap(at(25000), 'cassDividends'), undefined);
+});
+
+test('a fund sold in the last days of December counts this year, and is said not to be settled', () => {
+  const at = (day: string) => gap(run({ trades: [sale({ form: 'etf', at: `${day}T10:00:00` })] }), 'lateFundSale')?.count;
+  assert.deepEqual([at('2026-12-30'), at('2026-12-31')], [undefined, 1]);
+});
+
+test('a mismatch in an earlier year matters only when this year’s figure is worked out from it', () => {
+  const old = [sell('a', -4, 100, 40, '2025-05-04T10:00:00'), sell('csv:a:1', -10, 106, 100, '2025-05-04T10:00:00')];
+  const f = run({ accounts: [account({ source: 'typed' })], trades: [...old, sale({ at: '2026-03-02T10:00:00' })] });
+  assert.equal(gap(f, 'tradesToCheck'), undefined);
 });

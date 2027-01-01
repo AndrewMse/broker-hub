@@ -8,8 +8,8 @@ import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { useRomanianYear, useTaxRecords } from '@/components/tax/hooks';
 import {
-  byHand, cassHeadline, countryLines, countryName, declarationText, hasForeignFigures, lei, longDate, ruleName, shownCountries,
-  taxHeadline, xtbNote,
+  amount, byHand, countryName, cryptoLines, declarationLines, declarationText, declarationTotals, hasForeignFigures, longDate, nothingListed,
+  ruleName, shownCountries, xtbNote,
 } from '@/components/tax/presentation';
 import { Line, TaxAction, TaxPage } from '@/components/tax/ui';
 import { space } from '@/theme/tokens';
@@ -42,22 +42,23 @@ export default function Declaration() {
                 </Text>
               </View>
               <View style={{ gap: space.xs }}>
-                <Text variant="value">{taxHeadline(t).value}</Text>
-                <Text variant="secondary">{taxHeadline(t).note}</Text>
-                <Text variant="secondary">CASS: {cassHeadline(t).value}. {xtbNote}</Text>
+                <Text variant="secondary">Tax</Text>
+                <Text variant="value">{declarationTotals(t).tax.value}</Text>
+                <Text variant="secondary">{declarationTotals(t).tax.note}</Text>
+                <Text variant="secondary">CASS: {declarationTotals(t).cass}. {xtbNote}</Text>
               </View>
               <TaxAction label="Copy or share the list" onPress={() => {
                 setError(false);
                 void Share.share({ message: declarationText(t) }).catch(() => setError(true));
               }} />
               {error && <Text accessibilityRole="alert">Sharing couldn’t open. Press and hold a figure to copy it.</Text>}
-              {!shownCountries(t).length && <Text>No gains, losses or dividends are known for {t.year}.</Text>}
+              {!shownCountries(t).length && <Text>{nothingListed(t)}</Text>}
               {shownCountries(t).map((c) => (
                 <Panel key={c.country}>
                   <View style={{ gap: space.xs, paddingVertical: space.m }}>
                     <Text weight="semibold" accessibilityRole="header">{countryName(c.country)}</Text>
-                    {countryLines(c).map(([label, value]) => (
-                      <Line key={label} label={label} value={lei(value)} />
+                    {declarationLines(t, c).map(([label, value]) => (
+                      <Line key={label} label={label} value={amount(value)} />
                     ))}
                   </View>
                 </Panel>
@@ -65,8 +66,9 @@ export default function Declaration() {
               <Panel>
                 <View style={{ gap: space.xs, paddingVertical: space.m }}>
                   <Text weight="semibold" accessibilityRole="header">Crypto</Text>
-                  <Line label="Gains taxed" value={lei(t.crypto.taxable)} />
-                  <Line label="Tax" value={lei(t.crypto.tax)} />
+                  {cryptoLines(t).map(([label, value]) => (
+                    <Line key={label} label={label} value={amount(value)} />
+                  ))}
                 </View>
               </Panel>
               <View style={{ gap: space.s }}>

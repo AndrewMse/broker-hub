@@ -93,6 +93,8 @@ export interface Holding {
   quantity: number;
   unitLabel: string;
   valueBase: number | null;
+  /** Why the value isn't known */
+  missing?: 'price' | 'rate' | 'value';
   costBase: number | null;
   option?: OptionTerms;
 }
@@ -142,6 +144,8 @@ export interface BrokerAccount extends BrokerData {
   value: number | null;
   cash: number | null;
   valueBase: number | null;
+  /** Cash balances not counted because there's no exchange rate */
+  cashLeftOut?: number;
   holdingsCount: number;
   instrumentsOffered: number | null;
   onlyHere: number | null;
@@ -319,7 +323,8 @@ export interface StockExposure {
   /** Null when there is an option on this stock whose effect can't be estimated */
   options: number | null;
   funds: number;
-  total: number;
+  /** Null when a part of it can't be estimated */
+  total: number | null;
   /** Share of net liquidation value */
   share: number | null;
   /** Before options: shares + CFDs + funds */
@@ -618,7 +623,8 @@ export interface TaxInputs {
   rates: { year: number; currency: string; rate: number }[];
   /** What a thing is, or where it counts, when the data doesn't say */
   instruments: { holding: string; kind: TaxKind | null; country: string | null }[];
-  statements: { from: string; to: string; trades: number }[];
+  /** `unreadable`: rows the app couldn't read, so the file doesn't cover its dates by itself */
+  statements: { from: string; to: string; trades: number; unreadable?: number }[];
 }
 
 /** One sale, option result or dividend-free gain that counts this year. */
@@ -670,6 +676,13 @@ export interface RealTaxCountry {
   /** Still usable after this year, this year's loss included */
   lossLeft: number;
   dividends: RealTaxDividends;
+  /** How much of an earlier loss is left for this country isn't known */
+  carryUnknown: boolean;
+  /** Its gains, or dividends, are only part of the whole: something isn't known or was left out */
+  gainsPartial: boolean;
+  dividendsPartial: boolean;
+  /** Something of it was left out for lack of an exchange rate */
+  leftOut: boolean;
 }
 
 export interface CarriedLoss {
@@ -682,6 +695,8 @@ export interface CarriedLoss {
   left: number;
   /** The last year it can be used */
   lastYear: number;
+  /** An earlier year's gains can't be worked out, so how much is left isn't known. `left` is then 0. */
+  unknown?: boolean;
 }
 
 export type TaxCertainty = 'estimate' | 'atLeast' | 'unknown';
@@ -710,7 +725,17 @@ export type TaxGap =
   | { code: 'unknownResult'; broker: BrokerId; count: number }
   | { code: 'unknownFee'; broker: BrokerId; count: number }
   /** What the data covers of the year. "soFar": everything up to `to`, in a year still running. */
-  | { code: 'coverage'; broker: BrokerId; status: 'whole' | 'soFar' | 'part' | 'none'; from: string | null; to: string | null; statement: boolean }
+  | {
+      code: 'coverage';
+      broker: BrokerId;
+      status: 'whole' | 'soFar' | 'part' | 'none';
+      /** Null with "part": there are sales, but nothing says which days the history covers */
+      from: string | null;
+      to: string | null;
+      statement: boolean;
+      /** Rows of an added file for this year that couldn't be read, when the year isn't covered */
+      unreadable?: number;
+    }
   /** Sales taken from the broker's first-in-first-out figure because the full history isn't there */
   | { code: 'brokerFigures'; count: number }
   | { code: 'unknownCountry'; count: number }
@@ -721,11 +746,19 @@ export type TaxGap =
   | { code: 'treatyUnknown'; countries: string[] }
   /** The US kept clearly more than 10% */
   | { code: 'usOverWithheld' }
+  /** A gain of these years can't be worked out, so what is left of a loss isn't known. None of it is used. */
+  | { code: 'carriedUnknown'; years: number[]; countries: string[] }
   /** A typed loss may already have been used in these years, which the app has no trades for */
   | { code: 'carriedUnchecked'; years: number[] }
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
   | { code: 'carriedAndCass'; contribution: number }
-  | { code: 'secondarySources' };
+  | { code: 'secondarySources' }
+  /** CASS would be this if dividends counted after the tax kept abroad, which isn't settled */
+  | { code: 'cassDividends'; contribution: number }
+  /** Fund sales in the last days of December, counted in this year, which isn't settled */
+  | { code: 'lateFundSale'; count: number }
+  /** A statement and the connection list these days differently */
+  | { code: 'tradesToCheck'; items: { broker: BrokerId; holding: string; on: string }[] };
 
 /** Amounts left out for lack of an exchange rate, in their own currency. */
 export interface TaxLeftOut {
@@ -753,6 +786,8 @@ export interface RealTaxFigures {
   countries: RealTaxCountry[];
   crypto: { gains: number; losses: number; exempt: number; taxable: number; tax: number; sales: number; unknown: number };
   carried: CarriedLoss[];
+  /** Which figures, over every country, are only part of the whole */
+  partial: { gains: boolean; dividends: boolean; crypto: boolean };
   totals: RealTaxTotals;
   cass: RealTaxCass;
   results: RealTaxResult[];

@@ -37,8 +37,10 @@ const reasons: Record<Excluded, string> = {
   unknownCountry: 'The country is unknown. You can enter it in Tax.',
   unknownKind: 'The type of investment is unknown. You can enter it in Tax.',
   crypto: 'A crypto loss cannot reduce the gains shown here.',
-  tooLate: 'The last day to close this position for this tax year has passed.',
+  tooLate: 'The last day that surely counts for this tax year has passed. For a fund sold later, which year counts isn’t settled.',
   unknownFigures: 'Some gains or losses are unknown. Check this year’s figures in Tax.',
+  notALoss: 'Your broker shows a loss, but tax counts the average price you paid, and on that it would be a gain.',
+  savesNothing: 'Closing it wouldn’t lower this year’s tax or CASS.',
 };
 
 export function Exclusions({ items }: { items: CloseLoss['excluded'] }) {
@@ -66,7 +68,14 @@ export function Position({ position, entry, error, onChange }: {
     <Panel style={styles.panel}>
       <Text variant="title" accessibilityRole="header">{position.name}</Text>
       <Text>{brokers[position.broker]} · {countryName(position.country)}</Text>
-      <Text>{String(held)} held{position.qty < 0 ? ' (sold short)' : ''} · {lei(position.loss)} loss if you close it all</Text>
+      <Text>
+        {String(held)} held{position.qty < 0 ? ' (sold short)' : ''} · {lei(position.loss)} loss if you close {position.units < held ? String(position.units) : 'it all'}
+      </Text>
+      <Text variant="secondary" tone="inkMuted">
+        {position.basis === 'average'
+          ? 'Worked out on the average price you paid, as tax does.'
+          : 'Worked out on your oldest purchases first, as your broker does, because the full history isn’t here. Tax counts the average price, so the real figure can differ.'}
+      </Text>
       <Text>Last day that counts: {shortDate(position.lastDay, true)}</Text>
       {position.uncoversCalls && <Text weight="semibold" tone="loss">Buy back the calls you sold first.</Text>}
       <Text weight="semibold">Amount to close</Text>
@@ -74,9 +83,9 @@ export function Position({ position, entry, error, onChange }: {
         inputMode="decimal" value={entry} onChangeText={onChange} placeholder="None"
         placeholderTextColor={color.inkMuted} style={styles.input} />
       {error && <Text accessibilityLiveRegion="polite" tone="loss">{error}</Text>}
-      <Action label="Pick all"
-        accessibilityLabel={`Pick all of ${position.name} at ${brokers[position.broker]}`}
-        onPress={() => onChange(String(held))} />
+      <Action label={position.units < held ? `Pick ${position.units}` : 'Pick all'}
+        accessibilityLabel={`Pick ${position.units < held ? position.units : 'all'} of ${position.name} at ${brokers[position.broker]}`}
+        onPress={() => onChange(String(position.units))} />
     </Panel>
   );
 }
@@ -98,7 +107,9 @@ export function Comparison({ result, status }: { result: CloseLoss; status?: Rea
         <Text>Before: {before.certainty === 'unknown' ? 'Unknown' : lei(before.taxDue)}</Text>
         {status ?? <>
           <Text>After: {after.certainty === 'unknown' ? 'Unknown' : lei(after.taxDue)}</Text>
-          <Text weight="semibold">Tax saved this year: {taxSavingsKnown ? lei(saved.tax) : 'Unknown'}</Text>
+          <Text weight="semibold">
+            {taxSavingsKnown && saved.tax < 0 ? `Tax added this year: ${lei(-saved.tax)}` : `Tax saved this year: ${taxSavingsKnown ? lei(saved.tax) : 'Unknown'}`}
+          </Text>
         </>}
       </View>
       <View style={[styles.detail, { borderTopWidth: 1, borderTopColor: color.line }]}>
@@ -107,7 +118,12 @@ export function Comparison({ result, status }: { result: CloseLoss; status?: Rea
         <Text>Before: {cass(before)}</Text>
         {!status && <>
           <Text>After: {cass(after)}</Text>
-          <Text weight="semibold">CASS saved: {cassSavingsKnown ? lei(saved.cass) : 'Unknown'}</Text>
+          <Text weight="semibold">
+            {cassSavingsKnown && saved.cass < 0 ? `CASS added: ${lei(-saved.cass)}` : `CASS saved: ${cassSavingsKnown ? lei(saved.cass) : 'Unknown'}`}
+          </Text>
+          {(saved.tax < 0 || saved.cass < 0) && (
+            <Text weight="semibold" tone="loss">These amounts would raise what you pay. Pick less, or clear your picks.</Text>
+          )}
         </>}
       </View>
       {!status && (delay > 0 || unusedLoss > 0) && (

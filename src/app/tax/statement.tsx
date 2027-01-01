@@ -114,7 +114,7 @@ function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
       </Panel>
       {skipped.unreadable > 0 && (
         <Text tone="loss">
-          {count(skipped.unreadable, 'row')} couldn’t be read and {skipped.unreadable === 1 ? 'is' : 'are'} left out. The file may be damaged.
+          {count(skipped.unreadable, 'row')} couldn’t be read and {skipped.unreadable === 1 ? 'is' : 'are'} left out, so this file alone won’t count as covering its dates. The file may be damaged.
         </Text>
       )}
       {!nothing && (
@@ -146,7 +146,11 @@ function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
         <Text weight="semibold">This statement was added before. Nothing new is in it.</Text>
       ) : (
         <>
-          {nothing && <Text>It has nothing new. Adding it only notes that these dates are covered.</Text>}
+          {nothing && (
+            <Text>
+              It has nothing new. Adding it only notes {skipped.unreadable ? 'that some rows for these dates couldn’t be read.' : 'that these dates are covered.'}
+            </Text>
+          )}
           <TaxAction label={nothing ? 'Note these dates' : 'Confirm and add'} disabled={busy || saved === undefined} onPress={onConfirm} />
           <TaxAction label="Cancel" disabled={busy} onPress={onDiscard} />
         </>

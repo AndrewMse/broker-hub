@@ -21,7 +21,7 @@ export function InstrumentAvatar({ instrument, size = 38 }: { instrument: Pick<H
         justifyContent: 'center',
       }}
     >
-      <Text style={{ fontFamily: font.semibold, fontSize, color: color.ink, letterSpacing: -0.2 }}>{letters}</Text>
+      <Text allowFontScaling={false} style={{ fontFamily: font.semibold, fontSize, color: color.ink, letterSpacing: -0.2 }}>{letters}</Text>
     </View>
   );
 }

@@ -177,7 +177,7 @@ export function BarFieldChart({ series, range, height = 230, formatDelta }: Prop
 
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
         {labels.map((l, i) => (
-          <Text key={i} variant="small" tone="inkMuted">
+          <Text key={i} maxFontSizeMultiplier={1.3} variant="small" tone="inkMuted">
             {l}
           </Text>
         ))}
