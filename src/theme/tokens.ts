@@ -26,6 +26,7 @@ export const formPalette: Record<Form, { bg: string; fg: string }> = {
   crypto: { bg: '#FDF1DC', fg: '#B7791F' },
   spot: { bg: color.sunken, fg: '#5B5E68' },
   bond: { bg: color.sunken, fg: '#5B5E68' },
+  other: { bg: color.sunken, fg: '#5B5E68' },
 };
 
 /** Risk flags: info is neutral, warn is amber, high reuses the loss red. */

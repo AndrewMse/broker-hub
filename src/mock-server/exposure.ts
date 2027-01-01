@@ -1,6 +1,6 @@
 import type { ConcentrationAlert, Currency, Exposure, ExposureBucket, StockExposure } from '@/api/types';
 import { convert, countryCurrency, fundProfiles, instrumentById, stockProfiles } from './market';
-import { getPortfolio, loadAll, toHolding } from './server';
+import { adapters, getPortfolio, loadAll, sampleData, toHolding } from './server';
 
 /** Concentration limits: one stock vs the whole portfolio, one sector vs all stock exposure. */
 const limits = { stock: 0.15, sector: 0.5 };
@@ -12,9 +12,10 @@ const limits = { stock: 0.15, sector: 0.5 };
  */
 export async function getExposure(base: Currency): Promise<Exposure> {
   const [all, portfolio] = await Promise.all([loadAll(), getPortfolio(base)]);
-  const netLiquidation = portfolio.totalBase;
+  const netLiquidation = portfolio.totalBase!;
 
-  const stocks = new Map<string, StockExposure>();
+  type SampleStock = StockExposure & { beta: number; share: number };
+  const stocks = new Map<string, SampleStock>();
   const stock = (id: string) => {
     let s = stocks.get(id);
     if (!s) {
@@ -124,6 +125,8 @@ export async function getExposure(base: Currency): Promise<Exposure> {
     byCurrency: buckets(currency),
     alerts,
     limits,
+    leftOut: 0,
+    brokers: adapters.map((a) => ({ brokerId: a.broker.id, ...sampleData })),
   };
 }
 

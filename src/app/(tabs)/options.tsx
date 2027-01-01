@@ -59,7 +59,7 @@ export default function Options() {
       <Segmented options={['positions', 'income', 'wheel'] as const} value={view} onChange={setView} labels={{ positions: 'Positions', income: 'Income', wheel: 'Wheel' }} />
 
       {active.isPending && <Loading />}
-      {active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} onRetry={() => active.refetch()} />}
+      {active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} error={active.error} onRetry={() => active.refetch()} />}
 
       {view === 'positions' && book.data && (
         <Positions book={book.data} upcoming={(calendar.data ?? []).filter((e) => e.affects.length).slice(0, 3)} />

@@ -5,12 +5,13 @@ import { BrokerDisc } from './BrokerDisc';
 import { Text } from './Text';
 
 const tones = [color.accent, color.accentMid, color.violet];
+const shareText = (share: number | null) => (share === null ? 'Unknown' : `${Math.round(share * 100)}%`);
 
 /** How the portfolio splits across brokers. Segment colors are neutral; the discs name the broker. */
 export function SplitBar({ slices }: { slices: BrokerSlice[] }) {
   return (
-    <View style={{ gap: 10 }} accessibilityLabel={slices.map((s) => `${s.broker.name} ${Math.round(s.share * 100)}%`).join(', ')}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+    <View style={{ gap: 10 }} accessibilityLabel={slices.map((s) => `${s.broker.name} ${shareText(s.share)}`).join(', ')}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         {slices.map((s, i) => (
           <View key={s.broker.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tones[i % tones.length] }} />
@@ -19,14 +20,14 @@ export function SplitBar({ slices }: { slices: BrokerSlice[] }) {
               {s.broker.shortName}
             </Text>
             <Text variant="secondary" tone="inkMuted">
-              {Math.round(s.share * 100)}%
+              {shareText(s.share)}
             </Text>
           </View>
         ))}
       </View>
       <View style={{ flexDirection: 'row', height: 8, gap: 3 }}>
         {slices.map((s, i) => (
-          <View key={s.broker.id} style={{ flex: s.share, backgroundColor: tones[i % tones.length], borderRadius: 4 }} />
+          <View key={s.broker.id} style={{ flex: s.share ?? 0, backgroundColor: tones[i % tones.length], borderRadius: 4 }} />
         ))}
       </View>
     </View>

@@ -1,16 +1,16 @@
 /**
- * Public contract between the app and the aggregation backend.
- * Today it is served by `src/mock-server`; a real backend only has to return the same shapes.
+ * What screens get from `api/client.ts`: sample data from `src/mock-server`, or the real book from
+ * `src/book`. A `null` means "not known": it is shown as unknown, never as 0.
  */
 
-export type BrokerId = 'etoro' | 'ibkr';
+export type BrokerId = 'etoro' | 'ibkr' | 'xtb';
 export type Currency = 'USD' | 'EUR' | 'GBP' | 'JPY' | 'RON';
 export const displayCurrencies: Currency[] = ['USD', 'EUR', 'GBP', 'RON'];
 
 export type AssetClass = 'index' | 'stock' | 'etf' | 'crypto' | 'forex' | 'commodity' | 'bond';
 
 /** How a broker gives you exposure to an instrument. */
-export type Form = 'share' | 'etf' | 'cfd' | 'future' | 'option' | 'crypto' | 'spot' | 'bond';
+export type Form = 'share' | 'etf' | 'cfd' | 'future' | 'option' | 'crypto' | 'spot' | 'bond' | 'other';
 
 export type Feature = 'fractional' | 'shorting' | 'margin' | 'copyTrading';
 
@@ -28,6 +28,8 @@ export interface Broker {
   country: string;
   forms: Form[];
   features: Feature[];
+  /** True: a local broker, which withholds Romanian tax itself */
+  taxedHere: boolean;
 }
 
 export interface Instrument {
@@ -39,6 +41,35 @@ export interface Instrument {
   price: number;
   /** Day change as a fraction, 0.012 = +1.2% */
   change1D: number;
+}
+
+/** A stock or other thing you hold. Unlike `Instrument`, its price may not be known. */
+export type HeldInstrument = Omit<Instrument, 'currency' | 'price' | 'change1D'> & {
+  currency: string;
+  price: number | null;
+  change1D: number | null;
+};
+
+/** Where a broker's figures come from. */
+export type DataSource = 'sample' | 'connected' | 'typed';
+
+/** What every broker's figures carry: how old they are and what they leave out. */
+export interface BrokerData {
+  /** ISO date or time of the data */
+  asOf: string;
+  source: DataSource;
+  /** Holdings left out of the total because something about them isn't known */
+  leftOut: number;
+}
+
+/** What an option is, without estimates about it. */
+export interface OptionTerms {
+  right: OptionRight;
+  strike: number;
+  /** ISO date, YYYY-MM-DD */
+  expiry: string;
+  multiplier: number;
+  currency: string;
 }
 
 /** One way a broker lets you trade an instrument. */
@@ -61,32 +92,38 @@ export interface Holding {
   via?: string;
   quantity: number;
   unitLabel: string;
-  valueBase: number;
-  costBase: number;
-  option?: OptionInfo;
+  valueBase: number | null;
+  costBase: number | null;
+  option?: OptionTerms;
 }
 
 export interface PositionGroup {
-  instrument: Instrument;
+  instrument: HeldInstrument;
   holdings: Holding[];
-  valueBase: number;
+  /** Of the holdings with a known value. Null when none has one. */
+  valueBase: number | null;
   /** Total return since purchase, fraction */
-  returnPct: number;
+  returnPct: number | null;
 }
 
-export interface BrokerSlice {
+export interface BrokerSlice extends BrokerData {
   broker: Broker;
-  valueBase: number;
-  share: number;
+  valueBase: number | null;
+  share: number | null;
 }
 
 export interface Portfolio {
   currency: Currency;
-  totalBase: number;
-  cashBase: number;
+  totalBase: number | null;
+  cashBase: number | null;
   groups: PositionGroup[];
-  cash: { brokerId: BrokerId; amount: number; currency: Currency; valueBase: number }[];
+  /** One line per broker and currency */
+  cash: { brokerId: BrokerId; amount: number; currency: string; valueBase: number | null }[];
   byBroker: BrokerSlice[];
+  /** Holdings left out of `totalBase` */
+  leftOut: number;
+  /** Cash lines left out because there is no exchange rate */
+  cashLeftOut: number;
 }
 
 export interface MarketRow {
@@ -99,15 +136,15 @@ export interface InstrumentDetail extends MarketRow {
   brokers: Broker[];
 }
 
-export interface BrokerAccount {
+export interface BrokerAccount extends BrokerData {
   broker: Broker;
   currency: Currency;
-  value: number;
-  cash: number;
-  valueBase: number;
+  value: number | null;
+  cash: number | null;
+  valueBase: number | null;
   holdingsCount: number;
-  instrumentsOffered: number;
-  onlyHere: number;
+  instrumentsOffered: number | null;
+  onlyHere: number | null;
 }
 
 export interface Series {
@@ -150,6 +187,9 @@ export interface TradePreview {
 /* ---------- Options ---------- */
 
 export type OptionRight = 'call' | 'put';
+
+/** A holding where everything is known, as in the sample data. */
+export type PricedHolding = Holding & { valueBase: number; costBase: number };
 
 /** Position-level Greeks: already multiplied by quantity × contract size, sign included. */
 export interface PositionGreeks {
@@ -199,7 +239,7 @@ export interface OptionStrategy {
   kind: StrategyKind;
   broker: Broker;
   instrument: Instrument;
-  leg: Holding & { option: OptionInfo };
+  leg: PricedHolding & { option: OptionInfo };
   contracts: number;
   /** Covered calls: shares at the same broker backing this leg. */
   shares?: { covered: number; avgPrice: number };
@@ -239,10 +279,11 @@ export interface OptionsBook {
 /* ---------- Exposure ---------- */
 
 export interface StockExposure {
-  instrument: Instrument;
+  instrument: HeldInstrument;
+  /** "Unknown" when it isn't known */
   sector: string;
   country: string;
-  beta: number;
+  beta: number | null;
   /** Delta-adjusted value in base currency, split by how the exposure is held */
   shares: number;
   cfd: number;
@@ -250,7 +291,7 @@ export interface StockExposure {
   funds: number;
   total: number;
   /** Share of net liquidation value */
-  share: number;
+  share: number | null;
   /** Before options: shares + CFDs + funds */
   gross: number;
   viaFunds: { symbol: string; value: number }[];
@@ -272,13 +313,13 @@ export interface ConcentrationAlert {
 
 export interface Exposure {
   currency: Currency;
-  netLiquidation: number;
+  netLiquidation: number | null;
   /** All equity exposure, delta-adjusted */
-  equity: number;
+  equity: number | null;
   /** Equity exposure expressed as S&P 500 dollars */
-  betaWeighted: number;
+  betaWeighted: number | null;
   /** Value change if the S&P 500 falls 1% */
-  spxDown1: number;
+  spxDown1: number | null;
   stocks: StockExposure[];
   /** Fund holdings outside the named stocks */
   otherEquity: number;
@@ -289,6 +330,9 @@ export interface Exposure {
   byCurrency: ExposureBucket[];
   alerts: ConcentrationAlert[];
   limits: { stock: number; sector: number };
+  /** Holdings not counted anywhere above */
+  leftOut: number;
+  brokers: (BrokerData & { brokerId: BrokerId })[];
 }
 
 /* ---------- Calendar ---------- */

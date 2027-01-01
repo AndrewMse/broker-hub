@@ -7,7 +7,7 @@ import { Icon } from '@/components/Icon';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
-import { money } from '@/lib/format';
+import { dataDate, money, moneyOrUnknown, unknown } from '@/lib/format';
 import { useSettings } from '@/state/settings';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -39,7 +39,7 @@ export default function Brokers() {
     >
       <ScreenHeader title="Brokers" />
       {accounts.isPending && <Loading />}
-      {accounts.isError && <LoadError what="your brokers" onRetry={() => accounts.refetch()} />}
+      {accounts.isError && <LoadError what="your brokers" error={accounts.error} onRetry={() => accounts.refetch()} />}
 
       <View style={{ gap: space.m }}>
         {list.map((a) => (
@@ -51,22 +51,27 @@ export default function Brokers() {
                   {a.broker.name}
                 </Text>
                 <Text variant="small" tone="gain">
-                  Connected
+                  {a.source === 'sample' ? 'Connected' : `${a.source === 'typed' ? 'Typed in' : 'Connected'} · data from ${dataDate(a.asOf)}`}
                 </Text>
               </View>
             </View>
             <View>
-              <Text variant="value">{money(a.value, a.currency)}</Text>
-              {a.currency !== currency && (
+              <Text variant="value">{moneyOrUnknown(a.value, a.currency)}</Text>
+              {a.currency !== currency && a.valueBase !== null && (
                 <Text variant="secondary" tone="inkMuted">
                   About {money(a.valueBase, currency)}
+                </Text>
+              )}
+              {a.leftOut > 0 && (
+                <Text variant="secondary" tone="loss">
+                  {a.leftOut === 1 ? '1 holding without a price isn’t counted.' : `${a.leftOut} holdings without a price aren’t counted.`}
                 </Text>
               )}
             </View>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Stat label="Holdings" value={String(a.holdingsCount)} />
-              <Stat label="Cash" value={money(a.cash, a.currency, { decimals: 0 })} />
-              <Stat label="Only here" value={`${a.onlyHere} markets`} />
+              <Stat label="Cash" value={moneyOrUnknown(a.cash, a.currency, { decimals: 0 })} />
+              <Stat label="Only here" value={a.onlyHere === null ? unknown : `${a.onlyHere} markets`} />
             </View>
           </View>
         ))}

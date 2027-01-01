@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTaxYear } from '@/api/queries';
 import type { Currency, TaxCountry, TaxYear } from '@/api/types';
 import { BrokerDisc } from '@/components/BrokerDisc';
+import { SampleLabel } from '@/components/SampleLabel';
 import { Panel, Section } from '@/components/Section';
 import { Segmented } from '@/components/Segmented';
 import { Stat, StatGrid } from '@/components/Stat';
@@ -27,6 +28,7 @@ export default function Tax() {
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 4, paddingBottom: insets.bottom + 32, gap: space.xl }}>
       <View style={{ gap: space.m }}>
+        <SampleLabel />
         <Segmented options={years} value={year} onChange={setYear} labels={{ '2025': '2025', '2026': '2026, so far' }} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <Text variant="secondary" tone="inkMuted" style={{ flex: 1 }}>
@@ -37,7 +39,7 @@ export default function Tax() {
       </View>
 
       {tax.isPending && <Loading />}
-      {tax.isError && <LoadError what="the tax summary" onRetry={() => tax.refetch()} />}
+      {tax.isError && <LoadError what="the tax summary" error={tax.error} onRetry={() => tax.refetch()} />}
 
       {t && (
         <>

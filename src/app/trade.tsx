@@ -11,8 +11,9 @@ import { BrokerDisc } from '@/components/BrokerDisc';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { FormPill } from '@/components/Pill';
+import { SampleLabel } from '@/components/SampleLabel';
 import { Segmented } from '@/components/Segmented';
-import { Loading } from '@/components/States';
+import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { formLabel, money, quantity } from '@/lib/format';
 import { useSettings } from '@/state/settings';
@@ -60,6 +61,9 @@ export default function TradePreviewSheet() {
           </Text>
         </View>
       </View>
+
+      <SampleLabel />
+      {preview.isError && <LoadError what="this preview" error={preview.error} onRetry={() => preview.refetch()} />}
 
       <Segmented options={sides} value={side} onChange={changeSide} labels={{ buy: 'Buy', sell: 'Sell' }} />
 

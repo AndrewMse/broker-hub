@@ -1,13 +1,14 @@
 import { View } from 'react-native';
 import type { Broker, Currency, Holding } from '@/api/types';
-import { money, optionLabel, quantity } from '@/lib/format';
+import { money, moneyOrUnknown, optionLabel, quantity } from '@/lib/format';
 import { BrokerDisc } from './BrokerDisc';
 import { FormPill } from './Pill';
 import { Text } from './Text';
 
 /** One broker's slice of a position: broker, amount, form, value. */
 export function HoldingLine({ holding, broker, currency }: { holding: Holding; broker: Broker; currency: Currency }) {
-  const pnl = holding.valueBase - holding.costBase;
+  const { valueBase, costBase } = holding;
+  const pnl = valueBase === null || costBase === null ? null : valueBase - costBase;
   const o = holding.option;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9 }}>
@@ -27,10 +28,10 @@ export function HoldingLine({ holding, broker, currency }: { holding: Holding; b
       </View>
       <View style={{ alignItems: 'flex-end', gap: 4 }}>
         <Text variant="secondary" weight="medium">
-          {money(holding.valueBase, currency)}
+          {valueBase === null ? 'No price' : money(valueBase, currency)}
         </Text>
-        <Text variant="small" tone={pnl >= 0 ? 'gain' : 'loss'}>
-          {money(pnl, currency, { sign: true })}
+        <Text variant="small" tone={pnl === null ? 'inkMuted' : pnl >= 0 ? 'gain' : 'loss'}>
+          {moneyOrUnknown(pnl, currency, { sign: true })}
         </Text>
       </View>
     </View>

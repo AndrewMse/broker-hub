@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { LayoutAnimation, Pressable, View } from 'react-native';
 import type { Broker, BrokerId, Currency, PositionGroup } from '@/api/types';
-import { money, percent } from '@/lib/format';
+import { money, percent, unknown } from '@/lib/format';
 import { color, radius } from '@/theme/tokens';
 import { InstrumentAvatar } from './Avatar';
 import { BrokerDisc } from './BrokerDisc';
@@ -27,6 +27,7 @@ export function PositionGroupRow({ group, brokers, currency }: Props) {
   const brokerIds = [...new Set(holdings.map((h) => h.brokerId))];
   const multi = holdings.length > 1;
   const single = holdings[0];
+  const value = group.valueBase === null ? 'No price' : money(group.valueBase, currency);
 
   const toggle = () => {
     LayoutAnimation.configureNext(LayoutAnimation.create(220, 'easeInEaseOut', 'opacity'));
@@ -38,7 +39,7 @@ export function PositionGroupRow({ group, brokers, currency }: Props) {
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${instrument.name}, ${money(group.valueBase, currency)}`}
+          accessibilityLabel={`${instrument.name}, ${value}`}
           onPress={() => router.push({ pathname: '/instrument/[id]', params: { id: instrument.id } })}
           style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, paddingRight: multi ? 4 : 14, opacity: pressed ? 0.7 : 1 })}
         >
@@ -65,9 +66,9 @@ export function PositionGroupRow({ group, brokers, currency }: Props) {
             </View>
           </View>
           <View style={{ alignItems: 'flex-end', gap: 5 }}>
-            <Text variant="body">{money(group.valueBase, currency)}</Text>
-            <Text variant="small" tone={group.returnPct >= 0 ? 'gain' : 'loss'}>
-              {percent(group.returnPct)}
+            <Text variant="body">{value}</Text>
+            <Text variant="small" tone={group.returnPct === null ? 'inkMuted' : group.returnPct >= 0 ? 'gain' : 'loss'}>
+              {group.returnPct === null ? unknown : percent(group.returnPct)}
             </Text>
           </View>
         </Pressable>

@@ -10,6 +10,7 @@ import { Button } from '@/components/Button';
 import { EventRow } from '@/components/EventRow';
 import { HoldingLine } from '@/components/HoldingLine';
 import { FormPill } from '@/components/Pill';
+import { SampleLabel } from '@/components/SampleLabel';
 import { Section } from '@/components/Section';
 import { Segmented } from '@/components/Segmented';
 import { LoadError, Loading } from '@/components/States';
@@ -29,15 +30,17 @@ export default function InstrumentScreen() {
   const d = detail.data;
   const events = calendar.data?.filter((e) => e.instrument.id === id) ?? [];
 
-  const held = d?.holdings.reduce((s, h) => s + h.valueBase, 0) ?? 0;
+  // No total when one of the values isn't known
+  const held = d?.holdings.every((h) => h.valueBase !== null) ? d.holdings.reduce((s, h) => s + h.valueBase!, 0) : 0;
   const change = history.data ? history.data.v[history.data.v.length - 1] / history.data.v[0] - 1 : 0;
 
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title: d?.instrument.symbol ?? '' }} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 4, paddingBottom: 120 + insets.bottom, gap: space.xl }}>
+        <SampleLabel />
         {detail.isPending && <Loading />}
-        {detail.isError && <LoadError what="this market" onRetry={() => detail.refetch()} />}
+        {detail.isError && <LoadError what="this market" error={detail.error} onRetry={() => detail.refetch()} />}
 
         {d && (
           <>

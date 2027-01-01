@@ -1,0 +1,94 @@
+import type { BrokerId } from '../api/types.ts';
+
+/** Real holdings, as connected or typed in. Currencies are ISO codes in whole units (GBP, not pence). */
+
+export interface Lot {
+  boughtOn: string | null;
+  qty: number;
+  /** Per share, fees included */
+  price: number;
+}
+
+export interface BookHolding {
+  id: string;
+  broker: BrokerId;
+  /** The stock code used for prices; for an option, its underlying stock's */
+  code: string | null;
+  isin: string | null;
+  name: string;
+  form: 'share' | 'etf' | 'cfd' | 'option' | 'crypto' | 'bond' | 'other';
+  /** Shares or units; contracts for options. Negative when sold short. */
+  qty: number;
+  currency: string;
+  lots: Lot[];
+  /** CFDs only: the money put in */
+  moneyIn: number | null;
+  option: { kind: 'put' | 'call'; strike: number; expiry: string; multiplier: number } | null;
+  /** The broker's own price */
+  stated: { price: number; on: string } | null;
+}
+
+export interface BookAccount {
+  broker: BrokerId;
+  source: 'connected' | 'typed';
+  /** ISO date or time of the data */
+  asOf: string;
+  cash: { currency: string; amount: number }[];
+  holdings: BookHolding[];
+}
+
+export interface BookTrade {
+  id: string;
+  broker: BrokerId;
+  holding: string;
+  at: string;
+  qty: number;
+  price: number;
+  fee: number;
+  currency: string;
+  realized: number | null;
+  country: string | null;
+}
+
+export interface BookDividend {
+  id: string;
+  broker: BrokerId;
+  holding: string;
+  paidOn: string;
+  gross: number;
+  withheld: number;
+  currency: string;
+  country: string | null;
+}
+
+/** The total of one day the app was opened, for the chart. */
+export interface DayTotal {
+  day: string;
+  currency: string;
+  total: number;
+  /** Holdings or cash were changed that day, so a jump isn't a gain */
+  changed: boolean;
+}
+
+/** Everything a copy holds. Keys are never part of it. */
+export interface BookData {
+  accounts: BookAccount[];
+  trades: BookTrade[];
+  dividends: BookDividend[];
+  totals: DayTotal[];
+}
+
+export interface Book {
+  accounts(): Promise<BookAccount[]>;
+  trades(year?: number): Promise<BookTrade[]>;
+  /**
+   * Replaces that broker's holdings and cash in one step. Trades and dividends are added by their id,
+   * so the same one sent twice counts once.
+   */
+  save(account: BookAccount, trades?: BookTrade[], dividends?: BookDividend[]): Promise<void>;
+  remove(broker: BrokerId): Promise<void>;
+  /** For saving a copy */
+  everything(): Promise<BookData>;
+  /** For restoring a copy: replaces everything in one step */
+  replace(data: BookData): Promise<void>;
+}

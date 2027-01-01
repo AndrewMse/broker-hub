@@ -13,7 +13,7 @@ import { ShareBar } from '@/components/ShareBar';
 import { Stat, StatGrid } from '@/components/Stat';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
-import { compactMoney, money } from '@/lib/format';
+import { compactMoney, money, moneyOrUnknown, unknown } from '@/lib/format';
 import { color, formPalette, radius, space } from '@/theme/tokens';
 
 type Breakdown = 'sector' | 'country' | 'currency';
@@ -35,20 +35,28 @@ export default function ExposureScreen() {
     >
       <ScreenHeader title="Exposure" />
       {exposure.isPending && <Loading />}
-      {exposure.isError && <LoadError what="your exposure" onRetry={() => exposure.refetch()} />}
+      {exposure.isError && <LoadError what="your exposure" error={exposure.error} onRetry={() => exposure.refetch()} />}
 
       {e && (
         <>
           <View style={{ gap: 2, marginTop: -8 }}>
-            <Text variant="hero">{money(e.equity, e.currency, { decimals: 0 })}</Text>
+            <Text variant="hero">{moneyOrUnknown(e.equity, e.currency, { decimals: 0 })}</Text>
             <Text variant="secondary" tone="inkMuted">
-              Stock exposure, delta-adjusted. {Math.round((e.equity / e.netLiquidation) * 100)}% of your {compactMoney(e.netLiquidation, e.currency)} portfolio.
+              Stock exposure, delta-adjusted.
+              {e.equity !== null && e.netLiquidation
+                ? ` ${Math.round((e.equity / e.netLiquidation) * 100)}% of your ${compactMoney(e.netLiquidation, e.currency)} portfolio.`
+                : ''}
             </Text>
+            {e.leftOut > 0 && (
+              <Text variant="secondary" tone="loss">
+                {e.leftOut === 1 ? '1 holding isn’t counted' : `${e.leftOut} holdings aren’t counted`}: there isn’t enough information about {e.leftOut === 1 ? 'it' : 'them'}.
+              </Text>
+            )}
           </View>
 
           <StatGrid>
-            <Stat label="If the S&P 500 drops 1%" value={money(e.spxDown1, e.currency, { decimals: 0 })} tone="loss" note="Using each stock's beta" />
-            <Stat label="Beta-weighted" value={compactMoney(e.betaWeighted, e.currency)} note="In S&P 500 dollars" />
+            <Stat label="If the S&P 500 drops 1%" value={moneyOrUnknown(e.spxDown1, e.currency, { decimals: 0 })} tone={e.spxDown1 === null ? 'ink' : 'loss'} note="Using each stock's beta" />
+            <Stat label="Beta-weighted" value={e.betaWeighted === null ? unknown : compactMoney(e.betaWeighted, e.currency)} note="In S&P 500 dollars" />
             <Stat label="Options adjust" value={compactMoney(optionsTotal, e.currency)} note="Short calls cut, short puts add" />
             <Stat label="Through funds" value={compactMoney(fundsTotal, e.currency)} note="ETFs and index CFDs, looked through" />
           </StatGrid>
@@ -57,7 +65,7 @@ export default function ExposureScreen() {
             <View style={{ gap: 8 }}>
               {e.alerts.map((a) => {
                 const s = e.stocks.find((x) => x.instrument.name === a.label);
-                const before = s ? s.gross / e.netLiquidation : 0;
+                const before = s && e.netLiquidation ? s.gross / e.netLiquidation : 0;
                 return (
                   <FlagBox
                     key={a.label}
@@ -121,7 +129,7 @@ const parts = [
 ] as const;
 
 function StockRow({ s, currency, limit }: { s: StockExposure; currency: Currency; limit: number }) {
-  const over = s.share > limit;
+  const over = s.share !== null && s.share > limit;
   const positive = parts.map((p) => ({ ...p, v: Math.max(0, s[p.key]) }));
   const posSum = positive.reduce((a, p) => a + p.v, 0) || 1;
   const cut = Math.max(0, -s.options);
@@ -139,13 +147,13 @@ function StockRow({ s, currency, limit }: { s: StockExposure; currency: Currency
             {s.instrument.name}
           </Text>
           <Text variant="small" weight="regular" tone="inkMuted">
-            {s.sector} · beta {s.beta.toFixed(2)}
+            {s.sector === unknown ? 'Sector unknown' : s.sector} · beta {s.beta === null ? 'unknown' : s.beta.toFixed(2)}
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end', gap: 2 }}>
           <Text variant="body">{money(s.total, currency, { decimals: 0 })}</Text>
           <Text variant="small" tone={over ? 'loss' : 'inkMuted'}>
-            {(s.share * 100).toFixed(1)}%
+            {s.share === null ? unknown : `${(s.share * 100).toFixed(1)}%`}
           </Text>
         </View>
       </View>

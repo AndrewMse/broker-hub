@@ -5,6 +5,7 @@ import { useCalendar, useDividendProjection } from '@/api/queries';
 import type { CalendarEvent, DividendProjection } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
 import { EventRow } from '@/components/EventRow';
+import { SampleLabel } from '@/components/SampleLabel';
 import { Section } from '@/components/Section';
 import { Segmented } from '@/components/Segmented';
 import { Stat, StatGrid } from '@/components/Stat';
@@ -37,6 +38,7 @@ export default function Calendar() {
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 4, paddingBottom: insets.bottom + 32, gap: space.xl }}>
+      <SampleLabel />
       <Segmented
         options={['all', 'options', 'earnings', 'exDividend'] as const}
         value={filter}
@@ -45,7 +47,7 @@ export default function Calendar() {
       />
       {(filter === 'all' || filter === 'exDividend') && projection.data && <Dividends p={projection.data} />}
       {calendar.isPending && <Loading />}
-      {calendar.isError && <LoadError what="the calendar" onRetry={() => calendar.refetch()} />}
+      {calendar.isError && <LoadError what="the calendar" error={calendar.error} onRetry={() => calendar.refetch()} />}
       {calendar.data && !months.length && (
         <Text variant="secondary" tone="inkMuted" align="center" style={{ paddingVertical: 32 }}>
           Nothing coming up for this filter.
