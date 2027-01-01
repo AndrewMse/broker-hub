@@ -16,7 +16,6 @@ const why: Record<Still, string> = {
   noEstimate: 'not enough price history to estimate it',
   expired: 'past its expiry date',
   noBrokerPrice: 'the broker gives no price',
-  stalePrice: 'the broker’s price for it is out of date, lower than what using it at today’s share price would bring',
 };
 
 function stillLine({ name, why: reason, short }: StillPosition) {
@@ -107,26 +106,36 @@ function Result({ result: r, move }: { result: Stress; move: number }) {
   const c = r.currency;
   const biggest = all ? r.biggest : r.biggest.slice(0, shown);
   const puts = r.past.filter((p) => p.right === 'put');
+  const changeTone = r.change === null || r.change === 0 ? 'ink' : r.change > 0 ? 'gain' : 'loss';
   return (
     <View style={{ gap: space.m }}>
       <Section title={`After ${percent(move, 0)}`}>
         <Row first>
           <Text variant="secondary" tone="inkMuted">Total would be</Text>
           <Text variant="title">{moneyOrUnknown(r.totalAfter, c, { decimals: 0 })}</Text>
-          <Text variant="secondary" weight="medium" tone={r.change === null || r.change === 0 ? 'ink' : r.change > 0 ? 'gain' : 'loss'}>
+          {/* One line, shrunk if need be: a minus sign must not be left behind at the end of a line */}
+          <Text variant="secondary" weight="medium" tone={changeTone} numberOfLines={1} adjustsFontSizeToFit>
             Change {r.change === null ? 'unknown' : signed(r.change, c, 0)}
-            {r.change !== null && r.totalNow !== null && r.totalNow > 0 ? ` (${percent(r.change / r.totalNow)})` : ''}
           </Text>
+          {r.change !== null && r.totalNow !== null && r.totalNow > 0 && (
+            <Text variant="secondary" weight="medium" tone={changeTone}>({percent(r.change / r.totalNow)})</Text>
+          )}
           <Text variant="secondary" tone="inkMuted">Now {moneyOrUnknown(r.totalNow, c, { decimals: 0 })}</Text>
         </Row>
       </Section>
+
+      {r.outOfDate.length > 0 && (
+        <Note warn>
+          The broker’s price for {r.outOfDate.join(', ')} is out of date. What if counts {r.outOfDate.length === 1 ? 'it' : 'them'} at the higher value of using {r.outOfDate.length === 1 ? 'it' : 'them'} today, so its starting total differs from Overview’s.
+        </Note>
+      )}
 
       {biggest.length > 0 && (
         <Section title="Biggest changes">
           {biggest.map((b, i) => (
             <Row key={b.key} first={i === 0}>
               <Text variant="secondary">{b.name}</Text>
-              <Text variant="secondary" weight="medium" tone={b.change > 0 ? 'gain' : 'loss'}>
+              <Text variant="secondary" weight="medium" tone={b.change > 0 ? 'gain' : 'loss'} numberOfLines={1} adjustsFontSizeToFit>
                 {signed(b.change, c, 0)}
               </Text>
             </Row>
