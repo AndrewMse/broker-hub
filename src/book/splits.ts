@@ -1,0 +1,68 @@
+import type { StockFacts } from '../prices/types.ts';
+import type { BookAccount, BookHolding } from './types.ts';
+
+/**
+ * Splits after the date of typed-in data. Nothing changes until the owner confirms. Pure.
+ *
+ * A confirmed split is marked at the end of the holding's id (`~2026-09-01`), so that it travels
+ * with the holding, into copies too, and is never offered twice.
+ */
+export interface PendingSplit {
+  broker: BookAccount['broker'];
+  /** The holding's id */
+  holding: string;
+  name: string;
+  code: string;
+  /** The day of the latest split */
+  date: string;
+  /** 10 means one share became ten. Several splits are already multiplied together. */
+  ratio: number;
+  splits: { date: string; ratio: number }[];
+}
+
+const marker = /~(\d{4}-\d{2}-\d{2})$/;
+const product = (splits: { ratio: number }[]) => splits.reduce((all, s) => all * s.ratio, 1);
+
+export function splitsAfter(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
+  if (account.source !== 'typed' || !holding.code) return [];
+  const applied = marker.exec(holding.id)?.[1] ?? '';
+  const asOf = account.asOf.slice(0, 10);
+  const since = applied > asOf ? applied : asOf;
+  return (
+    (facts.get(holding.code)?.splits ?? [])
+      .filter((s) => s.date > since && s.ratio > 0 && s.ratio !== 1)
+      // Contracts can only be adjusted this simply for a whole number
+      .filter((s) => !holding.option || Number.isInteger(s.ratio))
+      .sort((a, b) => (a.date < b.date ? -1 : 1))
+  );
+}
+
+export const pendingSplits = (accounts: BookAccount[], facts: Map<string, StockFacts>): PendingSplit[] =>
+  accounts.flatMap((a) =>
+    a.holdings.flatMap((h) => {
+      const splits = splitsAfter(a, h, facts);
+      if (!splits.length) return [];
+      return [{ broker: a.broker, holding: h.id, name: h.name, code: h.code!, date: splits[splits.length - 1].date, ratio: product(splits), splits }];
+    }),
+  );
+
+/** The account with a holding's splits applied, once the owner has confirmed. */
+export function applySplit(account: BookAccount, pending: Pick<PendingSplit, 'holding' | 'date' | 'ratio' | 'splits'>): BookAccount {
+  const { ratio, date, splits } = pending;
+  return {
+    ...account,
+    holdings: account.holdings.map((h) => {
+      if (h.id !== pending.holding) return h;
+      // A price already entered since a split is a new one for that split
+      const since = h.stated ? product(splits.filter((s) => s.date > h.stated!.on.slice(0, 10))) : 1;
+      return {
+        ...h,
+        id: `${h.id.replace(marker, '')}~${date}`,
+        qty: h.qty * ratio,
+        lots: h.lots.map((l) => ({ ...l, qty: l.qty * ratio, price: l.price / ratio })),
+        option: h.option && { ...h.option, strike: h.option.strike / ratio },
+        stated: h.stated && { ...h.stated, price: h.stated.price / since },
+      };
+    }),
+  };
+}
