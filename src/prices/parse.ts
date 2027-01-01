@@ -235,6 +235,8 @@ export function readSearch(body: any): Result<Listing[]> {
         timezone: null,
         currency: null,
         type: types[q.quoteType] ?? 'other',
+        ...(q.quoteType === 'EQUITY' && typeof q.sector === 'string' && q.sector.trim() && { sector: q.sector.trim() }),
+        ...(q.quoteType === 'EQUITY' && typeof q.industry === 'string' && q.industry.trim() && { industry: q.industry.trim() }),
       })),
   };
 }

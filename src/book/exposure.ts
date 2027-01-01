@@ -8,8 +8,7 @@ import type { BookAccount, BookHolding } from './types.ts';
 import { convert, type Valued } from './value.ts';
 
 /**
- * The real Exposure answer. Nothing says which sector or country a company belongs to, how it moves
- * with the market, or what a fund holds, so those are "Unknown". Pure.
+ * The real Exposure answer. Company sectors come from exact listings. Country and fund contents are unknown. Pure.
  */
 const limits = { stock: 0.15, sector: 0.5 };
 const unknown = 'Unknown';
@@ -30,7 +29,7 @@ function optionEffect(h: BookHolding, market: Market, now: Date): number | null 
   return optionDelta(o.kind, facts.price, o.strike, years, facts.volatility1y) * h.qty * o.multiplier * facts.price;
 }
 
-export function exposureOf(accounts: BookAccount[], base: Currency, market: Market, now: Date): Exposure {
+export function exposureOf(accounts: BookAccount[], base: Currency, market: Market, now: Date, sectors: ReadonlyMap<string, string> = new Map()): Exposure {
   const p = portfolioOf(accounts, base, market, now);
   const net = p.totalBase;
   const valued = valueAccounts(accounts, market);
@@ -93,9 +92,13 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     .map(([id, s]) => {
       const gross = s.shares + s.cfd;
       const total = gross + (s.options ?? 0);
+      const knownSectors = new Set(s.parts.flatMap(({ holding }) => {
+        const sector = holding.code && holding.form === 'share' ? sectors.get(holding.code) : undefined;
+        return sector ? [sector] : [];
+      }));
       return {
         instrument: instrumentOf(id, s.parts),
-        sector: unknown,
+        sector: knownSectors.size === 1 ? [...knownSectors][0] : unknown,
         country: unknown,
         beta: null,
         shares: s.shares,
@@ -117,6 +120,8 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
       .map(([label, value]) => ({ label, value, share: equity ? value / equity : 0 }))
       .sort((a, b) => b.value - a.value);
   const unsorted = equity ? new Map([[unknown, equity]]) : new Map<string, number>();
+  const sectorBuckets = new Map<string, number>([[unknown, otherEquity]]);
+  for (const stock of list) add(sectorBuckets, stock.sector, stock.total);
   // A share of the total is certain only when nothing is missing from the total
   const complete = p.leftOut === 0 && p.cashLeftOut === 0;
 
@@ -129,7 +134,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     stocks: list,
     otherEquity,
     nonEquity,
-    bySector: buckets(unsorted),
+    bySector: buckets(sectorBuckets),
     byCountry: buckets(unsorted),
     byCurrency: buckets(currency),
     alerts: complete
