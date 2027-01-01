@@ -32,7 +32,7 @@ export function Strikes({ facts, right, expiry, now, accounts }: {
             <Text weight="semibold">{dollars(strike)} agreed price</Text>
             {value?.belowFloor
               ? <Text>Estimate · {nothing} per share. {nextToNothing}</Text>
-              : <Text>Estimate · {dollars(premium)} per share · {dollars(details?.income ?? null)} per contract</Text>}
+              : <Text>{details ? `Estimate · ${dollars(premium)} per share · ${dollars(details.income)} per contract` : 'Estimate · Unknown'}</Text>}
             <Text>Chance of finishing {right === 'put' ? 'below' : 'above'} · {value ? fraction(value.chance) : 'Unknown'}</Text>
             <Text>{right === 'put' ? `Cash needed · ${dollars(amount(strike))}` : 'Shares needed · 100 per contract'}</Text>
             {right === 'call' && <Text>Agreed price · {distance((strike - facts.price) / facts.price, 'above', 'below')} today</Text>}
@@ -73,7 +73,8 @@ function Sale({ facts, right, expiry, now, strike, sharesHeld }: {
           fallback={k === null ? 'Choose a price above or type your own.' : `Using ${dollars(k)}.`} />
         <NumberField label="Option price per share from your broker" field={typedPrice}
           fallback={value?.belowFloor ? `Estimate · ${nothing} per share. ${nextToNothing}`
-            : value ? `Estimate · ${dollars(value.price)} per share` : 'Estimate unknown.'} />
+            : value ? `Estimate · ${dollars(value.price)} per share`
+            : k === null ? 'Choose an agreed price first.' : 'Estimate unknown.'} />
         <NumberField label="Number of contracts" field={contracts} />
         {right === 'call' && <>
           {sharesHeld > 0 && <Text>Your saved accounts show {sharesHeld} shares. Check how many are free to use at your broker.</Text>}

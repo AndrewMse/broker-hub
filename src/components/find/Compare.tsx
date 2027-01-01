@@ -41,7 +41,7 @@ export function Compare({ initial, accounts, right, expiry, now, today }: {
 
   return (
     <View style={stack}>
-      <Text>For each stock, Find picks the agreed price nearest today’s price on the buying or selling side or at today’s price, with at most a 20% estimated chance of finishing past it.</Text>
+      <Text>For each stock, Find picks the agreed price closest to today’s price that has at most a 20% estimated chance of finishing past it.</Text>
       <Text>{codes.length} of 12 stocks</Text>
       {codes.length < 12 && <StockPicker accounts={accounts} onPick={(code) => setCodes((list) => list.includes(code) || list.length >= 12 ? list : [...list, code])} />}
       {!codes.length ? <Text>Choose stocks to compare.</Text> : <>

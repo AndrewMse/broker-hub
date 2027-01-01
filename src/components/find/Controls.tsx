@@ -9,7 +9,7 @@ import { shortDate, price } from '@/lib/format';
 import type { StockFacts } from '@/prices/types';
 
 export const unsupported = 'Find supports US shares and funds priced in dollars, with 100 shares per contract.';
-export const noHistory = 'Unknown. There isn’t enough usable price history from the past year.';
+export const noHistory = 'There isn’t enough usable price history from the past year to estimate option prices.';
 export const nothing = 'under $0.01';
 export const nextToNothing = 'There is next to nothing to earn at this price.';
 export const dollars = (value: number | null) => value === null ? 'Unknown' : price(value, 'USD');
@@ -66,7 +66,8 @@ export function NumberField({ label, field, fallback }: {
     <View style={stack}>
       <Field label={label} value={field.text} onChange={field.setText} numeric />
       {field.empty && fallback && <Text variant="secondary">{fallback}</Text>}
-      {field.value !== null && <Text variant="secondary">Typed · {field.value}</Text>}
+      {/* Only when it was read as something other than what is in the box, as with a decimal comma */}
+      {field.value !== null && field.text.trim() !== String(field.value) && <Text variant="secondary">Read as {field.value}</Text>}
       {field.invalid && <Text accessibilityRole="alert">Enter a valid number for this field.</Text>}
       {field.choices.length > 0 && (
         <View style={stack}>
