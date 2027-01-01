@@ -7,6 +7,7 @@ import { useCalendar, useOptionsBook, usePremiumIncome, useWheels } from '@/api/
 import type { Currency, OpenOption, PremiumIncome, SampleOptionsBook, StrategyKind, WheelCycle } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
 import { BrokerDisc } from '@/components/BrokerDisc';
+import { Find } from '@/components/find/Find';
 import { EventRow } from '@/components/EventRow';
 import { IconButton } from '@/components/IconButton';
 import { MonthBars } from '@/components/MonthBars';
@@ -22,7 +23,7 @@ import { compactMoney, dataDate, days, money, moneyOrUnknown, number, optionLabe
 import { brokerInfo } from '@/brokers/info';
 import { color, radius, space } from '@/theme/tokens';
 
-type View_ = 'positions' | 'income' | 'wheel';
+type View_ = 'positions' | 'income' | 'wheel' | 'find';
 
 const groups: { title: string; kinds: StrategyKind[] }[] = [
   { title: 'Covered calls', kinds: ['coveredCall'] },
@@ -32,12 +33,13 @@ const groups: { title: string; kinds: StrategyKind[] }[] = [
 ];
 
 export default function Options() {
-  const params = useLocalSearchParams<{ view?: View_ }>();
-  const initial = params.view === 'income' || params.view === 'wheel' ? params.view : 'positions';
-  return <OptionsScreen key={initial} initial={initial} />;
+  const params = useLocalSearchParams<{ view?: View_; code?: string }>();
+  const initial = params.view === 'income' || params.view === 'wheel' || params.view === 'find' ? params.view : 'positions';
+  const code = initial === 'find' && typeof params.code === 'string' ? params.code : undefined;
+  return <OptionsScreen key={`${initial}:${code ?? ''}`} initial={initial} code={code} />;
 }
 
-function OptionsScreen({ initial }: { initial: View_ }) {
+function OptionsScreen({ initial, code }: { initial: View_; code?: string }) {
   const insets = useSafeAreaInsets();
   const [view, setView] = useState(initial);
   const mode = useDataMode();
@@ -45,13 +47,14 @@ function OptionsScreen({ initial }: { initial: View_ }) {
   const income = usePremiumIncome();
   const wheels = useWheels();
   const calendar = useCalendar();
-  const later = mode === 'real' && view !== 'positions';
+  const later = mode === 'real' && (view === 'income' || view === 'wheel');
   const active = view === 'positions' ? book : view === 'income' ? income : wheels;
 
   return (
     <ScrollView
       contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: space.gutter, paddingBottom: 32, gap: space.xl }}
-      refreshControl={
+      keyboardShouldPersistTaps="handled"
+      refreshControl={view === 'find' ? undefined :
         <RefreshControl
           refreshing={book.isRefetching || income.isRefetching || wheels.isRefetching}
           onRefresh={() => {
@@ -65,11 +68,12 @@ function OptionsScreen({ initial }: { initial: View_ }) {
       }
     >
       <ScreenHeader title="Options" right={<IconButton icon="calendar" label="Calendar" onPress={() => router.push('/calendar')} />} />
-      <PortfolioSegments options={['positions', 'income', 'wheel'] as const} value={view} onChange={setView} labels={{ positions: 'Positions', income: 'Income', wheel: 'Wheel' }} />
+      <PortfolioSegments options={['positions', 'income', 'wheel', 'find'] as const} value={view} onChange={setView} labels={{ positions: 'Positions', income: 'Income', wheel: 'Wheel', find: 'Find' }} />
 
+      {view === 'find' && <Find initialCode={code} />}
       {later && <NotAvailable message={view === 'income' ? 'Option income for your accounts is coming later.' : 'Wheel history for your accounts is coming later.'} />}
-      {!later && active.isPending && <Loading />}
-      {!later && active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} error={active.error} onRetry={() => active.refetch()} />}
+      {view !== 'find' && !later && active.isPending && <Loading />}
+      {view !== 'find' && !later && active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} error={active.error} onRetry={() => active.refetch()} />}
 
       {view === 'positions' && book.data && (
         book.data.openPositions
