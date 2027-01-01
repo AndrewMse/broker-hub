@@ -205,6 +205,7 @@ export function readTrades(rows: Row[], instruments: Map<number, Instrument>, cu
       currency: currency ?? 'XXX',
       realized: dollars ? maybeNumber(t.netProfit) : null,
       country: null,
+      name: instruments.get(instrumentId)?.name,
     };
   });
 }

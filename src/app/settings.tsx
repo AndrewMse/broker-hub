@@ -138,7 +138,7 @@ function Radio({ first, active, onPress, label, detail, stacked }: { first: bool
         </View>
       ) : (
         <>
-          <Text variant="body" style={{ width: 52 }}>
+          <Text variant="body" numberOfLines={1} style={{ minWidth: 52 }}>
             {label}
           </Text>
           <Text variant="secondary" tone="inkMuted" style={{ flex: 1 }}>

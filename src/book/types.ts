@@ -51,6 +51,8 @@ export interface BookTrade {
   currency: string;
   realized: number | null;
   country: string | null;
+  /** As the broker calls it: still needed once it is no longer held */
+  name?: string;
 }
 
 export interface BookDividend {
@@ -62,6 +64,7 @@ export interface BookDividend {
   withheld: number;
   currency: string;
   country: string | null;
+  name?: string;
 }
 
 /** The total of one day the app was opened, for the chart. */

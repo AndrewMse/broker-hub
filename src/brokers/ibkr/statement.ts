@@ -225,6 +225,7 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
       currency,
       realized: realized === null ? null : realized / units,
       country: countryOf(isin),
+      name: factsOf(attrs)?.name ?? text(attrs, 'description', 'symbol') ?? undefined,
     }];
   });
 }
@@ -259,6 +260,8 @@ function dividendsOf(statements: { statement: XmlElement; factsOf: (row: Row) =>
       withheld: 0,
       currency,
       country: countryOf(text(attrs, 'isin') ?? factsOf(attrs)?.isin ?? null),
+      // The line's own description is about the payment
+      name: factsOf(attrs)?.name ?? text(attrs, 'symbol') ?? undefined,
     };
     if (isTax) {
       line.withheld -= amount;

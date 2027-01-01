@@ -45,10 +45,10 @@ test('cash, trades and dividends', () => {
   assert.equal(got.account.asOf, '2026-12-30');
   assert.equal(got.account.source, 'connected');
   assert.deepEqual(got.trades, [
-    { id: 'T1', broker: 'ibkr', holding: 'ibkr:1', form: 'share', at: '2026-11-10T14:15:00', qty: -2, price: 115, fee: 1.3, currency: 'USD', realized: 28.7, country: 'US' },
+    { id: 'T1', broker: 'ibkr', holding: 'ibkr:1', form: 'share', at: '2026-11-10T14:15:00', qty: -2, price: 115, fee: 1.3, currency: 'USD', realized: 28.7, country: 'US', name: 'ACME' },
   ]);
   assert.deepEqual(got.dividends, [
-    { id: 'div:1:2026-10-15:USD', broker: 'ibkr', holding: 'ibkr:1', paidOn: '2026-10-15', gross: 12, withheld: 1.2, currency: 'USD', country: 'US' },
+    { id: 'div:1:2026-10-15:USD', broker: 'ibkr', holding: 'ibkr:1', paidOn: '2026-10-15', gross: 12, withheld: 1.2, currency: 'USD', country: 'US', name: 'ACME' },
   ]);
 });
 

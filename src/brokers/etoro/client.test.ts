@@ -51,7 +51,7 @@ test('closed trades: money is in dollars, and unknown for other currencies', asy
   const { trades, dividends } = await read();
   assert.deepEqual(trades[0], {
     id: '50:2026-02-02T10:00:00Z', broker: 'etoro', holding: 'etoro:101', form: 'share', at: '2026-02-02T10:00:00Z',
-    qty: -2, price: 95, fee: 1, currency: 'USD', realized: 30, country: null,
+    qty: -2, price: 95, fee: 1, currency: 'USD', realized: 30, country: null, name: 'Acme Corp',
   });
   // Closing a sale is a buy. 12.5 put into 1 unit at 10: not a dollar price.
   assert.equal(trades[1].qty, 1);
