@@ -210,7 +210,7 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   const dividends = [
     ...countedDividends(data.dividends)
       .filter((d) => d.broker !== 'xtb' && Number(d.paidOn.slice(0, 4)) === data.year)
-      .map((d) => ({ country: d.country ?? '?', currency: d.currency, gross: d.gross, withheld: d.withheld })),
+      .map((d) => ({ country: data.inputs.instruments.find((i) => i.holding === d.holding)?.country ?? d.country ?? '?', currency: d.currency, gross: d.gross, withheld: d.withheld })),
     ...data.inputs.dividends.filter((d) => d.year === data.year),
   ];
   for (const d of dividends) {

@@ -134,6 +134,14 @@ test('several currencies, missing rates listed and left out, typed rates win', (
   assert.equal(told.totals.net, 1500);
 });
 
+test('a dividend without a country counts in the one typed for its holding', () => {
+  const dividends = [dividend({ gross: 1000, withheld: 100, country: null })];
+  assert.equal(gap(run({ dividends }), 'unknownCountry')?.count, 1);
+  const f = run({ dividends, inputs: typed({ instruments: [{ holding: 'ibkr:1', kind: null, country: 'US' }] }) });
+  assert.equal(gap(f, 'unknownCountry'), undefined);
+  assert.deepEqual([country(f, 'US').dividends.gross, country(f, 'US').dividends.due], [1000, 60]);
+});
+
 test('dividends: the treaty rate limits the credit', () => {
   const f = run({
     dividends: [

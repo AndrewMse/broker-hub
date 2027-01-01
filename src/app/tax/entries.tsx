@@ -50,6 +50,7 @@ export default function Entries() {
                 inputs={records.data.inputs}
                 figures={figures.data?.kind === 'real' ? figures.data : undefined}
                 held={records.data.all.accounts.flatMap((account) => account.holdings)}
+                paid={records.data.all.dividends.filter((d) => d.broker !== 'xtb' && !d.country && d.paidOn.startsWith(`${year}-`)).map((d) => d.holding)}
                 item={params.item}
               />
             </>

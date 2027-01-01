@@ -19,6 +19,8 @@ export interface FormProps {
   inputs: TaxInputs;
   figures: RealTaxYear | undefined;
   held: { id: string; broker: string; name: string }[];
+  /** Holdings that paid a dividend this year without saying its country */
+  paid: string[];
   /** The currency or holding to start on */
   item?: string;
 }
@@ -330,17 +332,21 @@ export function RateForm({ year, inputs, figures, item }: FormProps) {
 
 const kinds: TaxKind[] = ['share', 'fund', 'option', 'cfd', 'crypto'];
 
-export function InstrumentForm({ year, inputs, figures, held, item }: FormProps) {
+export function InstrumentForm({ year, inputs, figures, held, paid, item }: FormProps) {
   const results = figures?.known && figures.year === year ? figures.results : [];
   const ids = [
     ...new Set([
       ...results.map((r) => r.holding),
+      ...paid,
       ...held.filter((h) => h.broker !== 'xtb').map((h) => h.id),
       ...inputs.instruments.map((i) => i.holding),
       ...(item ? [item] : []),
     ]),
   ];
-  const unknown = new Set(results.filter((r) => !r.kind || (r.country === '?' && r.kind !== 'crypto')).map((r) => r.holding));
+  const unknown = new Set([
+    ...results.filter((r) => !r.kind || (r.country === '?' && r.kind !== 'crypto')).map((r) => r.holding),
+    ...paid.filter((holding) => !inputs.instruments.some((i) => i.holding === holding && i.country)),
+  ]);
   // The same company can be at both brokers
   const at = (holding: string) => {
     const broker = held.find((h) => h.id === holding)?.broker ?? results.find((r) => r.holding === holding)?.broker;
