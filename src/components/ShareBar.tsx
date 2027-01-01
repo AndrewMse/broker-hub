@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import { color } from '@/theme/tokens';
 import { Text } from './Text';
 
@@ -7,18 +7,19 @@ import { Text } from './Text';
  * `limit` draws a tick where a concentration limit sits; over-limit bars turn red.
  */
 export function ShareBar({ label, value, share, max = 1, limit }: { label: string; value: string; share: number | null; max?: number; limit?: number }) {
+  const stacked = useWindowDimensions().fontScale >= 1.35;
   const over = limit !== undefined && share !== null && share > limit;
   const w = Math.max(0, Math.min(1, (share ?? 0) / max));
   return (
     <View style={{ gap: 6, paddingVertical: 8 }} accessibilityLabel={`${label}, ${value}, ${share === null ? 'percentage unknown' : `${Math.round(share * 100)} percent`}`}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-        <Text variant="secondary" weight="medium" style={{ flex: 1 }} numberOfLines={1}>
+      <View style={{ flexDirection: 'row', flexWrap: stacked ? 'wrap' : 'nowrap', justifyContent: 'space-between', columnGap: 12 }}>
+        <Text variant="secondary" weight="medium" style={stacked ? { width: '100%' } : { flex: 1 }} numberOfLines={stacked ? undefined : 1}>
           {label}
         </Text>
         <Text variant="secondary" tone="inkMuted">
           {value}
         </Text>
-        <Text variant="secondary" weight="medium" tone={over ? 'loss' : 'ink'} style={{ width: share === null ? undefined : 52, textAlign: 'right' }}>
+        <Text variant="secondary" weight="medium" tone={over ? 'loss' : 'ink'} style={{ width: share === null || stacked ? undefined : 52, textAlign: 'right' }}>
           {share === null ? 'Unknown' : `${(share * 100).toFixed(1)}%`}
         </Text>
       </View>
