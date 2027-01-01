@@ -144,8 +144,10 @@ export interface BrokerAccount extends BrokerData {
   value: number | null;
   cash: number | null;
   valueBase: number | null;
-  /** Cash balances not counted because there's no exchange rate */
+  /** Cash balances not counted in `value` because there's no exchange rate */
   cashLeftOut?: number;
+  /** Not counted in `valueBase`, which needs other exchange rates than `value` */
+  baseLeftOut?: { holdings: number; cash: number };
   holdingsCount: number;
   instrumentsOffered: number | null;
   onlyHere: number | null;
@@ -313,6 +315,8 @@ export type OptionsBook = SampleOptionsBook | RealOptionsBook;
 
 export interface StockExposure {
   instrument: HeldInstrument;
+  /** For the stock page. Only for real accounts. */
+  code?: string | null;
   /** "Unknown" when it isn't known */
   sector: string;
   country: string;

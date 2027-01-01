@@ -177,7 +177,7 @@ function StockRow({ s, currency, limit, real, incomplete }: { s: StockExposure; 
   return (
     <Pressable
       accessibilityRole="button"
-      onPress={() => router.push({ pathname: '/instrument/[id]', params: { id: s.instrument.id } })}
+      onPress={() => router.push(s.code ? { pathname: '/stock/[code]', params: { code: s.code } } : { pathname: '/instrument/[id]', params: { id: s.instrument.id } })}
       style={({ pressed }) => ({ backgroundColor: color.surface, borderRadius: radius.row, borderWidth: 1, borderColor: color.line, padding: 14, gap: 12, opacity: pressed ? 0.7 : 1 })}
     >
       <View style={{ flexDirection: stacked ? 'column' : 'row', alignItems: stacked ? 'stretch' : 'center', gap: 12 }}>
