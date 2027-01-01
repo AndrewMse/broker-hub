@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useCalendar, useDividendProjection } from '@/api/queries';
+import { useDataMode } from '@/api/mode';
+import { useCalendar, useDividendProjection, useOptionsBook } from '@/api/queries';
 import type { CalendarEvent, DividendProjection } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
 import { EventRow } from '@/components/EventRow';
 import { SampleLabel } from '@/components/SampleLabel';
 import { Section } from '@/components/Section';
-import { Segmented } from '@/components/Segmented';
+import { PortfolioSegments } from '@/components/PortfolioSegments';
 import { Stat, StatGrid } from '@/components/Stat';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
@@ -23,13 +24,16 @@ const monthTitle = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateStr
 export default function Calendar() {
   const insets = useSafeAreaInsets();
   const { currency } = useSettings();
+  const mode = useDataMode();
   const calendar = useCalendar();
   const projection = useDividendProjection();
+  const options = useOptionsBook();
+  const unknownExpiries = options.data?.openPositions?.filter((p) => p.expiry === null || p.daysToExpiry === null).length ?? 0;
   const [filter, setFilter] = useState<Filter>('all');
 
   const months = useMemo(() => {
     const list = (calendar.data ?? []).filter(
-      (e) => e.held && (filter === 'all' || (filter === 'options' ? e.affects.length > 0 : e.kind === filter)),
+      (e) => e.held && (filter === 'all' || (filter === 'options' ? e.kind === 'expiry' || e.affects.length > 0 : e.kind === filter)),
     );
     const byMonth = new Map<string, CalendarEvent[]>();
     for (const e of list) byMonth.set(e.date.slice(0, 7), [...(byMonth.get(e.date.slice(0, 7)) ?? []), e]);
@@ -39,18 +43,31 @@ export default function Calendar() {
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 4, paddingBottom: insets.bottom + 32, gap: space.xl }}>
       <SampleLabel />
-      <Segmented
+      <PortfolioSegments
         options={['all', 'options', 'earnings', 'exDividend'] as const}
         value={filter}
         onChange={setFilter}
         labels={{ all: 'All', options: 'My options', earnings: 'Earnings', exDividend: 'Dividends' }}
       />
-      {(filter === 'all' || filter === 'exDividend') && projection.data && <Dividends p={projection.data} />}
+      {mode === 'sample' && (filter === 'all' || filter === 'exDividend') && projection.data && <Dividends p={projection.data} />}
+      {mode === 'real' && (filter === 'all' || filter === 'earnings') && (
+        <Text variant="secondary" tone="inkMuted">Earnings dates aren’t available for your accounts yet.</Text>
+      )}
+      {mode === 'real' && (filter === 'all' || filter === 'exDividend') && (
+        <Text variant="secondary" tone="inkMuted">Dividend dates are estimates based on past payments, where those are available.</Text>
+      )}
+      {mode === 'real' && unknownExpiries > 0 && (filter === 'all' || filter === 'options') && (
+        <Text variant="secondary" tone="inkMuted">
+          {unknownExpiries === 1 ? 'The expiry date is unknown for 1 option.' : `Expiry dates are unknown for ${unknownExpiries} options.`}
+        </Text>
+      )}
       {calendar.isPending && <Loading />}
       {calendar.isError && <LoadError what="the calendar" error={calendar.error} onRetry={() => calendar.refetch()} />}
-      {calendar.data && !months.length && (
+      {calendar.data && !months.length && !(mode === 'real' && filter === 'earnings') && (
         <Text variant="secondary" tone="inkMuted" align="center" style={{ paddingVertical: 32 }}>
-          Nothing coming up for this filter.
+          {mode === 'real' && filter === 'exDividend' ? 'No dividend dates are available for your holdings.'
+            : mode === 'real' && filter === 'options' ? 'No upcoming option expiries are available.'
+            : 'Nothing coming up for this filter.'}
         </Text>
       )}
       {months.map(([m, events]) => (
@@ -60,7 +77,7 @@ export default function Calendar() {
           ))}
         </Section>
       ))}
-      {calendar.data && (
+      {mode === 'sample' && calendar.data && (
         <View style={{ paddingHorizontal: 4 }}>
           <Text variant="small" weight="regular" tone="inkMuted">
             A short call that is in the money before an ex-dividend date can be exercised early, the day before, when its time value is below the dividend.

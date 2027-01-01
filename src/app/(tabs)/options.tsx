@@ -2,8 +2,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDataMode } from '@/api/mode';
 import { useCalendar, useOptionsBook, usePremiumIncome, useWheels } from '@/api/queries';
-import type { Currency, OptionsBook, PremiumIncome, StrategyKind, WheelCycle } from '@/api/types';
+import type { Currency, OpenOption, PremiumIncome, SampleOptionsBook, StrategyKind, WheelCycle } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { EventRow } from '@/components/EventRow';
@@ -11,13 +12,14 @@ import { IconButton } from '@/components/IconButton';
 import { MonthBars } from '@/components/MonthBars';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Section } from '@/components/Section';
-import { Segmented } from '@/components/Segmented';
+import { PortfolioSegments } from '@/components/PortfolioSegments';
 import { Stat, StatGrid } from '@/components/Stat';
-import { LoadError, Loading } from '@/components/States';
+import { LoadError, Loading, NotAvailable } from '@/components/States';
 import { StrategyCard } from '@/components/StrategyCard';
 import { Text } from '@/components/Text';
 import { WheelCard } from '@/components/WheelCard';
-import { compactMoney, money, optionLabel, percent, price, shortDate } from '@/lib/format';
+import { compactMoney, dataDate, days, money, moneyOrUnknown, number, optionLabel, percent, price, shortDate, unknown } from '@/lib/format';
+import { brokerInfo } from '@/brokers/info';
 import { color, radius, space } from '@/theme/tokens';
 
 type View_ = 'positions' | 'income' | 'wheel';
@@ -30,13 +32,20 @@ const groups: { title: string; kinds: StrategyKind[] }[] = [
 ];
 
 export default function Options() {
-  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ view?: View_ }>();
-  const [view, setView] = useState<View_>(params.view === 'income' || params.view === 'wheel' ? params.view : 'positions');
+  const initial = params.view === 'income' || params.view === 'wheel' ? params.view : 'positions';
+  return <OptionsScreen key={initial} initial={initial} />;
+}
+
+function OptionsScreen({ initial }: { initial: View_ }) {
+  const insets = useSafeAreaInsets();
+  const [view, setView] = useState(initial);
+  const mode = useDataMode();
   const book = useOptionsBook();
   const income = usePremiumIncome();
   const wheels = useWheels();
   const calendar = useCalendar();
+  const later = mode === 'real' && view !== 'positions';
   const active = view === 'positions' ? book : view === 'income' ? income : wheels;
 
   return (
@@ -55,22 +64,25 @@ export default function Options() {
         />
       }
     >
-      <ScreenHeader title="Options" right={<IconButton icon="calendar" label="Earnings and dividend calendar" onPress={() => router.push('/calendar')} />} />
-      <Segmented options={['positions', 'income', 'wheel'] as const} value={view} onChange={setView} labels={{ positions: 'Positions', income: 'Income', wheel: 'Wheel' }} />
+      <ScreenHeader title="Options" right={<IconButton icon="calendar" label="Calendar" onPress={() => router.push('/calendar')} />} />
+      <PortfolioSegments options={['positions', 'income', 'wheel'] as const} value={view} onChange={setView} labels={{ positions: 'Positions', income: 'Income', wheel: 'Wheel' }} />
 
-      {active.isPending && <Loading />}
-      {active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} error={active.error} onRetry={() => active.refetch()} />}
+      {later && <NotAvailable message={view === 'income' ? 'Option income for your accounts is coming later.' : 'Wheel history for your accounts is coming later.'} />}
+      {!later && active.isPending && <Loading />}
+      {!later && active.isError && <LoadError what={view === 'positions' ? 'your options' : view === 'income' ? 'premium income' : 'wheel history'} error={active.error} onRetry={() => active.refetch()} />}
 
       {view === 'positions' && book.data && (
-        <Positions book={book.data} upcoming={(calendar.data ?? []).filter((e) => e.affects.length).slice(0, 3)} />
+        book.data.openPositions
+          ? <OpenPositions positions={book.data.openPositions} />
+          : <Positions book={book.data} upcoming={(calendar.data ?? []).filter((e) => e.affects.length).slice(0, 3)} />
       )}
-      {view === 'income' && income.data && <Income income={income.data} />}
-      {view === 'wheel' && wheels.data && <Wheel cycles={wheels.data} currency={book.data?.currency ?? income.data?.currency ?? 'USD'} />}
+      {!later && view === 'income' && income.data && <Income income={income.data} />}
+      {!later && view === 'wheel' && wheels.data && <Wheel cycles={wheels.data} currency={book.data?.currency ?? income.data?.currency ?? 'USD'} />}
     </ScrollView>
   );
 }
 
-function Positions({ book, upcoming }: { book: OptionsBook; upcoming: NonNullable<ReturnType<typeof useCalendar>['data']> }) {
+function Positions({ book, upcoming }: { book: SampleOptionsBook; upcoming: NonNullable<ReturnType<typeof useCalendar>['data']> }) {
   const { totals, currency, strategies } = book;
   const attention = strategies.filter((s) => s.flags.some((f) => f.severity !== 'info')).length;
 
@@ -128,6 +140,44 @@ function Positions({ book, upcoming }: { book: OptionsBook; upcoming: NonNullabl
         </Section>
       )}
     </>
+  );
+}
+
+function OpenPositions({ positions }: { positions: OpenOption[] }) {
+  if (!positions.length) return <NotAvailable message="No open options at your brokers." />;
+  return (
+    <Section title="Open options">
+      {positions.map((p, i) => {
+        const cover = p.cover;
+        const coverage = p.quantity > 0 ? 'Bought options need no cover' : cover === null ? 'Cover unknown'
+          : cover.covered >= cover.required ? `Covered by ${cover.by}`
+          : cover.covered <= 0 ? `Not covered by ${cover.by}`
+          : cover.by === 'cash'
+            ? `Partly covered: ${money(cover.covered, p.currency)} of ${money(cover.required, p.currency)} in cash`
+            : `Partly covered: ${number(cover.covered)} of ${number(cover.required)} shares`;
+        return (
+          <View key={`${p.broker}:${p.id}`} style={{ gap: 4, paddingVertical: 14, borderTopWidth: i ? 1 : 0, borderTopColor: color.line }}>
+            <Text variant="body" weight="semibold">{p.name}</Text>
+            <Text variant="secondary">
+              {brokerInfo[p.broker].name} · {p.quantity > 0 ? 'Bought' : 'Sold'} {number(Math.abs(p.quantity))} {p.right ?? 'option'}{Math.abs(p.quantity) === 1 ? '' : 's'}
+            </Text>
+            <Text variant="secondary">Strike {p.strike === null ? unknown : price(p.strike, p.currency)}</Text>
+            <Text variant="secondary">
+              {p.expiry === null || p.daysToExpiry === null
+                ? 'Expiry unknown'
+                : `${p.daysToExpiry < 0 ? 'Expired' : 'Expires'} ${shortDate(p.expiry, true)}${p.daysToExpiry < 0 ? ' · still in broker data' : ` · ${days(p.daysToExpiry)}`}`}
+            </Text>
+            <Text variant="secondary">
+              Broker price {p.mark === null ? unknown : `${price(p.mark, p.currency)} per share · ${p.markOn === null ? 'date unknown' : dataDate(p.markOn)}`}
+            </Text>
+            <Text variant="secondary">{coverage}{cover && cover.covered > 0 ? ' at this broker' : ''}</Text>
+            <Text variant="secondary" tone={p.result === null ? 'inkMuted' : p.result < 0 ? 'loss' : 'gain'}>
+              Result so far {moneyOrUnknown(p.result, p.currency, { sign: true })}
+            </Text>
+          </View>
+        );
+      })}
+    </Section>
   );
 }
 

@@ -2,18 +2,21 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useExposure } from '@/api/queries';
+import { useDataMode } from '@/api/mode';
+import { useBookAccounts, useExposure } from '@/api/queries';
 import type { Currency, StockExposure } from '@/api/types';
+import { brokerInfo } from '@/brokers/info';
 import { InstrumentAvatar } from '@/components/Avatar';
+import { breakdownIsKnown } from '@/components/exposure-breakdown';
 import { FlagBox } from '@/components/Flag';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Section } from '@/components/Section';
-import { Segmented } from '@/components/Segmented';
+import { PortfolioSegments } from '@/components/PortfolioSegments';
 import { ShareBar } from '@/components/ShareBar';
 import { Stat, StatGrid } from '@/components/Stat';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
-import { compactMoney, money, moneyOrUnknown, unknown } from '@/lib/format';
+import { compactMoney, dataDate, money, moneyOrUnknown, unknown } from '@/lib/format';
 import { color, formPalette, radius, space } from '@/theme/tokens';
 
 type Breakdown = 'sector' | 'country' | 'currency';
@@ -21,12 +24,18 @@ type Breakdown = 'sector' | 'country' | 'currency';
 export default function ExposureScreen() {
   const insets = useSafeAreaInsets();
   const exposure = useExposure();
+  const accounts = useBookAccounts();
+  const real = useDataMode() === 'real';
   const [breakdown, setBreakdown] = useState<Breakdown>('sector');
   const e = exposure.data;
 
   const buckets = e ? { sector: e.bySector, country: e.byCountry, currency: e.byCurrency }[breakdown] : [];
-  // Unknown as soon as one stock's options can't be estimated
-  const optionsTotal = e?.stocks.some((x) => x.options === null) ? null : (e?.stocks.reduce((s, x) => s + x.options!, 0) ?? 0);
+  const incomplete = real && Boolean(e?.leftOut);
+  const breakdownUnknown = real && !breakdownIsKnown(e?.equity ?? null, e?.leftOut ?? 0, buckets);
+  const hasOptions = accounts.data?.some((a) => a.holdings.some((h) => h.form === 'option' && h.qty !== 0));
+  const optionsTotal = (real && (hasOptions || !accounts.data)) || e?.stocks.some((x) => x.options === null)
+    ? null
+    : (e?.stocks.reduce((s, x) => s + x.options!, 0) ?? 0);
   const fundsTotal = e ? e.stocks.reduce((s, x) => s + x.funds, 0) + e.otherEquity : 0;
 
   return (
@@ -42,11 +51,11 @@ export default function ExposureScreen() {
         <>
           <View style={{ gap: 2, marginTop: -8 }}>
             <Text variant="hero" numberOfLines={1} adjustsFontSizeToFit>
-              {moneyOrUnknown(e.equity, e.currency, { decimals: 0 })}
+              {moneyOrUnknown(real && incomplete && e.equity === 0 ? null : e.equity, e.currency, { decimals: 0 })}
             </Text>
             <Text variant="secondary" tone="inkMuted">
-              Stock exposure, delta-adjusted.
-              {e.equity !== null && e.netLiquidation
+              {real ? (incomplete ? 'Stock exposure we can work out.' : 'Stock exposure.') : 'Stock exposure, delta-adjusted.'}
+              {!incomplete && !hasOptions && e.equity !== null && e.netLiquidation
                 ? ` ${Math.round((e.equity / e.netLiquidation) * 100)}% of your ${compactMoney(e.netLiquidation, e.currency)} portfolio.`
                 : ''}
             </Text>
@@ -57,14 +66,30 @@ export default function ExposureScreen() {
             )}
           </View>
 
+          {real && (
+            <Section title="Broker data">
+              {e.brokers.map((b) => (
+                <View key={b.brokerId} style={{ paddingVertical: 10, gap: 3 }}>
+                  <Text variant="body">{brokerInfo[b.brokerId].name}</Text>
+                  <Text variant="secondary" tone="inkMuted">
+                    {b.asOf ? dataDate(b.asOf) : 'Date unknown'}
+                    {b.asOf && exposure.dataUpdatedAt - Date.parse(b.asOf) > 30 * 86_400_000 ? ' · over 30 days old' : ''}
+                    {b.leftOut > 0 ? ` · ${b.leftOut} left out` : ''}
+                  </Text>
+                </View>
+              ))}
+              {!e.brokers.length && <Text variant="secondary" tone="inkMuted">No broker data yet.</Text>}
+            </Section>
+          )}
+
           <StatGrid>
-            <Stat label="If the S&P 500 drops 1%" value={moneyOrUnknown(e.spxDown1, e.currency, { decimals: 0 })} tone={e.spxDown1 === null ? 'ink' : 'loss'} note="Using each stock's beta" />
-            <Stat label="Beta-weighted" value={e.betaWeighted === null ? unknown : compactMoney(e.betaWeighted, e.currency)} note="In S&P 500 dollars" />
-            <Stat label="Options adjust" value={optionsTotal === null ? unknown : compactMoney(optionsTotal, e.currency)} note="Short calls cut, short puts add" />
-            <Stat label="Through funds" value={compactMoney(fundsTotal, e.currency)} note="ETFs and index CFDs, looked through" />
+            <Stat label="If the S&P 500 drops 1%" value={moneyOrUnknown(e.spxDown1, e.currency, { decimals: 0 })} tone={e.spxDown1 === null ? 'ink' : 'loss'} note={real ? undefined : "Using each stock's beta"} />
+            <Stat label={real ? "Sensitivity to the market (beta)" : "Beta-weighted"} value={e.betaWeighted === null ? unknown : compactMoney(e.betaWeighted, e.currency)} note={real ? undefined : "In S&P 500 dollars"} />
+            <Stat label={real ? "Effect of options" : "Options adjust"} value={optionsTotal === null ? unknown : compactMoney(optionsTotal, e.currency)} note={real ? undefined : "Short calls cut, short puts add"} />
+            <Stat label="Through funds" value={compactMoney(fundsTotal, e.currency)} note={real ? undefined : "ETFs and index CFDs, looked through"} />
           </StatGrid>
 
-          {e.alerts.length > 0 && (
+          {(!real || (!incomplete && !hasOptions)) && e.alerts.length > 0 && (
             <View style={{ gap: 8 }}>
               {e.alerts.map((a) => {
                 const s = e.stocks.find((x) => x.instrument.name === a.label);
@@ -92,8 +117,9 @@ export default function ExposureScreen() {
 
           <Section title="Stocks" aside={`Limit ${e.limits.stock * 100}% each`} bare>
             <View style={{ gap: space.m }}>
+              {real && e.stocks.length === 0 && <Text variant="secondary" tone="inkMuted">No stock exposure to show.</Text>}
               {e.stocks.map((s) => (
-                <StockRow key={s.instrument.id} s={s} currency={e.currency} limit={e.limits.stock} />
+                <StockRow key={s.instrument.id} s={s} currency={e.currency} limit={e.limits.stock} real={real} incomplete={incomplete} />
               ))}
             </View>
           </Section>
@@ -102,20 +128,25 @@ export default function ExposureScreen() {
             <Text variant="title" accessibilityRole="header">
               Breakdown
             </Text>
-            <Segmented options={['sector', 'country', 'currency'] as const} value={breakdown} onChange={setBreakdown} labels={{ sector: 'Sector', country: 'Country', currency: 'Currency' }} />
+            <PortfolioSegments options={['sector', 'country', 'currency'] as const} value={breakdown} onChange={setBreakdown} labels={{ sector: 'Sector', country: 'Country', currency: 'Currency' }} />
             <View style={{ backgroundColor: color.surface, borderRadius: radius.panel, borderWidth: 1, borderColor: color.line, paddingHorizontal: 16, paddingVertical: 8 }}>
+              {real && buckets.length === 0 && <ShareBar label="Unknown" value={unknown} share={null} />}
+              {real && incomplete && buckets.length > 0 && !buckets.some((b) => b.label.toLowerCase() === 'unknown') &&
+                <ShareBar label="Holdings left out" value={unknown} share={null} />}
               {buckets.map((b) => (
                 <ShareBar
                   key={b.label}
                   label={b.label}
                   value={compactMoney(b.value, e.currency)}
-                  share={b.share}
+                  share={breakdownUnknown ? null : b.share}
                   limit={breakdown === 'sector' ? e.limits.sector : undefined}
                 />
               ))}
             </View>
             <Text variant="small" weight="regular" tone="inkMuted">
-              Shares of your stock exposure. Not counted: {money(e.nonEquity, e.currency, { decimals: 0 })} in crypto, commodities and bonds.
+              {real
+                ? (breakdownUnknown ? 'Percentages are unknown for this breakdown.' : 'Share of your stock exposure.')
+                : `Shares of your stock exposure. Not counted: ${money(e.nonEquity, e.currency, { decimals: 0 })} in crypto, commodities and bonds.`}
             </Text>
           </View>
         </>
@@ -131,8 +162,9 @@ const parts = [
   { key: 'options', label: 'Options', tone: formPalette.option.fg },
 ] as const;
 
-function StockRow({ s, currency, limit }: { s: StockExposure; currency: Currency; limit: number }) {
-  const over = s.share !== null && s.share > limit;
+function StockRow({ s, currency, limit, real, incomplete }: { s: StockExposure; currency: Currency; limit: number; real: boolean; incomplete: boolean }) {
+  const share = incomplete ? null : s.share;
+  const over = share !== null && share > limit;
   const positive = parts.map((p) => ({ ...p, v: Math.max(0, s[p.key] ?? 0) }));
   const posSum = positive.reduce((a, p) => a + p.v, 0) || 1;
   const cut = Math.max(0, -(s.options ?? 0));
@@ -150,13 +182,14 @@ function StockRow({ s, currency, limit }: { s: StockExposure; currency: Currency
             {s.instrument.name}
           </Text>
           <Text variant="small" weight="regular" tone="inkMuted">
-            {s.sector === unknown ? 'Sector unknown' : s.sector} · beta {s.beta === null ? 'unknown' : s.beta.toFixed(2)}
+            {s.sector.toLowerCase() === 'unknown' ? 'Sector unknown' : s.sector} · beta {s.beta === null ? 'unknown' : s.beta.toFixed(2)}
           </Text>
+          {real && <Text variant="small" weight="regular" tone="inkMuted">{s.country.toLowerCase() === 'unknown' ? 'Country unknown' : s.country} · {s.instrument.currency || 'Currency unknown'}</Text>}
         </View>
         <View style={{ alignItems: 'flex-end', gap: 2 }}>
           <Text variant="body">{money(s.total, currency, { decimals: 0 })}</Text>
           <Text variant="small" tone={over ? 'loss' : 'inkMuted'}>
-            {s.share === null ? unknown : `${(s.share * 100).toFixed(1)}%`}
+            {share === null ? unknown : `${(share * 100).toFixed(1)}%`}
           </Text>
         </View>
       </View>
@@ -171,11 +204,11 @@ function StockRow({ s, currency, limit }: { s: StockExposure; currency: Currency
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 4 }}>
         {parts.map((p) =>
-          Math.abs(s[p.key] ?? 0) >= 1 ? (
+          (s[p.key] === null && real) || Math.abs(s[p.key] ?? 0) >= 1 ? (
             <View key={p.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
               <View style={{ width: 7, height: 7, borderRadius: 2, backgroundColor: p.tone }} />
               <Text variant="small" weight="regular" tone="inkMuted">
-                {p.label} {compactMoney(s[p.key]!, currency)}
+                {p.label} {s[p.key] === null ? unknown : compactMoney(s[p.key]!, currency)}
               </Text>
             </View>
           ) : null,
