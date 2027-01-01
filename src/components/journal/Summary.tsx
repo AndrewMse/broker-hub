@@ -6,6 +6,8 @@ import { perReason, type ReasonResult } from '@/practice';
 import { space } from '@/theme/tokens';
 import { count, monthName, periodText, resultText, resultTone } from './words';
 
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
 export type Summed = Finished & { reason: string };
 
 /** What was made over time and by each reason, for trades in one currency. */
@@ -19,7 +21,7 @@ export function Summary({ trades, currency, fees }: { trades: Summed[]; currency
   return (
     <>
       <Card title="Results over time">
-        <Text>{`In all: ${periodText(time.all, currency)}.`}</Text>
+        <Text>{`In all: ${lowerFirst(periodText(time.all, currency))}.`}</Text>
         {time.months.map((m) => (
           <View key={m.month} accessible style={{ gap: 2 }}>
             <Text variant="secondary" weight="semibold">
