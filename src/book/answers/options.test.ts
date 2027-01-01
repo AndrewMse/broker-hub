@@ -90,3 +90,10 @@ test('calendar uses upcoming expiries and known dividend date estimates only', (
   assert.equal(events[1].option?.quantity, 2);
   assert.deepEqual(calendarEvents(accounts, [{ ...facts, dividendNextGuess: null }], now).map((e) => e.kind), ['expiry']);
 });
+
+test('an option that expired after the New York close no longer uses up shares or cash', () => {
+  const held = account(holding, { ...option('over', 'call', -1), option: { ...option('over', 'call', -1).option!, expiry: '2027-01-22' } }, option('later', 'call', -1));
+  const cover = (at: string) => openOptions([held], 'USD', new Date(at)).openPositions.map((p) => [p.id, p.cover && p.cover.covered]);
+  assert.deepEqual(cover('2027-01-22T20:59:00Z'), [['over', 100], ['later', 50]]);
+  assert.deepEqual(cover('2027-01-22T21:00:00Z'), [['over', null], ['later', 100]]);
+});
