@@ -118,6 +118,10 @@ export function createTaxService(deps: TaxDeps) {
     setRate(y: number, currency: string, rate: number | null) {
       return edit((i) => ({ ...i, rates: put(i.rates, (r) => r.year === y && r.currency === currency, rate === null ? null : { year: y, currency, rate }) }));
     },
+    /** "Same trade" (or dividend) is true, "two" false, for a flagged pair. Null takes the answer back. */
+    settle(key: string, same: boolean | null) {
+      return edit((i) => ({ ...i, answers: put(i.answers ?? [], (a) => a.key === key, same === null ? null : { key, same }) }));
+    },
     setInstrument(holding: string, what: { kind: TaxKind | null; country: string | null } | null) {
       const next = what && (what.kind || what.country) ? { holding, kind: what.kind, country: what.country } : null;
       return edit((i) => ({ ...i, instruments: put(i.instruments, (r) => r.holding === holding, next) }));
@@ -143,8 +147,13 @@ export function createTaxService(deps: TaxDeps) {
         }
         const same = (s: TaxInputs['statements'][number]) => s.from === statement.from && s.to === statement.to;
         // The same dates read whole once stay covered, whatever a later copy of the file is like
-        const lost = Math.min(statement.skipped.unreadable, ...i.statements.filter(same).map((s) => s.unreadable ?? 0));
-        const span = { from: statement.from, to: statement.to, trades: statement.trades.length, ...(lost > 0 && { unreadable: lost }) };
+        // An earlier reading of these dates counts only while what it brought is still there
+        const saved = new Set([...all.trades, ...now.newTrades, ...all.dividends, ...now.newDividends].map((x) => x.id));
+        const before = i.statements.find((s) => same(s) && s.ids?.every((id) => saved.has(id)));
+        // The same dates read whole once stay covered, whatever a later copy of the file is like
+        const lost = Math.min(statement.skipped.unreadable, ...(before ? [before.unreadable ?? 0] : []));
+        const ids = [...new Set([...(before?.ids ?? []), ...now.standing])];
+        const span = { from: statement.from, to: statement.to, trades: statement.trades.length, ids, ...(lost > 0 && { unreadable: lost }) };
         return { ...i, instruments, statements: put(i.statements, same, span) };
       });
       await deps.changed().catch(() => {});

@@ -624,7 +624,10 @@ export interface TaxInputs {
   /** What a thing is, or where it counts, when the data doesn't say */
   instruments: { holding: string; kind: TaxKind | null; country: string | null }[];
   /** `unreadable`: rows the app couldn't read, so the file doesn't cover its dates by itself */
-  statements: { from: string; to: string; trades: number; unreadable?: number }[];
+  /** `ids`: what the file's rows are saved as. It covers its dates only while all of them are saved. */
+  statements: { from: string; to: string; trades: number; ids?: string[]; unreadable?: number }[];
+  /** "Same trade" or "two trades", for a flagged pair */
+  answers?: { key: string; same: boolean }[];
 }
 
 /** One sale, option result or dividend-free gain that counts this year. */
@@ -747,7 +750,7 @@ export type TaxGap =
   /** The US kept clearly more than 10% */
   | { code: 'usOverWithheld' }
   /** A gain of these years can't be worked out, so what is left of a loss isn't known. None of it is used. */
-  | { code: 'carriedUnknown'; years: number[]; countries: string[] }
+  | { code: 'carriedUnknown'; years: number[]; countries: string[]; uncovered?: number[] }
   /** A typed loss may already have been used in these years, which the app has no trades for */
   | { code: 'carriedUnchecked'; years: number[] }
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
@@ -757,8 +760,37 @@ export type TaxGap =
   | { code: 'cassDividends'; contribution: number }
   /** Fund sales in the last days of December, counted in this year, which isn't settled */
   | { code: 'lateFundSale'; count: number }
-  /** A statement and the connection list these days differently */
-  | { code: 'tradesToCheck'; items: { broker: BrokerId; holding: string; on: string }[] };
+  /** Trades that may be one listed twice, by a statement and the connection or by two statements */
+  | { code: 'tradesToCheck'; items: TradePair[] }
+  /** A dividend of a file without an instrument number, counted once with the connection's */
+  | { code: 'dividendsToCheck'; items: DividendPair[] };
+
+export interface TradePair {
+  key: string;
+  broker: BrokerId;
+  holding: string;
+  on: string;
+  currency: string;
+  rows: { from: 'statement' | 'connection'; at: string; qty: number; price: number; realized: number | null }[];
+}
+
+export interface DividendPair {
+  key: string;
+  holding: string;
+  on: string;
+  currency: string;
+  gross: number;
+  names: string[];
+}
+
+/** A pair the owner settled, so the answer can be taken back */
+export interface SettledPair {
+  key: string;
+  what: 'trade' | 'dividend';
+  holding: string;
+  on: string;
+  same: boolean;
+}
 
 /** Amounts left out for lack of an exchange rate, in their own currency. */
 export interface TaxLeftOut {
@@ -793,6 +825,7 @@ export interface RealTaxFigures {
   results: RealTaxResult[];
   leftOut: TaxLeftOut[];
   gaps: TaxGap[];
+  answered: SettledPair[];
 }
 
 export type RealTaxYear = { kind: 'real'; year: number; currency: 'RON'; rule: CountryRule } & (
