@@ -1,7 +1,10 @@
 import { Platform } from 'react-native';
+import type { Mode } from '@/api/switch';
 import type { CalendarEvent, OptionsBook } from '@/api/types';
 import type { AlertPrefs } from '@/state/settings';
+import { alertAction } from './alert-rules';
 import { days, optionLabel, shortDate } from './format';
+import { createQueue } from './queue';
 import { storage } from './storage';
 
 /**
@@ -94,19 +97,30 @@ function buildAlerts(book: OptionsBook, calendar: CalendarEvent[], prefs: AlertP
   return out;
 }
 
-/** Bring scheduled notifications in line with the current data and preferences. */
-export async function syncAlerts(book: OptionsBook, calendar: CalendarEvent[], prefs: AlertPrefs) {
+/** One change to the schedule at a time, so a cancel can't be overtaken by an older schedule. */
+const inTurn = createQueue();
+
+/**
+ * Bring scheduled notifications in line with the current data and preferences.
+ * Sample holdings never get any, and any left from before are cancelled.
+ */
+export const syncAlerts = (mode: Mode, book: OptionsBook | undefined, calendar: CalendarEvent[] | undefined, prefs: AlertPrefs) =>
+  inTurn(() => sync(mode, book, calendar, prefs));
+
+async function sync(mode: Mode, book: OptionsBook | undefined, calendar: CalendarEvent[] | undefined, prefs: AlertPrefs) {
   const n = lib();
   if (!n) return;
+  const action = alertAction(mode, prefs.enabled, !!book && !!calendar);
+  if (action === 'wait') return;
   const scheduled = (await n.getAllScheduledNotificationsAsync()).filter((r) => r.identifier.startsWith(prefix));
 
-  if (!prefs.enabled) {
+  if (action === 'cancel') {
     await Promise.all(scheduled.map((r) => n.cancelScheduledNotificationAsync(r.identifier)));
     return;
   }
   if (!(await ensurePermission())) return;
 
-  const wanted = buildAlerts(book, calendar, prefs);
+  const wanted = buildAlerts(book!, calendar!, prefs);
   const wantedIds = new Set(wanted.filter((a) => a.at).map((a) => prefix + a.id));
   await Promise.all(scheduled.filter((r) => !wantedIds.has(r.identifier)).map((r) => n.cancelScheduledNotificationAsync(r.identifier)));
   const have = new Set(scheduled.map((r) => r.identifier));

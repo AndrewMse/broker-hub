@@ -2,8 +2,11 @@ import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
 import { Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDataMode } from '@/api/mode';
 import { displayCurrencies, type CountryRule } from '@/api/types';
 import { Icon } from '@/components/Icon';
+import { CopiesSection } from '@/components/settings/CopiesSection';
+import { StandInSwitch } from '@/components/StandInSwitch';
 import { Text } from '@/components/Text';
 import { ensurePermission, sendTest } from '@/lib/alerts';
 import { useSettings, type AlertPrefs } from '@/state/settings';
@@ -25,6 +28,7 @@ const alertRows: { key: keyof Omit<AlertPrefs, 'enabled'>; label: string; detail
 export default function SettingsSheet() {
   const insets = useSafeAreaInsets();
   const { currency, setCurrency, countryRule, setCountryRule, alerts, setAlerts } = useSettings();
+  const mode = useDataMode();
   const [denied, setDenied] = useState(false);
 
   const toggleAlerts = async (on: boolean) => {
@@ -50,7 +54,16 @@ export default function SettingsSheet() {
         ))}
       </Group>
 
-      <Group title="Alerts" detail="Notifications from this phone, built from the same flags the Options screen shows. Nothing leaves the device.">
+      <CopiesSection />
+
+      <Group
+        title="Alerts"
+        detail={
+          mode === 'sample'
+            ? 'Notifications from this phone, built from the same flags the Options screen shows. The sample data sends none: they start once you add an account.'
+            : 'Notifications from this phone, built from the same flags the Options screen shows. Nothing leaves the device.'
+        }
+      >
         <Toggle first label="Send alerts" value={alerts.enabled} onChange={toggleAlerts} />
         {denied && (
           <Text variant="small" weight="regular" tone="loss" style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
@@ -74,6 +87,8 @@ export default function SettingsSheet() {
           </Text>
         </Pressable>
       </Group>
+
+      {__DEV__ && <StandInSwitch />}
     </ScrollView>
   );
 }
