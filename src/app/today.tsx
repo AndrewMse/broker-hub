@@ -59,11 +59,6 @@ function Moved({ data, retry }: { data: NonNullable<ReturnType<typeof useMoves>[
           <Button label="Try again" kind="secondary" onPress={retry} />
         </View>
       )}
-      {moves.days.length > 1 && (
-        <Text variant="secondary" tone="inkMuted">
-          Exchanges are open at different times, so each day has its own total. The days aren’t added together.
-        </Text>
-      )}
       {!moves.days.length && <Text>No change can be worked out yet.</Text>}
 
       {moves.days.map((day) => (
@@ -107,6 +102,11 @@ function Moved({ data, retry }: { data: NonNullable<ReturnType<typeof useMoves>[
         </View>
       )}
 
+      {moves.days.length > 1 && (
+        <Text variant="small" weight="regular" tone="inkMuted">
+          Exchanges are open at different times, so each day has its own total. The days aren’t added together.
+        </Text>
+      )}
       <Text variant="small" weight="regular" tone="inkMuted">
         Cash changing with exchange rates isn’t counted. Each figure is the price change since the close before it, at today’s exchange rate, for what each broker last said you hold. Coins trade all day, every day, so theirs is the change since the day before.
       </Text>
