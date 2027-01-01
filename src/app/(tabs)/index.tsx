@@ -13,6 +13,7 @@ import type { Connected, ConnectProblem } from '@/brokers/types';
 import { BarFieldChart } from '@/components/BarFieldChart';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { Button } from '@/components/Button';
+import { DividendsLink } from '@/components/dividends/DividendsLink';
 import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/IconButton';
 import { FormPill } from '@/components/Pill';
@@ -506,6 +507,7 @@ export default function Overview() {
           )}
 
           {mode === 'real' && <TaxCard />}
+          <DividendsLink />
 
           {tax.data && tax.data.kind !== 'real' && (
             <Pressable

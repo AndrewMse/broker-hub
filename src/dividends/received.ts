@@ -154,7 +154,7 @@ export function receivedOf(data: ReceivedData, currency: Currency, rates: Rates,
   const allWhole = full(months);
   const inYear = (list: BookDividend[]) => list.filter((d) => d.paidOn.startsWith(year));
 
-  const held = new Map(data.accounts.flatMap((a) => a.holdings.map((h) => [`${h.broker}|${h.id}`, h.name] as const)));
+  const held = new Map<string, string>(data.accounts.flatMap((a) => a.holdings.map((h) => [`${h.broker}|${h.id}`, h.name] as const)));
   const groups = new Map<string, BookDividend[]>();
   for (const d of paid) {
     const key = `${d.broker}|${d.holding}`;
