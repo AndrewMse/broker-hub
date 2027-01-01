@@ -2,10 +2,11 @@
  * Whether saved practice data is whole and consistent. Used when a copy is read and before every
  * write, so what is saved can always be restored. Pure.
  */
+import { fee } from './book.ts';
 import { isDay, isSymbol, keyOf, validInstrument } from './instruments.ts';
 import { rebuild } from './replay.ts';
 import { startingCashRange } from './state.ts';
-import type { PracticeState } from './types.ts';
+import type { Fill, PracticeState } from './types.ts';
 
 type Check = (value: unknown) => boolean;
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -101,6 +102,66 @@ const state = shape({
 const unique = <T>(items: T[], key: (item: T) => unknown) => new Set(items.map(key)).size === items.length;
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
 
+/** The two halves of one assignment: the option closed at 0, and its shares at the strike. */
+function assigned(pair: Fill[]) {
+  const [option, shares] = pair;
+  const i = option?.instrument;
+  return (
+    pair.length === 2 &&
+    i.kind === 'option' &&
+    option.side === 'buy' &&
+    option.price === 0 &&
+    shares.instrument.kind === 'share' &&
+    shares.instrument.symbol === i.symbol &&
+    shares.side === (i.right === 'put' ? 'buy' : 'sell') &&
+    near(shares.qty, 100 * option.qty) &&
+    shares.price === i.strike
+  );
+}
+
+/**
+ * Every fill is one the engine books: an order's own, exactly once, or one of the kinds without an
+ * order. A filled order has its fill; any other order has none.
+ */
+function fillsMatch(s: PracticeState) {
+  const orders = new Map(s.orders.map((o) => [o.id, o]));
+  const booked = new Set<string>();
+  const assignments = new Map<string, Fill[]>();
+  for (const f of s.fills) {
+    if (f.source === 'order') {
+      const o = f.orderId === null ? undefined : orders.get(f.orderId);
+      if (!o || o.status !== 'filled' || booked.has(o.id) || f.link !== o.id || f.fee !== fee) return false;
+      if (keyOf(f.instrument) !== keyOf(o.instrument) || f.side !== o.side || f.qty !== o.qty) return false;
+      booked.add(o.id);
+      continue;
+    }
+    if (f.orderId !== null || f.fee !== 0) return false;
+    if (f.source === 'expiry' && f.instrument.kind !== 'option') return false;
+    if (f.source === 'assignment') assignments.set(f.link, [...(assignments.get(f.link) ?? []), f]);
+  }
+  return s.orders.every((o) => (o.status === 'filled') === booked.has(o.id)) && [...assignments.values()].every(assigned);
+}
+
+/** A roll's buy back is an order, and so is its sale once one was tried. */
+function rollsMatch(s: PracticeState) {
+  const orders = new Map(s.orders.map((o) => [o.id, o]));
+  return s.rolls.every((r) => {
+    const buy = orders.get(r.buyId);
+    const sell = orders.get(r.sell.id);
+    const symbol = r.sell.instrument.symbol;
+    return (
+      !!buy &&
+      buy.side === 'buy' &&
+      buy.closeOnly &&
+      buy.instrument.kind === 'option' &&
+      buy.instrument.symbol === symbol &&
+      r.sell.side === 'sell' &&
+      r.sell.instrument.kind === 'option' &&
+      (!sell || (sell.side === 'sell' && sell.instrument.symbol === symbol))
+    );
+  });
+}
+
 export function checkState(value: unknown): value is PracticeState {
   if (!state(value)) return false;
   const s = value as PracticeState;
@@ -120,9 +181,11 @@ export function checkState(value: unknown): value is PracticeState {
   }
   if (s.positions.some((p) => !s.stocks.some((x) => x.symbol === p.instrument.symbol))) return false;
   if (s.orders.some((o) => o.status === 'waiting' && o.limit === null)) return false;
+  if (!fillsMatch(s) || !rollsMatch(s)) return false;
   // The books must follow from the fills
   const rebuilt = rebuild(s);
   return (
+    s.fills.every((f) => near(rebuilt.realized.get(f.seq)!, f.realized)) &&
     near(rebuilt.cash, s.cash) &&
     rebuilt.positions.size === s.positions.length &&
     s.positions.every((p) => {

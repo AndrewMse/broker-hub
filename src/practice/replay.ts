@@ -32,6 +32,8 @@ function rekey<T>(map: Map<string, T>, split: SplitRecord, instrumentOf: (value:
 export function rebuild(state: Pick<PracticeState, 'startingCash' | 'fills' | 'splits'>) {
   let cash = state.startingCash;
   const positions = new Map<string, Position>();
+  /** What each fill's closed part made, by `seq` */
+  const realized = new Map<number, number>();
   for (const { fill, split } of events(state)) {
     if (split) {
       rekey(positions, split, (p) => p.instrument, (p, next) => {
@@ -48,8 +50,9 @@ export function rebuild(state: Pick<PracticeState, 'startingCash' | 'fills' | 's
     if (next.qty === 0) positions.delete(key);
     else positions.set(key, { instrument: fill.instrument, qty: next.qty, average: next.average });
     cash += -signed * fill.price * multiplierOf(fill.instrument) - fill.fee;
+    realized.set(fill.seq, next.realized * multiplierOf(fill.instrument));
   }
-  return { cash, positions };
+  return { cash, positions, realized };
 }
 
 export interface Reopened {

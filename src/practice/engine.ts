@@ -367,9 +367,12 @@ export function createPractice({ db, prices, now }: Deps) {
       if (buyStop) return { ...nothing, buy: buyStop };
       const sellStop = halt(await previewNow(second, first, true));
       if (sellStop) return { ...nothing, sell: sellStop };
+      // The roll and its buy back are saved together, so a roll always has its order
       await change((s) => {
+        const at = now().toISOString();
         termsFor(s, a.symbol, now());
-        s.rolls.push({ id, buyId: first.id, sell: second, left: false, at: now().toISOString() });
+        s.orders.push({ ...first, status: 'pending', at, problem: null });
+        s.rolls.push({ id, buyId: first.id, sell: second, left: false, at });
       });
     } else if (existing.left) {
       return { ...nothing, step: rollStep(state, existing) };

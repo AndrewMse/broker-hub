@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkCopy, makeCopy } from '../copies/format.ts';
 import { call, desk, put, share } from './fixtures.ts';
-import { emptyState } from './state.ts';
+import { emptyState, fillOrder } from './state.ts';
 
 const book = { accounts: [], trades: [], dividends: [], totals: [] };
 
@@ -74,4 +74,67 @@ test('a damaged or altered practice account is turned down', async () => {
   }
   for (const bad of [null, [], {}, 'x']) assert.equal(d.practice.part.check(bad), false);
   assert.deepEqual(await d.state(), saved);
+});
+
+test('a copy whose orders and fills disagree is turned down', async () => {
+  const d = desk();
+  await d.limitsOff();
+  await d.filled(share('AAPL'), 'buy', 1, { limit: 200 });
+  await d.filled(share('AAPL'), 'sell', 1);
+  await d.filled(put(190), 'sell', 1);
+  d.world.close('AAPL', '2026-03-20', 170);
+  d.at('2026-03-23T15:00:00Z');
+  await d.practice.catchUp();
+  const saved = await d.state();
+  const changes: Record<string, (s: any) => void> = {
+    'filled order set back to waiting': (s) => (s.orders[0].status = 'waiting'),
+    'filled order set back to pending': (s) => (s.orders[0].status = 'pending'),
+    'filled order without its fill': (s) => s.orders.push({ ...s.orders[0], id: 'extra' }),
+    'fill for another instrument': (s) => (s.orders[0].instrument.symbol = 'MSFT'),
+    'fill for the other side': (s) => (s.orders[1].side = 'buy'),
+    'fill for another quantity': (s) => (s.orders[0].qty = 2),
+    'fill of an order that is not there': (s) => s.orders.shift(),
+    'order fill without an order': (s) => (s.fills[0].orderId = null),
+    'order fill under another link': (s) => (s.fills[0].link = 'other'),
+    'made up kind of fill without an order': (s) => {
+      s.fills[0].orderId = null;
+      s.fills[0].source = 'frozen';
+    },
+    'expiry on a share': (s) => (s.fills.at(-1).source = 'expiry'),
+    'assignment without its other half': (s) => (s.fills.at(-1).link = 'alone'),
+    'another realized': (s) => (s.fills[1].realized += 5),
+    'another fee': (s) => {
+      s.fills[0].fee = 0;
+      s.cash += 1;
+    },
+    'roll of an order that is not there': (s) => s.rolls.push({ id: 'r', buyId: 'nothing', sell: { ...s.orders[1], id: 'later' }, left: false, at: s.orders[0].at }),
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    const damaged = structuredClone(saved);
+    for (const o of damaged.orders as any[]) o.instrument = { ...o.instrument };
+    change(damaged);
+    if (what === 'roll of an order that is not there') {
+      const { status, at, problem, ...sell } = (damaged.rolls[0] as any).sell;
+      damaged.rolls[0].sell = sell;
+    }
+    assert.equal(d.practice.part.check(damaged), false, what);
+  }
+  assert.equal(d.practice.part.check(saved), true);
+});
+
+test('an order that already has a fill is never booked again', async () => {
+  const d = desk();
+  await d.filled(share('AAPL'), 'buy', 1, { limit: 200 });
+  const state = await d.state();
+  state.orders[0].status = 'waiting';
+  // Past the check, as if the saved account had been damaged on the phone
+  await d.db.write((tx) => tx.runAsync('UPDATE practice_state SET data = ? WHERE id = 1', [JSON.stringify(state)]));
+  await d.practice.catchUp();
+  const after = await d.state();
+  assert.equal(after.fills.length, 1);
+  assert.equal(after.orders[0].status, 'filled');
+  assert.equal(after.cash, state.cash);
+  const again = structuredClone(after);
+  fillOrder(again, again.orders[0], 190, d.now());
+  assert.equal(again.fills.length, 1);
 });

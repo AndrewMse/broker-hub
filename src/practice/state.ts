@@ -51,8 +51,12 @@ export function termsFor(state: PracticeState, symbol: string, now: Date): Stock
   return terms;
 }
 
-/** Forgets the terms of stocks with nothing held and nothing waiting, so a later purchase starts afresh. */
+/**
+ * Forgets the terms of stocks with nothing held and nothing waiting, so a later purchase starts
+ * afresh, and rolls whose buy back was never placed.
+ */
 export function tidy(state: PracticeState) {
+  state.rolls = state.rolls.filter((r) => state.orders.some((o) => o.id === r.buyId));
   state.stocks = state.stocks.filter(
     (s) => state.positions.some((p) => p.instrument.symbol === s.symbol) || state.orders.some((o) => isLive(o) && o.instrument.symbol === s.symbol),
   );
@@ -132,7 +136,10 @@ export function syncSplits(state: PracticeState, market: Market, symbol: string,
 
 export type NewFill = Omit<Fill, 'seq' | 'at' | 'realized'>;
 
+const hasFill = (state: PracticeState, orderId: string) => state.fills.some((f) => f.orderId === orderId);
+
 export function book(state: PracticeState, fill: NewFill, now: Date): Fill {
+  if (fill.orderId !== null && hasFill(state, fill.orderId)) throw new Error('This order has already been filled.');
   const key = keyOf(fill.instrument);
   const at = state.positions.findIndex((p) => keyOf(p.instrument) === key);
   const signed = fill.side === 'buy' ? fill.qty : -fill.qty;
@@ -158,6 +165,8 @@ export function fillOrder(state: PracticeState, order: PracticeOrder, price: num
   termsFor(state, order.instrument.symbol, now);
   order.status = 'filled';
   order.problem = null;
+  // One order id never fills twice, even if the saved order says it hasn't yet
+  if (hasFill(state, order.id)) return;
   book(
     state,
     {

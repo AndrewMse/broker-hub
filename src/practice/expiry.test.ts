@@ -81,6 +81,7 @@ test('two calls on one stock with shares for only one', async () => {
   const state = await d.state();
   state.positions[0].qty = 100;
   state.fills[0].qty = 100;
+  state.orders[0].qty = 100;
   state.cash += 100 * state.fills[0].price;
   await d.db.write((tx) => d.practice.part.write(tx, state));
   const done = await expire(d, 230);
