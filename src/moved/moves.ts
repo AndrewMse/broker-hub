@@ -11,8 +11,7 @@ import type { DayMove, Known, Left, Moves, Row, Why } from './types.ts';
 
 /** How much each holding moved the total since the close before its latest price. Pure. */
 
-/** As in `book/value.ts`: a connected broker's price this far from Yahoo's is for something else, or split since */
-const furthest = 0.5;
+const daysApart = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86_400_000;
 
 export function knownFrom(facts: StockFacts): Known {
   const timezone = facts.listing.timezone ?? 'UTC';
@@ -26,6 +25,7 @@ export function knownFrom(facts: StockFacts): Known {
     timezone,
     coin: facts.listing.type === 'crypto',
     splits: facts.splits,
+    closes: facts.points.filter((p, i, all) => i >= all.length - 23 || facts.splits.some((s) => Math.abs(daysApart(p.date, s.date)) <= 10)),
   };
 }
 
@@ -42,24 +42,29 @@ interface Effect {
   later: boolean;
 }
 
-function effectOf(account: BookAccount, h: BookHolding, known: Known | undefined, facts: Market['facts']): Effect | Why {
+function effectOf(account: BookAccount, h: BookHolding, known: Known | undefined, market: Market): Effect | Why {
   if (!known) return h.stated ? 'noMarket' : 'noPrice';
   if (known.currency !== h.currency) return 'currency';
   const day = inZone(Date.parse(known.at) / 1000, known.timezone).date;
   // Any split since that close leaves the two prices, or the number of shares, counting different things
   if (known.splits.some((s) => s.ratio !== 1 && s.date > (known.previousDay ?? dayBefore(day)))) return 'split';
   // A split the holding's numbers don't know yet: the shares are the old ones, so the prices must be too
-  const ratio = oldShares(account, h, facts);
+  const ratio = oldShares(account, h, market.facts);
   const price = known.price * ratio;
   const previous = known.previousClose ? known.previousClose * ratio : null;
-  if (account.source !== 'typed' && h.stated?.price && Math.abs(price / h.stated.price - 1) > furthest) return 'mismatch';
+  // The total doesn't rely on that price either
+  const counted = valueOf(account, h, market);
+  if (counted.unsettled && !counted.live) return 'jump';
+  if (account.source !== 'typed' && h.stated?.price && !counted.live && Math.abs(price / h.stated.price - 1) > (known.at.slice(0, 10) > h.stated.on.slice(0, 10) ? 0.15 : 0.5)) return 'mismatch';
 
   const since = known.previousDay ?? dayBefore(day);
   // As in `book/value.ts`, sums of parts such as 0.1 and 0.2 are matched with a tolerance
-  const same = (x: number, y: number) => Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(h.qty));
+  const same = (x: number, y: number) => Math.abs(x - y) <= 1e-12 + 1e-6 * Math.abs(h.qty);
   const total = (lots: BookHolding['lots']) => lots.reduce((sum, l) => sum + l.qty, 0);
   const complete = h.lots.length > 0 && same(total(h.lots), h.qty);
   const recent = h.lots.filter((l) => l.boughtOn !== null && l.boughtOn > since);
+  // A day of trading whose close is missing: what moved that day and what moved after can't be told apart
+  if (known.previousDay && recent.some((l) => l.boughtOn! < day)) return 'noPrevious';
   // Which purchases are still held can only be told when they add up to what is held
   const placed = complete ? recent.filter((l) => l.price > 0 || l.boughtOn! > day) : [];
   const held = placed.filter((l) => l.boughtOn! <= day);
@@ -88,7 +93,7 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
   const holdings = accounts.flatMap((a) => a.holdings);
   const key = groupKeys(holdings);
   // What `splitsAfter` reads
-  const facts = new Map([...known].map(([code, k]) => [code, { splits: k.splits } as StockFacts]));
+  const facts = new Map([...known].map(([code, k]) => [code, { splits: k.splits, points: k.closes, previousClose: k.previousClose } as StockFacts]));
   // What `valueOf` reads, to tell which holdings the total has no value for
   const market: Market = {
     quotes: new Map([...known].map(([code, k]) => [code, { price: k.price, at: k.at, previousClose: k.previousClose, listing: { currency: k.currency } } as Quote])),
@@ -107,7 +112,7 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
         options += 1;
         continue;
       }
-      const effect = effectOf(account, h, h.code ? known.get(h.code) : undefined, facts);
+      const effect = effectOf(account, h, h.code ? known.get(h.code) : undefined, market);
       const rate = rates.get(h.currency);
       const leftOut = (why: Why) => {
         const id = `${key(h)}:${why}`;

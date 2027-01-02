@@ -203,3 +203,28 @@ test('the wait until the date changes', () => {
   assert.equal(untilTomorrow(new Date(2027, 0, 8, 23, 59, 0)), 61_000);
   assert.equal(untilTomorrow(new Date(2027, 0, 9, 0, 0, 1)), 86_400_000);
 });
+
+test('a move the total doesn’t rely on isn’t counted here either, and one it does is', () => {
+  const held = (stated: BookHolding['stated']) => one([account([holding({ stated })], { asOf: '2027-01-07' })], prices({ price: 68, previousClose: 100 }));
+  const left = held({ price: 100, on: '2027-01-07' });
+  assert.deepEqual([left.days.length, left.left[0].why], [0, 'jump']);
+  assert.ok(Math.abs(held({ price: 69, on: '2027-01-07' }).days[0].total + 288) < 1e-9);
+  assert.ok(Math.abs(held(null).days[0].total + 288) < 1e-9);
+});
+
+test('shares the broker counted before a split move by all of it', () => {
+  const closes = [{ date: '2027-01-05', close: 97 }, { date: '2027-01-06', close: 100 }, { date: '2027-01-07', close: 105 }];
+  const m = one([account([holding({ stated: { price: 200, on: '2027-01-06' } })], { asOf: '2027-01-06' })],
+    prices({ previousClose: 105, splits: [{ date: '2027-01-06', ratio: 2 }], closes }));
+  assert.ok(Math.abs(m.days[0].total - 90) < 1e-9);
+});
+
+test('a purchase on a day without a close leaves the day’s move unknown', () => {
+  const m = one([account([holding({ lots: [{ qty: 10, price: 80, boughtOn: '2027-01-07' }] })])], prices({ previousDay: '2027-01-06' }));
+  assert.deepEqual([m.days.length, m.left[0].why], [0, 'noPrevious']);
+});
+
+test('a very small amount of a coin still counts', () => {
+  const m = one([account([holding({ form: 'crypto', qty: 5e-7 })])], prices({ price: 120000, previousClose: 100000, coin: true }));
+  assert.ok(Math.abs(m.days[0].total - 0.009) < 1e-9);
+});

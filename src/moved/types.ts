@@ -12,9 +12,11 @@ export interface Known {
   timezone: string;
   coin: boolean;
   splits: { date: string; ratio: number }[];
+  /** The closes that tell whether a broker has counted a split: the last month's, and those around splits */
+  closes?: { date: string; close: number }[];
 }
 
-export type Why = 'noPrice' | 'noMarket' | 'noPrevious' | 'noRate' | 'currency' | 'mismatch' | 'split' | 'boughtSince' | 'someBoughtSince';
+export type Why = 'noPrice' | 'noMarket' | 'noPrevious' | 'noRate' | 'currency' | 'mismatch' | 'split' | 'jump' | 'boughtSince' | 'someBoughtSince';
 
 export interface Row {
   id: string;

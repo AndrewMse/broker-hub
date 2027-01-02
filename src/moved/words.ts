@@ -21,6 +21,7 @@ const reasons: Record<Why, string> = {
   currency: 'The price is in another currency',
   mismatch: 'The price found doesn’t match your broker’s',
   split: 'The share was just split',
+  jump: 'A move this big may be a share split',
   boughtSince: 'Bought after the latest price',
   someBoughtSince: 'The part bought after the latest price is left out',
 };
