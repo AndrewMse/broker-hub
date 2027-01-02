@@ -66,6 +66,9 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 - eToro needs every day of the year covered, weekends included, because coins trade then too.
 - When a gain isn't sure, CASS and what is left of older losses show as not known if it could change them.
 - A short sale opened at several prices uses the broker's result and is marked as not final when the average price gives another one.
+- A closed CFD uses the broker's own result and counts as final.
+- An old loss that passes through a year missing from the rules table, such as 2024, shows as not known if that year had a gain, until you type in what was left.
+- Real shares and coins closed at eToro are always marked as not final, because its history lists closed positions and not every purchase.
 - Adding a statement again fills in details that were missing from trades already saved.
 - The money from an assigned option counts with its shares. A later correction of dividend tax changes the saved dividend.
 - If a file and the connection list a trade that might be the same one, the app asks you: same trade, or two.
