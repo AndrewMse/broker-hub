@@ -138,7 +138,7 @@ export function createTaxService(deps: TaxDeps) {
       // Worked out again: a refresh may have added trades since the preview
       const all = await deps.book.everything();
       const now = previewImport(statement, all.trades, all.dividends);
-      await deps.addHistory(now.newTrades, [...now.newDividends, ...now.confirmed], statement.to);
+      await deps.addHistory([...now.newTrades, ...now.completed], [...now.newDividends, ...now.confirmed], statement.to);
       await deps.store().change((i) => {
         const instruments = [...i.instruments];
         // What the file says about a thing; what was typed stays

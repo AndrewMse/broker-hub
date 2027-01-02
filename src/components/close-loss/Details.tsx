@@ -73,9 +73,15 @@ export function Position({ position, entry, error, onChange }: {
       </Text>
       <Text variant="secondary" tone="inkMuted">
         {position.basis === 'average'
-          ? 'Worked out on the average price you paid, as tax does.'
+          ? position.qty < 0 ? 'Worked out on what you sold it for.' : 'Worked out on the average price you paid, as tax does.'
+          : position.qty < 0 ? 'Worked out on what you sold first, as your broker does. It isn’t settled whether tax counts the average instead, so the real figure can differ.'
           : 'Worked out on your oldest purchases first, as your broker does, because the average price can’t be worked out from what’s here. Tax counts the average price, so the real figure can differ.'}
       </Text>
+      {position.orderUnknown && (
+        <Text variant="secondary" tone="inkMuted">
+          You bought some of these at the same time for different prices, and it isn’t known which your broker counts first. For some amounts the loss could be bigger than shown.
+        </Text>
+      )}
       <Text>Last day that counts: {shortDate(position.lastDay, true)}</Text>
       {position.uncoversCalls && <Text weight="semibold" tone="loss">Buy back the calls you sold first.</Text>}
       <Text weight="semibold">Amount to close</Text>
@@ -91,15 +97,15 @@ export function Position({ position, entry, error, onChange }: {
 }
 
 function cass(outcome: Outcome) {
-  if (outcome.certainty === 'unknown') return 'Unknown';
-  if (outcome.certainty === 'atLeast') return `At least ${lei(outcome.cass)}`;
+  if (outcome.cassCertainty === 'unknown') return 'Unknown';
+  if (outcome.cassCertainty === 'atLeast') return `At least ${lei(outcome.cass)}`;
   return lei(outcome.cass);
 }
 
 export function Comparison({ result, status }: { result: CloseLoss; status?: ReactNode }) {
   const { before, after, saved, delay, unusedLoss } = result;
   const taxSavingsKnown = before.certainty !== 'unknown' && after.certainty !== 'unknown';
-  const cassSavingsKnown = before.certainty === 'estimate' && after.certainty === 'estimate';
+  const cassSavingsKnown = before.cassCertainty === 'estimate' && after.cassCertainty === 'estimate';
   return (
     <Section title={`${result.year} tax estimate`}>
       <View style={styles.detail} accessibilityLiveRegion="polite">
@@ -111,6 +117,9 @@ export function Comparison({ result, status }: { result: CloseLoss; status?: Rea
             {taxSavingsKnown && saved.tax < 0 ? `Tax added this year: ${lei(-saved.tax)}` : `Tax saved this year: ${taxSavingsKnown ? lei(saved.tax) : 'Unknown'}`}
           </Text>
         </>}
+        {taxSavingsKnown && (before.unsure || (!status && after.unsure)) && (
+          <Text>Not final: some gains or losses here could be a different amount for tax, so the tax could be more or less.</Text>
+        )}
       </View>
       <View style={[styles.detail, { borderTopWidth: 1, borderTopColor: color.line }]}>
         <Text variant="title">Health contribution (CASS)</Text>

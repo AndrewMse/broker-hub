@@ -27,6 +27,7 @@ export interface Position {
   positionId: number;
   instrumentId: number;
   openedOn: string | null;
+  openedAt: string | null;
   openRate: number;
   openConversion: number | null;
   units: number;
@@ -46,6 +47,7 @@ function position(value: unknown): Position {
     positionId: number(p.positionID),
     instrumentId: number(p.instrumentID),
     openedOn: dayOf(p.openDateTime),
+    openedAt: word(p.openDateTime) ? isoMoment(word(p.openDateTime)!) : null,
     openRate: number(p.openRate),
     openConversion: maybeNumber(p.openConversionRate),
     units: Math.abs(number(p.units)),
@@ -145,7 +147,7 @@ export function readHoldings(positions: Position[], instruments: Map<number, Ins
     const opening = (p: Position) => (native ? p.openRate / units : p.openRate * (p.openConversion ?? incomplete()));
     const priceNow = first.closeRate === null ? null : native ? first.closeRate / units : first.closeConversion === null ? null : first.closeRate * first.closeConversion;
 
-    const lots: Lot[] = group.map((p) => ({ boughtOn: p.openedOn, qty: sign * p.units, price: opening(p) }));
+    const lots: Lot[] = group.map((p) => ({ boughtOn: p.openedOn, ...(p.openedAt && p.openedAt.length > 10 && { boughtAt: p.openedAt }), qty: sign * p.units, price: opening(p) }));
     // Money put in is in dollars: turned back into the instrument's currency at the rate used to show it
     const dollars = (p: Position) => (!native || currency === 'USD' ? p.amount : (p.amount / (p.closeConversion ?? p.openConversion ?? incomplete())) / units);
     const cfd = !first.real;

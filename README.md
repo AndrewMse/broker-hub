@@ -52,6 +52,10 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 - Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known. Only the dates a report or file really holds count as covered. A file counts only while the trades it brought are still saved.
 - A year counts as covered only with the last days of the December before it (from about the 30th), because those sales can settle in January. A statement for a year without trades can be added too.
 - The average price is used only when every day since the first purchase is covered and the broker's own results follow from the trades. Otherwise, for example after some splits, the broker's result is used, and the screen says so.
+- eToro needs every day of the year covered, weekends included, because coins trade then too.
+- When a gain isn't sure, CASS and what is left of older losses show as not known if it could change them.
+- A short sale opened at several prices uses the broker's result and is marked as not final when the average price gives another one.
+- Adding a statement again fills in details that were missing from trades already saved.
 - The money from an assigned option counts with its shares. A later correction of dividend tax changes the saved dividend.
 - If a file and the connection list a trade that might be the same one, the app asks you: same trade, or two.
 - An old loss is carried forward only when every year in between is covered in full, or when you type in what was left.

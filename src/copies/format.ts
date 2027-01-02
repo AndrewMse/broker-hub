@@ -34,7 +34,7 @@ const dateOrMoment: Check = (v) => validDay(v) ||
     /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.test(v) &&
     Number.isFinite(Date.parse(v)));
 
-const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite });
+const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite }, { boughtAt: dateOrMoment });
 const form = oneOf('share', 'etf', 'cfd', 'option', 'crypto', 'bond', 'other');
 const option = shape({
   kind: oneOf('put', 'call'), strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
