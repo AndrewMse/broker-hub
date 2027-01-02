@@ -6,7 +6,7 @@ import { Panel } from '@/components/Section';
 import { LoadError, Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { useTaxRecords } from '@/components/tax/hooks';
-import { longDate } from '@/components/tax/presentation';
+import { correctionLine, longDate } from '@/components/tax/presentation';
 import { Line, TaxAction, TaxPage } from '@/components/tax/ui';
 import { shortDate } from '@/lib/format';
 import { pickStatement, tax } from '@/tax/app';
@@ -47,7 +47,9 @@ export default function StatementScreen() {
     try {
       await tax.saveStatement(selected);
       setMessage({
-        text: `Added ${count(selected.newTrades.length, 'trade')} and ${count(selected.newDividends.length, 'dividend')}, ${longDate(selected.statement.from)} to ${longDate(selected.statement.to)}.`,
+        text: `Added ${count(selected.newTrades.length, 'trade')} and ${count(selected.newDividends.length - selected.corrections.length, 'dividend')}${
+          selected.corrections.length ? `, and corrected ${count(selected.corrections.length, 'dividend')}` : ''
+        }, ${longDate(selected.statement.from)} to ${longDate(selected.statement.to)}.`,
       });
     } catch {
       setMessage({ text: 'Saving didn’t finish. Choose the same file again to add what is still missing.', failed: true });
@@ -94,9 +96,11 @@ function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
   onConfirm: () => void;
   onDiscard: () => void;
 }) {
-  const { statement, newTrades, newDividends } = preview;
+  const { statement, newTrades, corrections } = preview;
+  const corrected = new Set(corrections.map((c) => c.after.id));
+  const newDividends = preview.newDividends.filter((d) => !corrected.has(d.id));
   const names = new Map(statement.instruments.map((i) => [i.holding, i.name]));
-  const nothing = !newTrades.length && !newDividends.length;
+  const nothing = !newTrades.length && !preview.newDividends.length;
   const { skipped } = statement;
   return (
     <View style={{ gap: space.m }}>
@@ -106,6 +110,7 @@ function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
         <View style={{ gap: space.xs, paddingVertical: space.m }}>
           <Line label="Trades to add" value={String(newTrades.length)} strong />
           <Line label="Dividends to add" value={String(newDividends.length)} strong />
+          {corrections.length > 0 && <Line label="Dividends to correct" value={String(corrections.length)} strong />}
           <Line label="Trades already saved" value={String(preview.tradesAlreadyThere)} />
           <Line label="Dividends already saved" value={String(preview.dividendsAlreadyThere)} />
           {skipped.forex > 0 && <Line label="Currency exchanges, not counted" value={String(skipped.forex)} />}
@@ -136,7 +141,15 @@ function Preview({ preview, saved, busy, onConfirm, onDiscard }: {
                 </Text>
               </View>
             ))}
-            {(newTrades.length > shown || newDividends.length > shown) && (
+            {corrections.slice(0, shown).map(({ before, after }) => (
+              <View key={after.id} accessible>
+                <Text variant="secondary" weight="semibold">{after.name ?? 'Dividend'}</Text>
+                <Text variant="secondary" tone="inkMuted">
+                  {correctionLine(before, after)}
+                </Text>
+              </View>
+            ))}
+            {(newTrades.length > shown || newDividends.length > shown || corrections.length > shown) && (
               <Text variant="secondary" tone="inkMuted">Only the first {shown} of each are listed. All are added.</Text>
             )}
           </View>

@@ -42,6 +42,20 @@ export interface BookAccount {
   holdings: BookHolding[];
 }
 
+/** What an option trade was on. Needed once the option is no longer held. */
+export interface TradeOption {
+  /** The id its shares have as a holding, when the broker gives one */
+  underlying: string | null;
+  /** The underlying's stock code used for prices */
+  code: string | null;
+  /** The underlying's name as the broker writes it */
+  symbol: string | null;
+  kind: 'put' | 'call';
+  strike: number;
+  expiry: string;
+  multiplier: number;
+}
+
 export interface BookTrade {
   id: string;
   broker: BrokerId;
@@ -58,6 +72,10 @@ export interface BookTrade {
   country: string | null;
   /** As the broker calls it: still needed once it is no longer held */
   name?: string;
+  /** Options only. Missing on trades saved before this was read. */
+  option?: TradeOption;
+  /** Booked by the broker itself, when it says how */
+  how?: 'assigned' | 'exercised' | 'expired';
 }
 
 export interface BookDividend {
@@ -70,6 +88,21 @@ export interface BookDividend {
   currency: string;
   country: string | null;
   name?: string;
+  /** What the figures add up. Missing on dividends saved before this was kept. */
+  rows?: PaymentRow[];
+  /** What is saved doesn't tell whether a correction is counted already */
+  unsure?: true;
+}
+
+/** One line of a report about a dividend: the payment, its tax, or a correction of either */
+export interface PaymentRow {
+  gross: number;
+  withheld: number;
+  /** The dates of the report that listed it */
+  from: string;
+  to: string;
+  /** The day it was booked, when the report says */
+  on?: string;
 }
 
 /** The total of one day the app was opened, for the chart. */
