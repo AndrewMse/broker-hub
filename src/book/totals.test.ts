@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Prices, Problem, Quote, StockFacts } from '../prices/types.ts';
 import { exposureOf } from './exposure.ts';
+import { loadMarket } from './market.ts';
 import { brokerAccountsOf, portfolioOf } from './portfolio.ts';
+import { pendingSplits } from './splits.ts';
 import { todaysTotals } from './totals.ts';
 import type { BookAccount, BookHolding } from './types.ts';
 import { subtotalOf } from '../logic/overview.ts';
@@ -110,6 +112,63 @@ test('a split the broker hasn’t counted yet never halves the total', async () 
   // Once the broker has counted it
   const after = { ...held, asOf: '2026-12-31', holdings: [{ ...held.holdings[0], qty: 200, stated: { price: 100, on: '2026-12-31T10:00:00Z' } }] };
   assert.equal(await total(at(101, split), after), 20_200);
+});
+
+test('a split behind an ordinary looking price, without a broker price, and a real jump', async () => {
+  const held: BookAccount = {
+    broker: 'ibkr', source: 'connected', asOf: '2026-12-30', cash: [{ currency: 'EUR', amount: 0 }],
+    holdings: [{ ...apple, broker: 'ibkr', qty: 100, stated: { price: 200, on: '2026-12-30' } }],
+  };
+  const at = (price: number, previousClose: number, date: string, ratio: number) => ({
+    quote: async () => ({ ok: true, value: { ...quote, price, previousClose, at: '2026-12-31T17:00:00Z' } }),
+    facts: async () => ({ ok: true, value: { splits: [{ date, ratio }] } }),
+    // An amount of 0 euros needs no rate
+    rate: async (from: string) => (from === 'EUR' ? { ok: false, problem: 'offline' } : { ok: true, value: { rate: 1, at: '' } }),
+  }) as unknown as Prices;
+  const total = async (p: Prices, account = held) => (await todaysTotals([account], p, now)).find((t) => t.currency === 'USD')?.total;
+  assert.equal(await total(at(180, 160, '2026-12-31', 1.25)), 22_500);
+  assert.equal(await total(at(51, 50, '2026-12-31', 4), { ...held, holdings: [{ ...held.holdings[0], stated: null }] }), 20_400);
+  // Up 60% since yesterday's close, and the split was counted before
+  assert.equal(await total(at(320, 200, '2026-12-29', 4)), 32_000);
+  // Nothing like the broker's price, today or yesterday: something else
+  assert.equal(await total(at(900, 890, '2026-12-29', 4)), 20_000);
+  // The day's change stays known while the shares are the old ones
+  const shown = portfolioOf([held], 'USD', await loadMarket([held], 'USD', at(51, 50, '2026-12-31', 4)), now).groups[0].instrument;
+  assert.equal(shown.price, 204);
+  assert.ok(Math.abs(shown.change1D! - 0.02) < 1e-9);
+});
+
+test('on the day of a split the broker’s own price tells whether it was counted', async () => {
+  const total = async (ratio: number, qty: number, stated: number, asOf: string, price: number, points: [string, number][]) => {
+    const held = { broker: 'etoro', source: 'connected', asOf, cash: [], holdings: [{ ...apple, broker: 'etoro', qty, stated: { price: stated, on: asOf } }] } as BookAccount;
+    const p = {
+      quote: async () => ({ ok: true, value: { ...quote, price, previousClose: points.at(-1)![1], at: '2026-12-31T17:00:00Z' } }),
+      facts: async () => ({ ok: true, value: { price, previousClose: points.at(-1)![1], splits: [{ date: '2026-12-31', ratio }], points: points.map(([date, close]) => ({ date, close })) } }),
+      rate: async () => ({ ok: true, value: { rate: 1, at: '' } }),
+    } as unknown as Prices;
+    return portfolioOf([held], 'USD', await loadMarket([held], 'USD', p), now).totalBase;
+  };
+  // Asked that morning, before the broker changed anything
+  assert.equal(await total(2, 100, 200, '2026-12-31T08:00:00Z', 101, [['2026-12-29', 99], ['2026-12-30', 100]]), 20_200);
+  assert.equal(await total(0.75, 100, 200, '2026-12-31T08:00:00Z', 268, [['2026-12-29', 264], ['2026-12-30', 266.67]]), 20_100);
+  // Already counted, though it was still the day before in London
+  assert.equal(await total(1.5, 150, 100, '2026-12-30T23:30:00Z', 98, [['2026-12-29', 99], ['2026-12-30', 100]]), 14_700);
+  assert.equal(await total(2, 200, 100, '2026-12-30T23:30:00Z', 101, [['2026-12-29', 99], ['2026-12-30', 100]]), 20_200);
+});
+
+test('exposure: cash or a holding left out means no certain share', () => {
+  const market = { quotes: new Map(), rates: new Map([['USD', 1]]), facts: new Map(), unreached: false };
+  const held = { ...apple, stated: { price: 100, on: '2026-12-01' } };
+  const cash = exposureOf([typed([held], [{ currency: 'CHF', amount: 90_000 }])], 'USD', market, now);
+  assert.deepEqual([cash.netLiquidation, cash.stocks[0].share], [null, null]);
+  const twice = exposureOf([typed([held, { ...held, id: 'b', stated: null }])], 'USD', market, now);
+  assert.deepEqual([twice.stocks.length, twice.stocks[0].total, twice.stocks[0].share], [1, null, null]);
+});
+
+test('a typed option is never offered a split that skips an uneven one before it', () => {
+  const option = { ...apple, form: 'option', option: { kind: 'call', strike: 300, expiry: '2027-06-18', multiplier: 100 } } as BookHolding;
+  const splits = [{ date: '2026-12-10', ratio: 1.5 }, { date: '2026-12-20', ratio: 2 }];
+  assert.deepEqual(pendingSplits([typed([option])], new Map([['AAPL', { splits } as unknown as StockFacts]])), []);
 });
 
 test('a 0 beside something unknown stays unknown', () => {

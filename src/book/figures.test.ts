@@ -31,7 +31,8 @@ const quote = (code: string, price: number, over: { currency?: string; at?: stri
 const market = (quotes: [string, Quote][] = [], over: Partial<Market> = {}): Market => ({
   quotes: new Map(quotes),
   rates: new Map([['USD', 1], ['EUR', 1.1], ['RON', 0.22]]),
-  facts: new Map(),
+  // Typed shares need their splits known before today's price counts
+  facts: new Map([['TLV.RO', { splits: [] } as unknown as StockFacts]]),
   unreached: false,
   ...over,
 });
@@ -113,7 +114,7 @@ test('a cost known for only part of a holding is not a cost', () => {
 
 test('the broker’s price is used unless Yahoo’s is newer and of the same thing', () => {
   const value = (stated: BookHolding['stated'], q: [string, Quote], source: BookAccount['source'] = 'connected') =>
-    portfolioOf([account('ibkr', [apple('ibkr', 1, { stated })], [], { source })], 'USD', market([q]), now).totalBase;
+    portfolioOf([account('ibkr', [apple('ibkr', 1, { stated })], [], { source })], 'USD', market([q], { facts: new Map(source === 'typed' ? [facts('AAPL')] : []) }), now).totalBase;
   const old = { price: 90, on: '2026-12-29' };
   near(value(old, quote('AAPL', 100)), 100);
   near(value({ price: 90, on: '2026-12-31T17:30:00.000Z' }, quote('AAPL', 100)), 90);
@@ -156,7 +157,7 @@ const facts = (code: string, over: Partial<StockFacts> = {}): [string, StockFact
 test('option effect on a stock is an estimate only with enough to go on', () => {
   const without = exposureOf(book(), 'USD', market(quotes), now);
   assert.equal(without.stocks.find((s) => s.instrument.name === 'Apple')!.options, null);
-  const withFacts = exposureOf(book(), 'USD', market(quotes, { facts: new Map([facts('AAPL')]) }), now);
+  const withFacts = exposureOf(book(), 'USD', market(quotes, { facts: new Map([facts('AAPL'), facts('TLV.RO')]) }), now);
   const row = withFacts.stocks.find((s) => s.instrument.name === 'Apple')!;
   assert.ok(row.options! > 0 && row.options! < 10_000, String(row.options)); // a sold put adds
   near(row.total, row.shares + row.options!);
@@ -168,7 +169,8 @@ test('exposure counts CFDs at full size and says what it doesn’t know', () => 
   near(nvidia.cfd, -720);
   assert.deepEqual([nvidia.sector, nvidia.country, nvidia.beta], ['Unknown', 'Unknown', null]);
   assert.deepEqual([e.betaWeighted, e.spxDown1], [null, null]);
-  near(e.netLiquidation, portfolioOf(book(), 'USD', market(quotes), now).totalBase!);
+  // A total with something missing isn't one to take shares of
+  assert.equal(e.netLiquidation, null);
   assert.deepEqual(e.bySector.map((b) => b.label), ['Unknown']);
   near(e.byCurrency.reduce((s, b) => s + b.value, 0), e.equity!);
   // Something is missing from the total, so no share of it is certain
@@ -200,7 +202,7 @@ test('only what is needed is asked of Yahoo, and failures are left unknown', asy
     rate: async (from: string, to: string) => (asked.push(`rate ${from}${to}`), from === 'EUR' ? { ok: true, value: { rate: 1.1, at: '' } } : { ok: false, problem: 'offline' }),
   } as unknown as Prices;
   const m = await loadMarket(book(), 'USD', prices);
-  assert.deepEqual(asked.sort(), ['facts AAPL', 'facts TLV.RO', 'quote AAPL', 'quote NVDA', 'quote TLV.RO', 'rate CHFUSD', 'rate EURUSD', 'rate RONUSD']);
+  assert.deepEqual(asked.sort(), ['facts AAPL', 'facts NVDA', 'facts TLV.RO', 'quote AAPL', 'quote NVDA', 'quote TLV.RO', 'rate CHFUSD', 'rate EURUSD', 'rate RONUSD']);
   assert.equal(m.unreached, true);
   assert.deepEqual([...m.rates], [['USD', 1], ['EUR', 1.1]]);
 });
