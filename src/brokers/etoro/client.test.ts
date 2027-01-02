@@ -25,7 +25,7 @@ test('holdings are gathered per stock, direction and kind, copies included', asy
   assert.equal(real.form, 'share');
   assert.equal(real.qty, 4); // 2 + 1 of one's own, 1 in the copy
   assert.equal(real.lots.length, 3);
-  assert.deepEqual(real.lots[1], { boughtOn: '2025-05-05', qty: 1, price: 90 });
+  assert.deepEqual(real.lots[1], { boughtOn: '2025-05-05', boughtAt: '2025-05-05T10:00:00Z', qty: 1, price: 90 });
   assert.equal(real.code, 'ACME');
   assert.equal(real.currency, 'USD');
   assert.equal(real.moneyIn, null);

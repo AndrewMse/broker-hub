@@ -4,6 +4,8 @@ import type { BrokerId } from '../api/types.ts';
 
 export interface Lot {
   boughtOn: string | null;
+  /** With the time, when the broker gives one: purchases of one day have an order */
+  boughtAt?: string;
   qty: number;
   /** Per share, fees included */
   price: number;

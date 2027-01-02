@@ -14,8 +14,8 @@ test('holdings come from one level of detail, with their lots', () => {
   assert.deepEqual(Object.keys(by).sort(), ['ibkr:1', 'ibkr:2', 'ibkr:3', 'ibkr:4', 'ibkr:5']);
   assert.equal(by['ibkr:1'].qty, 10);
   assert.deepEqual(by['ibkr:1'].lots, [
-    { boughtOn: '2025-03-10', qty: 6, price: 601 / 6 },
-    { boughtOn: '2026-01-05', qty: 4, price: 105 },
+    { boughtOn: '2025-03-10', boughtAt: '2025-03-10T10:15:00', qty: 6, price: 601 / 6 },
+    { boughtOn: '2026-01-05', boughtAt: '2026-01-05T09:30:00', qty: 4, price: 105 },
   ]);
   assert.equal(by['ibkr:1'].form, 'share');
   assert.equal(by['ibkr:1'].code, 'ACME');
