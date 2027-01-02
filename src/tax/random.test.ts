@@ -343,7 +343,7 @@ function many(runs: number, once: (dice: ReturnType<typeof random>, run: number)
 }
 
 test('random trades in one share, with splits, short sales, parts of a share and days without times', () => {
-  const seen = { average: 0, broker: 0, short: 0, split: 0, asked: 0, firmShort: 0, cassFirm: 0, cassUnknown: 0 };
+  const seen = { average: 0, broker: 0, short: 0, split: 0, asked: 0, firmShort: 0, each: 0, cassFirm: 0, cassUnknown: 0 };
   const runs = many(3000, ({ int, chance, one }, run) => {
     const unit = one([1, 0.25, 5]);
     const mayShort = chance(0.3);
@@ -354,7 +354,8 @@ test('random trades in one share, with splits, short sales, parts of a share and
     let [qty, cost, split, short, closings] = [0, 0, 1, false, 0];
     let splits = 0;
     // Of each trade that closes something: whether it was sold short, and its result counted both ways
-    const closed: { short: boolean; average: number; broker: number }[] = [];
+    const closed: { short: boolean; trip: number; average: number; broker: number }[] = [];
+    let trip = 0;
     for (let day = 1, n = int(2, 6); n > 0; n--, day += int(1, 20)) {
       // Two for one, and back. A third could leave every figure of the broker as if there had been none.
       if (maySplit && qty && splits < 2 && chance(0.4)) {
@@ -387,7 +388,7 @@ test('random trades in one share, with splits, short sales, parts of a share and
           }
           const middle = (cost * closes) / Math.abs(qty);
           result = side * closes * each - oldest;
-          closed.push({ short: side < 0, average: side * closes * each - middle, broker: result });
+          closed.push({ short: side < 0, trip, average: side * closes * each - middle, broker: result });
           cost -= middle;
           closings++;
         }
@@ -396,6 +397,7 @@ test('random trades in one share, with splits, short sales, parts of a share and
           lots.push({ qty: Math.sign(change) * opens, cost: Math.sign(change) * opens * each });
           cost += Math.sign(change) * opens * each;
         }
+        if (!(Math.sign(qty + change) === side)) trip++;
         qty += change;
         if (qty < 0) short = true;
         const on = iso(Date.parse('2026-01-02T15:00:00Z') + day * dayMs + i * 60_000);
@@ -424,6 +426,15 @@ test('random trades in one share, with splits, short sales, parts of a share and
     if (results.length) assert.ok(Math.abs(got - want) <= 0.05 * trades.length, told);
     if (results.length && !whole) assert.ok(asked ? apart > 0.01 : apart <= 0.05 * trades.length, `both ways ${apart} apart, ${asked ? 'asked' : 'firm'}, ${told}`);
     if (!maySplit && !dated) assert.equal(results.length, closings, `run ${run}: closed trades\n${told}`);
+    // Each short sale by itself: one that is clear stays firm whatever another was
+    if (!whole && results.length === closed.length) {
+      closed.forEach((c, i) => {
+        const most = Math.max(...covers.filter((o) => o.trip === c.trip).map((o) => Math.abs(o.average - o.broker)));
+        if (!c.short || most <= 0.01) assert.equal(results[i].why, undefined, `${i} ${told}`);
+        else if (most > 0.05 * trades.length) assert.equal(results[i].why, 'short', `${i} ${told}`);
+      });
+      seen.each++;
+    }
     // CASS near a step: on the step of the true gain, or not known
     if (!short) {
       const gain = Math.max(0, average);

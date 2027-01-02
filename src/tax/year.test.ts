@@ -63,12 +63,15 @@ test('carried losses: oldest first, 70% of the gain, over several years, gone af
 });
 
 test('carried losses only meet their own country, and the app says which years it could not check', () => {
+  const old = sale({ at: '2024-03-04T10:00:00', realized: 10, form: 'option', holding: 'ibkr:7' });
   const accounts = [account({ covered: [{ from: '2023-12-01', to: '2026-12-30' }] })];
   const f = run({ accounts, trades: [sale({ realized: 1000 })], inputs: typed({ losses: [{ year: 2024, country: 'IE', amount: 900, leftAtStartOf: null }, { year: 2023, country: 'US', amount: 50, leftAtStartOf: null }] }) });
   assert.equal(country(f, 'US').carriedUsed, 50);
   assert.deepEqual([country(f, 'IE').carriedUsed, country(f, 'IE').lossLeft], [0, 900]);
-  // There are no rules for 2024 here, so its use of the loss can't be worked out
-  assert.deepEqual(gap(f, 'carriedUnchecked')!.years, [2024]);
+  // There are no rules for 2024 here, which matters only with a gain in it
+  assert.equal(gap(f, 'carriedUnchecked'), undefined);
+  const g = run({ accounts, trades: [old, sale({ realized: 1000 })], inputs: typed({ losses: [{ year: 2023, country: 'US', amount: 50, leftAtStartOf: null }] }) });
+  assert.deepEqual([gap(g, 'carriedUnchecked')!.years, country(g, 'US').carriedUsed, country(g, 'US').carryUnknown], [[2024], 0, true]);
 });
 
 test('both country rules', () => {
