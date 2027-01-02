@@ -210,12 +210,29 @@ function biggestDay(points: StockFacts['points']): StockFacts['biggestDay'] {
 const toDay = (date: string) => Date.parse(`${date}T00:00:00Z`) / dayMs;
 const fromDay = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
 
+/** The days between two payments that is most usual */
+function usualGap(dates: string[]) {
+  const gaps = dates.slice(1).map((d, i) => toDay(d) - toDay(dates[i])).sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
+
+/**
+ * The payments of one year. One about a year before another of a similar size is the same one of the
+ * year before: the day can move by weeks, but never so far that it could be the next one. A one-off of
+ * another size replaces nothing.
+ */
+function oneYear(payments: Chart['dividends'], today: string) {
+  const inYear = payments.filter((d) => toDay(d.date) >= toDay(today) - 365);
+  const moves = inYear.length < 2 ? 0 : Math.min(20, usualGap(inYear.map((d) => d.date)) / 2);
+  const again = (d: { date: string; amount: number }) =>
+    inYear.some((later) => toDay(later.date) - toDay(d.date) >= 365 - moves && later.amount > d.amount / 2 && later.amount < d.amount * 2);
+  return inYear.filter((d) => !again(d));
+}
+
 function nextDividend(dates: string[], today: string): string | null {
   if (dates.length < 2) return null;
-  const days = dates.map(toDay);
-  const gaps = days.slice(1).map((d, i) => d - days[i]).sort((a, b) => a - b);
-  const gap = gaps[Math.floor(gaps.length / 2)];
-  let guess = days[days.length - 1];
+  const gap = usualGap(dates);
+  let guess = toDay(dates[dates.length - 1]);
   if (gap < 20 || toDay(today) - guess > 2 * gap) return null;
   while (guess < toDay(today)) guess += gap;
   return fromDay(guess);
@@ -228,10 +245,7 @@ export function factsOf(c: Chart, now: number): Result<StockFacts> {
   const { closes: _month, ...latest } = quote.value;
   const closes = points.map((p) => p.close);
   const today = inZone(now / 1000, c.timezone).date;
-  const yearAgo = fromDay(toDay(today) - 365);
-  const inYear = c.dividends.filter((d) => d.date > yearAgo);
-  // A payment a year before the latest one, give or take a week, is the same one of the year before
-  const paid = inYear.filter((d) => toDay(inYear[inYear.length - 1].date) - toDay(d.date) < 358);
+  const paid = oneYear(c.dividends, today);
   const average = (n: number) => (closes.length >= n ? mean(closes.slice(-n)) : null);
   return {
     ok: true,

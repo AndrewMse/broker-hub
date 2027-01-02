@@ -84,7 +84,7 @@ function heldOf(month: string, spans: Span[], today: string): Held {
   let end = last;
   while (quiet(end)) end = shift(end, -1);
   const holds = (day: string) => spans.some((s) => s.from <= day && s.to >= day);
-  const inMonth = spans.filter((s) => s.from <= last && s.to >= start);
+  const inMonth = spans.filter((s) => s.from <= end && s.to >= start);
   if (month === today.slice(0, 7)) {
     // Until the first trading day is over, a history up to the one before it is up to date
     let before = shift(first, -1);
@@ -137,8 +137,10 @@ export function receivedOf(data: ReceivedData, currency: Currency, rates: Rates,
   // Only Interactive Brokers reports what was paid
   const reported = data.dividends.filter((d) => d.broker === 'ibkr');
   const { counted, unsure, differ } = matchDividends(reported, data.inputs.answers);
+  // Both listings say it was cancelled in full: nothing to ask
+  const cancelled = (key: string) => /,0,0 .*,0,0$/.test(key);
   // A pair the tax asks about counts once for now; its key ends with the payment that is counted
-  const asked = (d: BookDividend) => unsure.some((p) => p.key.endsWith(` ${[d.id, d.gross, d.withheld].join(',')}`));
+  const asked = (d: BookDividend) => unsure.some((p) => !cancelled(p.key) && p.key.endsWith(` ${[d.id, d.gross, d.withheld].join(',')}`));
   const paid = counted
     .filter((d) => d.paidOn.slice(0, 7) >= names[11] && d.paidOn.slice(0, 7) <= thisMonth)
     .map((d) => ({ ...d, check: isDoubtful(d) || differ.has(d) || asked(d) }))

@@ -140,6 +140,15 @@ test('a fully cancelled payment leaves no trace', () => {
   assert.deepEqual(r.unconverted, []);
 });
 
+test('a payment cancelled in full in both listings leaves no trace either', () => {
+  const r = of({ dividends: [acme({ gross: 0, withheld: 0 }), fromFile({ gross: 0, withheld: 0, name: 'OTHER' })] });
+  assert.deepEqual([r.stocks, r.toCheck, r.thisYear.partial], [[], false, false]);
+});
+
+test('a history that starts on the weekend that ends a month holds none of it', () => {
+  assert.equal(month(of({ accounts: [account({ covered: [{ from: '2027-01-30', to: '2027-03-10' }] })] }), '2027-01').held, 'none');
+});
+
 test('Interactive Brokers with payments or covered dates isn’t named as having none', () => {
   const stub = account({ source: 'typed', covered: undefined });
   assert.deepEqual(of({ accounts: [stub], dividends: [acme()] }).typedAccounts, []);

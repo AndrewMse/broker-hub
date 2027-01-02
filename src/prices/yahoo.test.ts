@@ -128,6 +128,25 @@ test('a payment a year before the latest one isn’t counted with it', () => {
   assert.equal(yearOf('2026-03-11', '2027-03-08'), 1);
   assert.equal(yearOf('2026-03-20'), 1);
   assert.equal(yearOf('2026-04-10', '2027-03-10'), 2);
+  // The day can move by more than a week
+  assert.equal(yearOf('2026-03-20', '2027-03-08'), 1);
+  assert.equal(yearOf('2026-03-15', '2026-08-15', '2027-03-04'), 2);
+  // Every month, and every week: 12 or 13 and 52 payments stay one year's
+  assert.equal(yearOf(...[...Array(13)].map((_, i) => new Date(Date.UTC(2026, 2 + i, 10)).toISOString().slice(0, 10))), 12);
+  assert.equal(yearOf(...[...Array(53)].map((_, i) => new Date(Date.UTC(2026, 2, 11 + i * 7)).toISOString().slice(0, 10))), 52);
+});
+
+test('a one-off doesn’t replace a payment of a year before, and a leap year loses none', () => {
+  const yearOf = (day: string, ...payments: [string, number][]) => {
+    const now = at(`${day}T17:00:00Z`);
+    const facts = factsOf({ ...chart(week()), dividends: payments.map(([date, amount]) => ({ date, amount })), bars: [], price: 10, priceTime: now / 1000 }, now);
+    assert.ok(facts.ok);
+    return facts.value.dividendYear;
+  };
+  assert.equal(yearOf('2027-03-10', ['2026-03-15', 4], ['2027-03-10', 0.5]), 4.5);
+  assert.equal(yearOf('2027-03-10', ['2026-03-15', 1], ['2026-06-15', 1], ['2026-09-15', 1], ['2026-12-15', 1], ['2027-03-10', 5]), 9);
+  assert.equal(yearOf('2028-05-14', ['2027-05-15', 4]), 4);
+  assert.equal(yearOf('2028-05-14', ['2027-05-15', 0.7], ['2027-11-15', 0.3]), 1);
 });
 
 test('pence are turned into pounds', () => {
