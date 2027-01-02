@@ -22,6 +22,8 @@ export interface Premiums {
   /** Shares whose option can't be tied to them: only the broker's own result has the premium in it */
   loose: Set<string>;
   premiums: Premium[];
+  /** Options that ended for a price of nought, with no code for how, when no money was left in them: they came out even */
+  even: Set<TaxTrade>;
   /** Assigned options whose shares aren't in the history, so nothing has their premium */
   alone: TaxTrade[];
 }
@@ -42,9 +44,10 @@ interface Event {
 }
 
 /** The assignments of one option, with the premium left in the contracts they closed, oldest first */
-function eventsOf(group: TaxTrade[], whole: boolean): Event[] {
+function eventsOf(group: TaxTrade[], whole: boolean, even: Set<TaxTrade>): Event[] {
   const events: Event[] = [];
-  const open: { qty: number; each: number | null; on: string }[] = [];
+  // `money`: the same as `each`, on the usual 100 shares when the option's size isn't known
+  const open: { qty: number; each: number | null; money: number; on: string }[] = [];
   const ordered = [...group].sort((a, b) => a.at.localeCompare(b.at) || Number(delivered(a)) - Number(delivered(b)) || Number(a.price === 0) - Number(b.price === 0));
   const unclear = ordered.some((t, i) => i > 0 && !delivered(t) && t.price !== 0 && Math.sign(t.qty) !== Math.sign(ordered[i - 1].qty) && sameMoment(t, ordered[i - 1]));
   for (const t of ordered) {
@@ -58,19 +61,23 @@ function eventsOf(group: TaxTrade[], whole: boolean): Event[] {
       open[0].qty -= Math.sign(open[0].qty) * part;
       if (Math.abs(open[0].qty) <= tiny) open.shift();
     }
-    // Trades saved before the code was kept: a worthless end without a result is an assignment too
-    const booked = delivered(t) || (!t.how && t.price === 0 && t.realized === 0);
-    if (booked) {
+    // Without a code for how it ended, a price and a result of nought are an assignment, whose premium went
+    // into the shares
+    if (delivered(t) || (!t.how && t.price === 0 && t.realized === 0)) {
       // With a result of its own, the premium is counted there
       if (t.realized) continue;
+      if (!t.how && closed.length && left <= tiny && Math.abs(closed.reduce((s, c) => s + c.qty * c.money, 0) - (t.fee ?? 0)) <= 0.005) {
+        even.add(t);
+        continue;
+      }
       const known = whole && !unclear && left <= tiny && t.fee !== null && t.realized === 0 && closed.every((c) => c.each !== null);
       events.push({ trade: t, premium: known ? closed.reduce((s, c) => s + c.qty * c.each!, 0) - t.fee! : null, opened: [...new Set(closed.map((c) => c.on))] });
       continue;
     }
     if (left > tiny) {
       // Money in for one contract, after its fee
-      const each = size === null || t.fee === null ? null : -Math.sign(t.qty) * t.price * size - t.fee / Math.abs(t.qty);
-      open.push({ qty: Math.sign(t.qty) * left, each, on: dayOf(t) });
+      const money = -Math.sign(t.qty) * t.price * (size ?? 100) - (t.fee ?? NaN) / Math.abs(t.qty);
+      open.push({ qty: Math.sign(t.qty) * left, each: size === null || t.fee === null ? null : money, money, on: dayOf(t) });
     }
   }
   return events;
@@ -78,7 +85,7 @@ function eventsOf(group: TaxTrade[], whole: boolean): Event[] {
 
 /** `whole`: whether a broker's history is there without a hole from a day on. `doubtful`: things with trades to check. */
 export function premiumsOf(trades: TaxTrade[], whole: (broker: TaxTrade['broker'], from: string) => boolean, doubtful: Set<string>): Premiums {
-  const out: Premiums = { added: new Map(), loose: new Set(), premiums: [], alone: [] };
+  const out: Premiums = { added: new Map(), loose: new Set(), premiums: [], even: new Set(), alone: [] };
   const groups = new Map<string, TaxTrade[]>();
   const shares = new Map<string, TaxTrade[]>();
   for (const t of trades) {
@@ -93,7 +100,7 @@ export function premiumsOf(trades: TaxTrade[], whole: (broker: TaxTrade['broker'
   const tied = new Set<TaxTrade>();
   for (const group of groups.values()) {
     const first = group.map(dayOf).sort()[0];
-    for (const event of eventsOf(group, whole('ibkr', first) && !doubtful.has(group[0].holding))) {
+    for (const event of eventsOf(group, whole('ibkr', first) && !doubtful.has(group[0].holding), out.even)) {
       const { trade } = event;
       const o = trade.option;
       if (o?.underlying) {
