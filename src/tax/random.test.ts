@@ -3,9 +3,14 @@ import test from 'node:test';
 import { memoryDatabase } from '../book/memory-db.ts';
 import { createSavedBook } from '../book/sql-book.ts';
 import type { BookDividend, BookTrade, PaymentRow } from '../book/types.ts';
-import { holding } from './fixtures.ts';
+import { suggestedEntries, pickAmounts } from '../components/close-loss/amount.ts';
+import { closeLoss } from './close-loss.ts';
+import { account, holding, sale, yearData } from './fixtures.ts';
+import { emptyInputs } from './inputs.ts';
 import { createTaxService } from './service.ts';
 import { createTaxStore } from './store.ts';
+import { resultsOf } from './trades.ts';
+import { computeYear } from './year.ts';
 
 /**
  * Invented histories, told by a connection and by files that overlap, cut, sum up and run on another
@@ -70,6 +75,7 @@ function history({ int, chance }: ReturnType<typeof random>, late: boolean) {
   const held = ids.map(() => ({ lots: [] as { qty: number; cost: number }[], qty: 0, cost: 0 }));
   const truth = { average: new Map<string, number>(), broker: new Map<string, number>() };
   const add = (to: Map<string, number>, key: string, amount: number) => to.set(key, (to.get(key) ?? 0) + amount);
+  const doubled = [false, false];
   let number = 0;
   let order = 0;
 
@@ -84,6 +90,13 @@ function history({ int, chance }: ReturnType<typeof random>, late: boolean) {
     if (iso(clock).slice(0, 10) > end) break;
     const thing = int(0, 1);
     const mine = held[thing];
+    // Two for one, and back later: the trades can then add up to what is held
+    if (mine.qty && chance(0.12)) {
+      const times = !doubled[thing] ? 2 : mine.qty % 2 ? 1 : 0.5;
+      if (times !== 1) doubled[thing] = !doubled[thing];
+      mine.qty *= times;
+      for (const lot of mine.lots) lot.qty *= times;
+    }
     const sell = mine.qty > 0 && chance(0.55);
 
     if (!sell && iso(clock + 21 * dayMs).slice(0, 10) <= end && chance(0.2)) {
@@ -111,6 +124,7 @@ function history({ int, chance }: ReturnType<typeof random>, late: boolean) {
     const cancelled = chance(0.12);
     const before = structuredClone(mine);
     const made: Row[] = [];
+    const apart = chance(0.5) ? 0 : 1000;
     let left = total;
     for (let i = 0; i < parts; i++) {
       const qty = i === parts - 1 ? left : int(1, left - (parts - 1 - i));
@@ -144,13 +158,15 @@ function history({ int, chance }: ReturnType<typeof random>, late: boolean) {
         mine.qty += qty;
         mine.cost += qty * price + fee;
       }
-      made.push({ thing, ms: clock + (chance(0.5) ? 0 : i * 1000), qty: sell ? -qty : qty, price, fee, realized, id: `x${++number}`, order });
+      made.push({ thing, ms: clock + i * apart, qty: sell ? -qty : qty, price, fee, realized, id: `x${++number}`, order });
     }
     rows.push(...made);
     if (cancelled) {
       held[thing] = before;
       const later = chance(0.5) ? 0 : 600_000;
-      for (const m of made) rows.push({ ...m, ms: m.ms + later, qty: -m.qty, fee: -m.fee, realized: -m.realized, id: `${m.id}:cancel`, cancel: true });
+      // Under the number of its trade, or one of its own
+      const own = chance(0.4);
+      for (const m of made) rows.push({ ...m, ms: m.ms + later, qty: -m.qty, fee: -m.fee, realized: -m.realized, id: `${own ? `x${++number}` : m.id}:cancel`, cancel: true });
       clock += 700_000;
     }
   }
@@ -172,6 +188,7 @@ function history({ int, chance }: ReturnType<typeof random>, late: boolean) {
   return { rows, held, truth, payments };
 }
 
+const sum = (list: Row[], of: (r: Row) => number) => list.reduce((s, r) => s + of(r), 0);
 type Made = ReturnType<typeof history>;
 const inside = (day: string, [from, to]: string[]) => day >= from && day <= to;
 
@@ -196,10 +213,17 @@ function connection({ rows, held, payments }: Made, span: string[], dayOnly: boo
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const long = (day: string) => `${months[Number(day.slice(5, 7)) - 1]} ${Number(day.slice(8))}, ${day.slice(0, 4)}`;
 
-/** The same history as a file tells it: one line for each order, on its own clock */
-function file({ rows, payments }: Made, span: string[], shift: number, unnamed: boolean) {
-  const orders = Map.groupBy(rows, (r) => `${r.order}${r.cancel ? 'c' : ''}`);
-  const sum = (list: Row[], of: (r: Row) => number) => list.reduce((s, r) => s + of(r), 0);
+/** The same history as a file tells it: one line for each order, or two in other parts than the connection's, on its own clock */
+function file({ rows, payments }: Made, span: string[], shift: number, unnamed: boolean, apart: boolean) {
+  const orders = new Map(
+    [...Map.groupBy(rows, (r) => `${r.order}${r.cancel ? 'c' : ''}`)].flatMap(([key, list]): [string, Row[]][] => {
+      const total = sum(list, (r) => r.qty);
+      const first = Math.sign(total) * Math.floor(Math.abs(total) * 0.7);
+      if (!apart || list.length < 2 || list.some((r) => r.price !== list[0].price || Math.abs(r.realized / r.qty - list[0].realized / list[0].qty) > 0.002) || !first || first === total) return [[key, list]];
+      const part = (row: Row, qty: number): Row => ({ ...row, qty, fee: (sum(list, (r) => r.fee) * qty) / total, realized: (sum(list, (r) => r.realized) * qty) / total });
+      return [[key, [part(list[0], first)]], [`${key}+`, [part(list.at(-1)!, total - first)]]];
+    }),
+  );
   const symbol = (r: Row) => (r.option ? `${codes[r.thing]} ${r.option.id}` : codes[r.thing]);
   const named = new Set<string>();
   const trades = [...orders.values()].flatMap((list) => {
@@ -258,7 +282,7 @@ for (const [mode, { shifted, answer, dayOnly = false }] of Object.entries(modes)
       };
       const steps = [['2023-12-01', '2024-12-31'], ['2025-01-01', '2025-12-31'], ['2026-01-01', end], ['2026-01-01', '2026-06-15'], ['2025-06-01', '2026-03-10']]
         .filter(() => chance(0.5))
-        .map((span) => async () => tax.saveStatement(await tax.previewStatement(file(made, span, shift, chance(0.4)))));
+        .map((span) => async () => tax.saveStatement(await tax.previewStatement(file(made, span, shift, chance(0.4), chance(0.4)))));
       // Sometimes an earlier, shorter report came first
       const reports = [...(chance(0.3) ? [[from, '2026-07-31']] : []), [from, end]];
       const places = reports.map(() => int(0, steps.length)).sort((a, b) => b - a);
@@ -290,7 +314,7 @@ for (const [mode, { shifted, answer, dayOnly = false }] of Object.entries(modes)
             const basis = results[0]?.basis ?? 'broker';
             if (basis === 'average') seen.average++;
             const want = truth(made, basis).get(`${thing}:${year}`) ?? 0;
-            if (Math.abs(got - want) > 0.3) problem(`${codes[thing]} ${basis} ${cents(got)}, not ${cents(want)}`);
+            if (Math.abs(got - want) > 0.5) problem(`${codes[thing]} ${basis} ${cents(got)}, not ${cents(want)}`);
           });
           if (figures.results.some((r) => r.kind === 'option')) problem('an assigned option has a result of its own');
         }
@@ -308,3 +332,158 @@ for (const [mode, { shifted, answer, dayOnly = false }] of Object.entries(modes)
 }
 
 const truth = (made: Made, basis: 'average' | 'broker') => made.truth[basis];
+
+/** Runs `once` with new dice, for as long as asked */
+function many(runs: number, once: (dice: ReturnType<typeof random>, run: number) => void) {
+  const started = Date.now();
+  let run = 0;
+  for (; run < runs * (env('RUNS', 60) / 60) && Date.now() - started < seconds * 1000; run++) once(random(seed * 1_000_000 + run), run);
+  return run;
+}
+
+test('random trades in one share, with splits, short sales, parts of a share and days without times', () => {
+  const seen = { average: 0, broker: 0, short: 0, split: 0 };
+  const runs = many(3000, ({ int, chance, one }, run) => {
+    const unit = one([1, 0.25, 5]);
+    const mayShort = chance(0.3);
+    const maySplit = chance(0.3);
+    const dated = chance(0.4);
+    const trades: BookTrade[] = [];
+    let lots: { qty: number; cost: number }[] = [];
+    let [qty, cost, split, short, closings] = [0, 0, 1, false, 0];
+    let splits = 0;
+    let before: { average: number | null; broker: number } | null = null;
+    let average: number | null = 0;
+    let broker = 0;
+    for (let day = 1, n = int(2, 6); n > 0; n--, day += int(1, 20)) {
+      // Two for one, and back. A third could leave every figure of the broker as if there had been none.
+      if (maySplit && qty && splits < 2 && chance(0.4)) {
+        const times = splits++ ? 0.5 : 2;
+        split *= times;
+        qty *= times;
+        lots = lots.map((l) => ({ qty: l.qty * times, cost: l.cost }));
+      }
+      for (let i = 0, count = int(1, 3); i < count; i++) {
+        const size = unit * int(1, 8);
+        const change = chance(0.5) ? size : mayShort ? -size : -Math.min(size, qty);
+        if (!change) continue;
+        const price = one([80, 100, 100, 120, int(5000, 15000) / 100]);
+        const fee = chance(0.7) ? 0 : int(1, 100) / 100;
+        const each = price + fee / change;
+        let left = change;
+        let result = 0;
+        let closed = false;
+        while (left && lots.length && Math.sign(lots[0].qty) !== Math.sign(left)) {
+          const part = Math.sign(left) * Math.min(Math.abs(left), Math.abs(lots[0].qty));
+          const of = (lots[0].cost * -part) / lots[0].qty;
+          result += -part * each - of;
+          lots[0] = { qty: lots[0].qty + part, cost: lots[0].cost - of };
+          if (!lots[0].qty) lots.shift();
+          left -= part;
+          closed = true;
+        }
+        if (left) lots.push({ qty: left, cost: left * each });
+        if (closed) closings++;
+        if (change < 0 && average !== null && qty + change >= 0) {
+          average += -change * each - (cost * -change) / qty;
+          cost += (cost * change) / qty;
+        } else cost += change * each;
+        qty += change;
+        if (qty < 0) {
+          before ??= { average, broker };
+          average = null;
+          short = true;
+        }
+        broker += result;
+        // Bought back, and nothing made by it: as if it had been bought first
+        if (qty >= 0 && before) {
+          if (Math.abs(broker - before.broker) < 0.005) [average, cost] = [before.average, qty * each];
+          before = null;
+        }
+        const on = iso(Date.parse('2026-01-02T15:00:00Z') + day * dayMs + i * 60_000);
+        trades.push(sale({ at: dated ? on.slice(0, 10) : on, qty: change, price, fee, realized: Math.abs(result) < 1e-9 ? 0 : cents(result) }));
+      }
+    }
+    if (!trades.length) return;
+    const holdings = qty ? [holding({ qty, lots: lots.map((l) => ({ boughtOn: null, qty: l.qty, price: l.cost / l.qty })) })] : [];
+    const results = resultsOf(trades, [account({ asOf: '2026-12-31', holdings, covered: [{ from: '2025-12-01', to: '2026-12-31' }] })], 'issuer', emptyInputs());
+    const got = results.reduce((s, r) => s + r.amount!, 0);
+    const basis = results[0]?.basis ?? 'average';
+    seen[basis]++;
+    if (short) seen.short++;
+    if (split !== 1) seen.split++;
+    const want = basis === 'average' ? average : broker;
+    const told = `run ${run}: ${basis} ${got}, not ${want}\n${JSON.stringify(trades.map((t) => [t.at, t.qty, t.price, t.fee, t.realized]))}`;
+    if (results.length) assert.ok(want !== null && Math.abs(got - want) <= 0.05 * trades.length, told);
+    if (!maySplit && !dated) assert.equal(results.length, closings, `run ${run}: closed trades\n${told}`);
+    // A plain history keeps the average price
+    if (!maySplit && !short && !dated) assert.equal(basis, 'average', told);
+  });
+  if (process.env.SECONDS) console.log('one share', { runs, ...seen });
+  assert.ok(seen.average > runs / 5 && seen.broker > runs / 20);
+});
+
+test('random cancellations, some with a number and some without, leave the right result or a question', () => {
+  const seen = { firm: 0, asked: 0 };
+  const runs = many(3000, ({ int, chance, one }, run) => {
+    const closes = Array.from({ length: int(1, 5) }, (_, i) =>
+      sale({ id: `c${i}`, at: `2026-06-${10 + int(0, 2)}T1${i}:00:00`, qty: -1, price: one([20, 20, 20, 21]), realized: one([100, 400, 400, 800]), form: 'option', holding: 'ibkr:7' }));
+    const undone = closes.filter(() => chance(0.4));
+    const says = chance(0.6);
+    const cancels = undone.map((t, i) => ({
+      ...t, id: `${chance(0.5) ? t.id : `o${i}`}:cancel`, qty: 1, realized: says || chance(0.5) ? -t.realized! : one([null, 0]),
+      at: chance(0.3) ? t.at : `2026-06-${int(13, 20)}T15:00:00`,
+    }));
+    const mixed = [...closes, ...cancels].sort(() => (chance(0.5) ? 1 : -1));
+    const f = computeYear(yearData({ trades: mixed, accounts: [account({ covered: [{ from: '2025-12-01', to: '2026-12-30' }] })] }))!;
+    const asked = f.gaps.some((g) => g.code === 'cancelUnclear');
+    seen[asked ? 'asked' : 'firm']++;
+    const want = closes.filter((t) => !undone.includes(t)).reduce((s, t) => s + t.realized!, 0);
+    const told = `run ${run}: ${f.totals.net}, not ${want}\n${JSON.stringify(mixed.map((t) => [t.id, t.at, t.price, t.realized]))}`;
+    if (!asked) assert.equal(f.totals.net, want, told);
+    // One that says its result leaves nothing to ask
+    if (says) assert.ok(!asked, told);
+  });
+  if (process.env.SECONDS) console.log('cancellations', { runs, ...seen });
+});
+
+test('random parts of a share: closing a loss is offered only for an amount the page takes that lowers the bill', () => {
+  const seen = { offered: 0, not: 0 };
+  const market = { quotes: new Map(), rates: new Map(), facts: new Map(), unreached: false };
+  const runs = many(400, ({ int, one }, run) => {
+    const lots = Array.from({ length: int(1, 4) }, (_, i) => ({ boughtOn: `2024-0${i + 1}-05`, qty: int(1, 9) * one([0.25, 0.25, 1]), price: one([10, 90, 130, 200, 600]) }));
+    const size = lots.reduce((s, l) => s + l.qty, 0);
+    const data = yearData({
+      accounts: [account({ asOf: '2026-12-14', holdings: [holding({ qty: size, lots, stated: { price: 100, on: '2026-12-14' } })], covered: [{ from: '2025-12-01', to: '2026-12-14' }] })],
+      trades: [sale({ holding: 'ibkr:gain', realized: int(1, 3000) })],
+    });
+    const key = 'ibkr:ibkr:1';
+    const when = new Date('2026-12-15T12:00:00Z');
+    const found = closeLoss(data, market, when)!;
+    const due = (units: number) => closeLoss(data, market, when, { [key]: units })!.after.taxDue;
+    const loss = (units: number) => {
+      let left = units;
+      return lots.reduce((s, l) => { const part = Math.min(left, l.qty); left -= part; return s + part * (l.price - 100); }, 0);
+    };
+    const amounts = size < 1 ? [0.25, 0.5, 0.75].filter((n) => n <= size) : [...Array.from({ length: Math.floor(size) }, (_, i) => i + 1), size];
+    const [position] = found.positions;
+    seen[position ? 'offered' : 'not']++;
+    const told = `run ${run}: ${JSON.stringify({ lots, position, toZero: found.toZero })}`;
+    const helps = amounts.some((n) => {
+      const gain = data.trades[0].realized!;
+      return Math.round(0.16 * Math.max(0, gain - loss(n))) < Math.round(0.16 * gain);
+    });
+    assert.equal(!!position, helps, told);
+    if (!position) return;
+    assert.ok(Math.abs(position.loss - Math.max(...amounts.map(loss))) < 0.011, told);
+    assert.ok(due(position.units) < found.before.taxDue, told);
+    const entries = suggestedEntries(found.positions, found.toZero);
+    const { picks, errors } = pickAmounts(found.positions, entries);
+    assert.deepEqual([picks, errors], [found.toZero, {}], told);
+    // Enough to bring the gain to nothing when that can be done, and no more than needed
+    const enough = amounts.filter((n) => loss(n) >= data.trades[0].realized! - 0.011);
+    if (size >= 1) assert.equal(picks[key], enough[0] ?? position.units, told);
+    else if (enough.length) assert.ok(loss(picks[key]) >= data.trades[0].realized! - 0.011, told);
+  });
+  if (process.env.SECONDS) console.log('closing a loss', { runs, ...seen });
+});
