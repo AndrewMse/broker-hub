@@ -1,7 +1,7 @@
 /** Changes to the saved account. Each function edits a fresh copy inside one transaction. Pure. */
 import { previousTradingDay, isTradingDay } from '../logic/market-calendar.ts';
 import { newYorkDay } from '../logic/options.ts';
-import { applyFill, fee, round4 } from './book.ts';
+import { applyFill, endWorth, fee, round4 } from './book.ts';
 import { amountText, dayName, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
 import { closeKey, dataFor, stoppedSince, termsFactor, worthless, type Market, type StockData } from './market.ts';
 import { appliedThrough } from './replay.ts';
@@ -228,7 +228,7 @@ export function expiryOutcome(state: PracticeState, i: Instrument & { kind: 'opt
   const heldShares = state.positions.find((p) => keyOf(p.instrument) === i.symbol)?.qty ?? 0;
   const assigned = short && past && (i.right === 'put' || heldShares >= 100 * Math.abs(position) - 1e-9);
   // Cash for what is past the strike: a held option, or a sold call without the shares behind it
-  const price = !assigned && (!short || past) ? round4(Math.max(0, i.right === 'call' ? close - i.strike : i.strike - close)) : 0;
+  const price = !assigned && (!short || past) ? endWorth(i, close) : 0;
   return { assigned, price };
 }
 
