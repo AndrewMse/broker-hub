@@ -1,5 +1,5 @@
 import type { BookAccount } from '../book/types.ts';
-import type { Prices } from '../prices/types.ts';
+import type { Prices, Quote, StockFacts } from '../prices/types.ts';
 import { knownFrom } from './moves.ts';
 import type { Known } from './types.ts';
 
@@ -33,6 +33,12 @@ export function keepPrices(store: { set(key: string, value: string): void; remov
   else store.remove(savedKey);
 }
 
+const both = <T extends { date: string }>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => y.date === x.date))].sort((x, y) => (x.date < y.date ? -1 : 1));
+const together = (facts: StockFacts, latest: Quote): StockFacts => ({
+  ...facts, price: latest.price, at: latest.at, previousClose: latest.previousClose,
+  splits: both(facts.splits, latest.splits ?? []), points: both(facts.points, latest.closes ?? []),
+});
+
 export async function loadMoveData(accounts: BookAccount[], base: string, prices: Prices, saved: Saved, now: Date): Promise<Loaded> {
   const holdings = accounts.flatMap((a) => a.holdings).filter((h) => !h.option && h.code);
   const codes = [...new Set(holdings.map((h) => h.code!))];
@@ -46,10 +52,9 @@ export async function loadMoveData(accounts: BookAccount[], base: string, prices
 
   await Promise.all([
     ...codes.map(async (code) => {
-      // The total's own request, which may list a split before the year of prices does
+      // The price is the one the total uses. The year of prices adds the older closes and splits.
       const [result, latest] = await Promise.all([prices.facts(code), prices.quote(code)]);
-      let entry = result.ok ? { ...knownFrom(result.value, dates.get(code)), fetched } : undefined;
-      if (entry && latest.ok) entry.splits = [...entry.splits, ...(latest.value.splits ?? []).filter((s) => !entry!.splits.some((x) => x.date === s.date))];
+      let entry = result.ok ? { ...knownFrom(latest.ok ? together(result.value, latest.value) : result.value, dates.get(code)), fetched } : undefined;
       if (!result.ok && result.problem !== 'notFound') {
         entry = saved.prices[code];
         if (entry) old(entry.fetched);

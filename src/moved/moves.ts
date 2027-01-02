@@ -4,7 +4,7 @@ import type { Market } from '../book/market.ts';
 import { symbolOf } from '../book/portfolio.ts';
 import { oldShares } from '../book/splits.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
-import { valueOf } from '../book/value.ts';
+import { newer, valueOf } from '../book/value.ts';
 import type { Quote, StockFacts } from '../prices/types.ts';
 import { inZone } from '../prices/parse.ts';
 import type { DayMove, Known, Left, Moves, Row, Why } from './types.ts';
@@ -55,11 +55,14 @@ function effectOf(account: BookAccount, h: BookHolding, known: Known | undefined
   const previous = known.previousClose ? known.previousClose * ratio : null;
   // The total doesn't rely on that price either
   const counted = valueOf(account, h, market);
-  if (counted.unsettled && !counted.live) return 'jump';
-  if (account.source !== 'typed' && h.stated?.price && !counted.live && Math.abs(price / h.stated.price - 1) > (known.at.slice(0, 10) > h.stated.on.slice(0, 10) ? 0.15 : 0.5)) return 'mismatch';
-
-  // The total already has a later price of the same day
-  if (!counted.live && counted.price && h.stated && h.stated.price === counted.price && inZone(Date.parse(h.stated.on) / 1000, h.stated.on.length === 10 ? 'UTC' : known.timezone).date === day) price = counted.price;
+  if (!counted.live && h.stated) {
+    if (counted.unsettled) return 'jump';
+    // The total uses the broker's price: because it is later, or because the one found isn't for the same thing
+    const later = !newer({ at: known.at, listing: { timezone: known.timezone } as Quote['listing'] }, h.stated.on);
+    if (!later || Math.abs(price / h.stated.price - 1) > 0.5) return 'mismatch';
+    const on = h.stated.on.length === 10 ? h.stated.on : inZone(Date.parse(h.stated.on) / 1000, known.timezone).date;
+    if (on === day) price = h.stated.price;
+  }
 
   const since = known.previousDay ?? dayBefore(day);
   // As in `book/value.ts`, sums of parts such as 0.1 and 0.2 are matched with a tolerance
@@ -100,7 +103,7 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
   const facts = new Map([...known].map(([code, k]) => [code, { splits: k.splits, points: k.closes, previousClose: k.previousClose } as StockFacts]));
   // What `valueOf` reads, to tell which holdings the total has no value for
   const market: Market = {
-    quotes: new Map([...known].map(([code, k]) => [code, { price: k.price, at: k.at, previousClose: k.previousClose, listing: { currency: k.currency } } as Quote])),
+    quotes: new Map([...known].map(([code, k]) => [code, { price: k.price, at: k.at, previousClose: k.previousClose, listing: { currency: k.currency, timezone: k.timezone } } as Quote])),
     rates,
     facts,
     unreached: false,

@@ -242,3 +242,11 @@ test('the closes around an old broker price are kept', () => {
   assert.ok(!knownFrom(facts).closes!.some((p) => p.date === '2026-10-05'));
   assert.ok(knownFrom(facts, ['2026-10-05']).closes!.some((p) => p.date === '2026-10-05'));
 });
+
+test('a price the total rejects as something else is never counted, by the same limit', () => {
+  const closes = [{ date: '2027-01-07', close: 74 }];
+  const wrong = one([account([holding({ stated: { price: 100, on: '2027-01-08T09:00:00Z' } })])], prices({ price: 75, previousClose: 74, closes }));
+  assert.deepEqual([wrong.days.length, wrong.left[0].why], [0, 'mismatch']);
+  const edge = one([account([holding({ stated: { price: 100, on: '2027-01-07' } })], { asOf: '2027-01-07' })], prices({ price: 85.5, previousClose: 84, closes: [{ date: '2027-01-07', close: 84 }] }));
+  assert.deepEqual([edge.days.length, edge.left[0].why], [0, 'mismatch']);
+});

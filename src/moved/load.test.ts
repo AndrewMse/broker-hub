@@ -62,3 +62,9 @@ test('a split only the shorter answer lists is known too', async () => {
   const split = { date: '2027-01-08', ratio: 1.5 };
   assert.deepEqual((await load(source(undefined, [split]), noneSaved)).known.get('AAA')!.splits, [split]);
 });
+
+test('the price is the one the total uses', async () => {
+  const prices = { ...source(), quote: async () => ({ ok: true, value: { ...facts, price: 12, at: '2027-01-08T20:30:00Z' } }) } as unknown as Prices;
+  const k = (await load(prices, noneSaved)).known.get('AAA')!;
+  assert.deepEqual([k.price, k.at, k.previousDay], [12, '2027-01-08T20:30:00Z', '2027-01-07']);
+});
