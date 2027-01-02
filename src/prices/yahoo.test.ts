@@ -127,7 +127,8 @@ test('a payment a year before the latest one isn’t counted with it', () => {
   assert.equal(yearOf('2026-03-16', '2027-03-10'), 1);
   assert.equal(yearOf('2026-03-11', '2027-03-08'), 1);
   assert.equal(yearOf('2026-03-20'), 1);
-  assert.equal(yearOf('2026-04-10', '2027-03-10'), 2);
+  assert.equal(yearOf('2026-04-10', '2027-03-10'), 1);
+  assert.equal(yearOf('2026-05-20', '2027-03-10'), 2);
   // The day can move by more than a week
   assert.equal(yearOf('2026-03-20', '2027-03-08'), 1);
   assert.equal(yearOf('2026-03-15', '2026-08-15', '2027-03-04'), 2);
@@ -155,6 +156,10 @@ test('a one-off doesn’t replace a payment of a year before, and a leap year lo
   near(yearOf('2027-03-10', ['2026-03-10', 0.5], ['2026-06-10', 0.5], ['2026-09-10', 1], ['2026-12-10', 1], ['2027-03-09', 1]), 3.5);
   const monthly = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02'].map((m): [string, number] => [`${m}-15`, 0.1]);
   near(yearOf('2027-03-15', ['2026-03-15', 0.3], ['2026-06-15', 0.3], ...monthly, ['2027-03-10', 0.1]), 1.2);
+  // Weeks earlier than last year's
+  near(yearOf('2027-04-28', ['2026-05-25', 2], ['2027-04-28', 2.1]), 2.1);
+  near(yearOf('2027-02-20', ['2026-03-17', 1], ['2026-09-17', 1], ['2027-02-20', 1]), 2);
+  near(yearOf('2027-02-18', ['2026-03-15', 1], ['2026-06-15', 1], ['2026-09-15', 1], ['2026-12-15', 1], ['2027-02-18', 1]), 4);
   // A regular payment and a one-off on the same day
   near(yearOf('2027-03-10', ['2026-03-15', 1], ['2026-03-15', 5], ['2027-03-10', 1], ['2027-03-10', 5]), 6);
   near(yearOf('2027-03-10', ['2026-03-15', 1.5], ['2026-03-15', 1], ['2027-03-10', 1]), 2.5);

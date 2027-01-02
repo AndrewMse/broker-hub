@@ -224,10 +224,10 @@ function usualGap(dates: string[]) {
 function oneYear(payments: Chart['dividends'], today: string) {
   const inYear = payments.filter((d) => d.amount > 0 && toDay(d.date) >= toDay(today) - 366);
   const dates = [...new Set(inYear.map((d) => d.date))];
-  const moves = dates.length < 2 ? 0 : Math.min(20, usualGap(dates) / 2);
+  const moves = dates.length < 2 ? 0 : Math.min(45, usualGap(dates) / 2);
   const pairs = inYear
     .flatMap((old) => inYear.filter((d) => toDay(d.date) - toDay(old.date) >= 365 - moves).map((later) => ({ old, later, apart: Math.abs(Math.log(later.amount / old.amount)) })))
-    .filter((p) => p.apart < Math.log(4))
+    .filter((p) => p.apart < Math.log(4.01))
     .sort((x, y) => x.apart - y.apart);
   const done = new Set<object>();
   const replaced = new Set<object>();
