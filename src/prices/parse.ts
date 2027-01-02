@@ -217,16 +217,26 @@ function usualGap(dates: string[]) {
 }
 
 /**
- * The payments of one year. One about a year before another of a similar size is the same one of the
- * year before: the day can move by weeks, but never so far that it could be the next one. A one-off of
- * another size replaces nothing.
+ * The payments of one year. One about a year after another takes its place, one for one and the nearest
+ * in size first: its day can have moved by weeks, but never so far that it could be the next one, and
+ * its amount can have been cut or raised. One of a quite different size is a one-off and replaces nothing.
  */
 function oneYear(payments: Chart['dividends'], today: string) {
-  const inYear = payments.filter((d) => toDay(d.date) >= toDay(today) - 365);
-  const moves = inYear.length < 2 ? 0 : Math.min(20, usualGap(inYear.map((d) => d.date)) / 2);
-  const again = (d: { date: string; amount: number }) =>
-    inYear.some((later) => toDay(later.date) - toDay(d.date) >= 365 - moves && later.amount > d.amount / 2 && later.amount < d.amount * 2);
-  return inYear.filter((d) => !again(d));
+  const inYear = payments.filter((d) => d.amount > 0 && toDay(d.date) >= toDay(today) - 366);
+  const dates = [...new Set(inYear.map((d) => d.date))];
+  const moves = dates.length < 2 ? 0 : Math.min(20, usualGap(dates) / 2);
+  const pairs = inYear
+    .flatMap((old) => inYear.filter((d) => toDay(d.date) - toDay(old.date) >= 365 - moves).map((later) => ({ old, later, apart: Math.abs(Math.log(later.amount / old.amount)) })))
+    .filter((p) => p.apart < Math.log(4))
+    .sort((x, y) => x.apart - y.apart);
+  const done = new Set<object>();
+  const replaced = new Set<object>();
+  for (const { old, later } of pairs) {
+    if (done.has(later) || replaced.has(old)) continue;
+    done.add(later);
+    replaced.add(old);
+  }
+  return inYear.filter((d) => !replaced.has(d));
 }
 
 function nextDividend(dates: string[], today: string): string | null {

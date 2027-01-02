@@ -65,7 +65,7 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
         warn
         lines={[
           r.toCheck && 'Not complete: some payments need a check, as the reports of them don’t fit together. See Tax.',
-          ...r.unconverted.map((u) => `Not in these figures, no exchange rate: ${Math.abs(u.gross) < 0.005 ? `tax handed back in ${u.currency}` : `${money(u.gross, u.currency)} before tax`}.`),
+          ...r.unconverted.map((u) => `Not in these figures, no exchange rate: ${Math.abs(u.gross) < 0.005 ? `a tax correction in ${u.currency}` : `${money(u.gross, u.currency)} before tax`}.`),
         ]}
       />
       <Notes
