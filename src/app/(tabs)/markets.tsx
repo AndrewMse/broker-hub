@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NotAvailableError } from '@/api/errors';
 import { useBrokerAccounts, useMarkets } from '@/api/queries';
 import type { AssetClass, Broker, BrokerId, MarketRow } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
@@ -59,7 +60,8 @@ export default function Markets() {
       ListHeaderComponent={
         <View style={{ gap: space.l, marginBottom: space.xs }}>
           <ScreenHeader title="Markets" />
-          <View
+          {!(markets.error instanceof NotAvailableError) && (
+            <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -82,9 +84,10 @@ export default function Markets() {
               accessibilityLabel="Search all markets"
               style={{ flex: 1, height: 44, fontFamily: font.regular, fontSize: 16, color: color.ink }}
             />
-          </View>
+            </View>
+          )}
 
-          {!query && (
+          {!query && !(markets.error instanceof NotAvailableError) && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.gutter }} contentContainerStyle={{ paddingHorizontal: space.gutter, gap: 8 }}>
               {classes.map((c) => {
                 const active = c.id === assetClass;
@@ -112,9 +115,9 @@ export default function Markets() {
             </ScrollView>
           )}
 
-          {brokers.length > 0 && <Segmented options={brokerOptions} value={brokerFilter} onChange={setBrokerFilter} labels={brokerLabels} />}
+          {brokers.length > 0 && !(markets.error instanceof NotAvailableError) && <Segmented options={brokerOptions} value={brokerFilter} onChange={setBrokerFilter} labels={brokerLabels} />}
           {(markets.isPending || accounts.isPending) && <Loading />}
-          {markets.isError && <LoadError what="markets" onRetry={() => markets.refetch()} />}
+          {markets.isError && <LoadError what="markets" error={markets.error} onRetry={() => markets.refetch()} />}
         </View>
       }
       ListEmptyComponent={

@@ -177,7 +177,7 @@ export function BarFieldChart({ series, range, height = 230, formatDelta }: Prop
 
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
         {labels.map((l, i) => (
-          <Text key={i} variant="small" tone="inkMuted">
+          <Text key={i} maxFontSizeMultiplier={1.3} variant="small" tone="inkMuted">
             {l}
           </Text>
         ))}
@@ -187,6 +187,7 @@ export function BarFieldChart({ series, range, height = 230, formatDelta }: Prop
 }
 
 function axisLabels(t: number[], range: Range): string[] {
+  if (!t.length) return [];
   const picks = [0, 0.33, 0.66, 1].map((f) => t[Math.round(f * (t.length - 1))]);
   const fmt: Intl.DateTimeFormatOptions =
     range === '1D'

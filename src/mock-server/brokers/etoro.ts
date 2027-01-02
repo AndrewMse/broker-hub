@@ -133,6 +133,7 @@ const broker: Broker = {
   country: 'Cyprus',
   forms: ['share', 'etf', 'crypto', 'cfd'],
   features: ['fractional', 'shorting', 'copyTrading'],
+  taxedHere: false,
 };
 
 const latency = () => new Promise((r) => setTimeout(r, 120 + Math.random() * 180));

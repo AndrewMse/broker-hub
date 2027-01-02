@@ -1,5 +1,6 @@
 import { View } from 'react-native';
 import type { CalendarEvent, Currency } from '@/api/types';
+import { brokerInfo } from '@/brokers/info';
 import { days, money, number, price } from '@/lib/format';
 import { color } from '@/theme/tokens';
 import { SeverityDot } from './Flag';
@@ -12,7 +13,10 @@ export function EventRow({ event: e, first, currency }: { event: CalendarEvent; 
   const what =
     e.kind === 'earnings'
       ? `Earnings${e.timing ? ` · ${e.timing.toLowerCase()}` : ''}`
-      : `Ex-dividend${e.amount ? ` · ${price(e.amount, e.instrument.currency)} a share` : ''}`;
+      : e.kind === 'expiry' && e.option
+        ? `${e.option.quantity < 0 ? 'Sold' : 'Bought'} ${number(Math.abs(e.option.quantity))} ${e.option.right} · ${e.instrument.currency ? price(e.option.strike, e.instrument.currency) : 'Unknown'} strike · ${brokerInfo[e.option.broker].name}`
+        : e.estimated ? 'Estimated dividend date'
+        : `Ex-dividend${e.amount && e.instrument.currency ? ` · ${price(e.amount, e.instrument.currency)} a share` : ''}`;
   return (
     <View style={{ flexDirection: 'row', gap: 14, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: color.line }}>
       <View style={{ width: 40, alignItems: 'center' }}>
@@ -25,11 +29,11 @@ export function EventRow({ event: e, first, currency }: { event: CalendarEvent; 
       </View>
       <View style={{ flex: 1, gap: 3 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-          <Text variant="secondary" weight="medium" numberOfLines={1} style={{ flex: 1 }}>
+          <Text variant="secondary" weight="medium" numberOfLines={e.option || e.estimated ? undefined : 1} style={{ flex: 1 }}>
             {e.instrument.name}
           </Text>
           <Text variant="small" weight="regular" tone="inkMuted">
-            in {days(e.daysAway)}
+            {e.kind === 'expiry' || e.estimated ? (e.daysAway === 0 ? 'Today' : `in ${days(e.daysAway)}`) : `in ${days(e.daysAway)}`}
           </Text>
         </View>
         <Text variant="small" weight="regular" tone="inkMuted">

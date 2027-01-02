@@ -345,6 +345,7 @@ const broker: Broker = {
   country: 'Ireland',
   forms: ['share', 'etf', 'option', 'future', 'spot', 'crypto', 'bond'],
   features: ['fractional', 'shorting', 'margin'],
+  taxedHere: false,
 };
 
 const latency = () => new Promise((r) => setTimeout(r, 180 + Math.random() * 240));

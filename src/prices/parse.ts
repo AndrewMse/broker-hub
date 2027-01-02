@@ -1,0 +1,253 @@
+import type { Listing, Quote, Result, StockFacts } from './types.ts';
+
+/** Reading Yahoo's answers. Pure: no network, no clock. */
+
+const dayMs = 86_400_000;
+
+/** Prices quoted in hundredths of the currency. Left alone, pence would be shown as pounds. */
+const minorUnits: Record<string, string> = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ILA: 'ILS' };
+
+export const majorCurrency = (code: string) => minorUnits[code] ?? code.toUpperCase();
+/** How many of `code` make one of its major currency: 100 for pence. */
+export const unitsPerMajor = (code: string) => (code in minorUnits ? 100 : 1);
+
+/** Making one takes far longer than using it */
+const formats = new Map<string, Intl.DateTimeFormat>();
+function formatOf(timezone: string) {
+  const known = formats.get(timezone);
+  if (known) return known;
+  const made = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  formats.set(timezone, made);
+  return made;
+}
+
+/** Date and seconds since midnight in the exchange's own timezone. */
+export function inZone(seconds: number, timezone: string) {
+  const text = formatOf(timezone).format(new Date(seconds * 1000));
+  const [month, day, year, hour, minute, second] = text.match(/\d+/g)!;
+  return { date: `${year}-${month}-${day}`, time: (Number(hour) % 24) * 3600 + Number(minute) * 60 + Number(second) };
+}
+
+export interface Bar {
+  date: string;
+  /** Null when Yahoo left the day's close empty */
+  close: number | null;
+}
+
+export interface Chart {
+  /** Pence and cents are already converted; `currency` is empty for some exchange rates */
+  currency: string;
+  code: string;
+  name: string;
+  exchange: string;
+  timezone: string;
+  type: Listing['type'];
+  price: number | null;
+  /** Seconds since 1970 */
+  priceTime: number | null;
+  low52w: number | null;
+  high52w: number | null;
+  /** The current or latest session */
+  session: { start: number; end: number } | null;
+  bars: Bar[];
+  dividends: { date: string; amount: number }[];
+  splits: { date: string; ratio: number }[];
+}
+
+const types: Record<string, Listing['type']> = { EQUITY: 'stock', ETF: 'etf', CRYPTOCURRENCY: 'crypto', INDEX: 'index' };
+const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+
+export function readChart(body: any): Result<Chart> {
+  if (body?.chart?.error?.code === 'Not Found') return { ok: false, problem: 'notFound' };
+  const result = body?.chart?.result?.[0];
+  const meta = result?.meta;
+  const timezone = meta?.exchangeTimezoneName;
+  if (!meta || typeof timezone !== 'string' || typeof meta.symbol !== 'string') return { ok: false, problem: 'unreadable' };
+  try {
+    const raw = String(meta.currency ?? '');
+    const units = unitsPerMajor(raw);
+    const money = (x: unknown) => {
+      const n = num(x);
+      return n === null ? null : n / units;
+    };
+    const times: number[] = result.timestamp ?? [];
+    const closes: unknown[] = result.indicators?.quote?.[0]?.close ?? [];
+    const byDate = new Map<string, number | null>();
+    times.forEach((t, i) => {
+      const date = inZone(t, timezone).date;
+      // The same day can appear twice; an empty one never hides a close
+      byDate.set(date, money(closes[i]) ?? byDate.get(date) ?? null);
+    });
+    const events = (key: string) => Object.values<any>(result.events?.[key] ?? {}).sort((a, b) => a.date - b.date);
+    const session = meta.currentTradingPeriod?.regular;
+    return {
+      ok: true,
+      value: {
+        currency: raw ? majorCurrency(raw) : '',
+        code: meta.symbol,
+        name: meta.longName ?? meta.shortName ?? meta.symbol,
+        exchange: meta.fullExchangeName ?? meta.exchangeName ?? '',
+        timezone,
+        type: types[meta.instrumentType] ?? 'other',
+        price: money(meta.regularMarketPrice),
+        priceTime: num(meta.regularMarketTime),
+        low52w: money(meta.fiftyTwoWeekLow),
+        high52w: money(meta.fiftyTwoWeekHigh),
+        session: num(session?.start) !== null && num(session?.end) !== null ? { start: session.start, end: session.end } : null,
+        bars: [...byDate].map(([date, close]) => ({ date, close })).sort((a, b) => (a.date < b.date ? -1 : 1)),
+        dividends: events('dividends').map((d) => ({ date: inZone(d.date, timezone).date, amount: money(d.amount) ?? 0 })),
+        splits: events('splits')
+          .filter((s) => s.numerator > 0 && s.denominator > 0)
+          .map((s) => ({ date: inZone(s.date, timezone).date, ratio: s.numerator / s.denominator })),
+      },
+    };
+  } catch {
+    return { ok: false, problem: 'unreadable' };
+  }
+}
+
+const listing = (c: Chart): Listing => ({
+  code: c.code,
+  name: c.name,
+  exchange: c.exchange,
+  timezone: c.timezone,
+  currency: c.currency || null,
+  type: c.type,
+});
+
+/** The close of the session before the one the price belongs to, found by date. Never an older day. */
+function previousClose(c: Chart): number | null {
+  if (c.priceTime === null) return null;
+  const today = inZone(c.priceTime, c.timezone).date;
+  return c.bars.filter((b) => b.date < today).at(-1)?.close ?? null;
+}
+
+const closesOf = (c: Chart) => c.bars.flatMap((b) => (b.close !== null && b.close > 0 ? [{ date: b.date, close: b.close }] : []));
+
+export function quoteOf(c: Chart): Result<Quote> {
+  if (c.price === null || c.priceTime === null || !c.currency) return { ok: false, problem: 'unreadable' };
+  return {
+    ok: true,
+    value: { price: c.price, at: new Date(c.priceTime * 1000).toISOString(), previousClose: previousClose(c), listing: listing(c), splits: c.splits, closes: closesOf(c) },
+  };
+}
+
+/**
+ * The close of `date`, or of the last day before it when a later session proves the market was shut.
+ * A day that hasn't finished, or whose close Yahoo hasn't filled in, is "not yet".
+ */
+export function closeFrom(c: Chart, date: string, now: number): Result<{ date: string; close: number }> {
+  const notYet = { ok: false, problem: 'notYet' } as const;
+  const today = inZone(now / 1000, c.timezone).date;
+  if (date > today) return notYet;
+  const priceAt = c.priceTime === null ? null : inZone(c.priceTime, c.timezone);
+  const end = c.session ? inZone(c.session.end, c.timezone) : null;
+  const bar = c.bars.find((b) => b.date === date);
+
+  if (bar) {
+    // While the session is on, the day's "close" is only the price so far
+    const running = date === today && !(end && end.date === date && now / 1000 >= c.session!.end);
+    if (bar.close !== null && !running) return { ok: true, value: { date, close: bar.close } };
+    // An empty close: the last price counts only when it is from that day, at or after the end
+    if (c.price !== null && priceAt?.date === date && end && priceAt.time >= end.time) {
+      return { ok: true, value: { date, close: c.price } };
+    }
+    return notYet;
+  }
+
+  const laterSession = c.bars.some((b) => b.date > date && b.close !== null) || (priceAt !== null && priceAt.date > date);
+  const before = c.bars.filter((b) => b.date < date).at(-1);
+  if (!laterSession || !before || before.close === null) return notYet;
+  return { ok: true, value: { date: before.date, close: before.close } };
+}
+
+/* ---------- Facts ---------- */
+
+const mean = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length;
+
+function volatility(closes: number[]): number | null {
+  const moves = closes.slice(1).map((c, i) => Math.log(c / closes[i]));
+  if (moves.length < 10) return null;
+  const average = mean(moves);
+  const variance = moves.reduce((s, m) => s + (m - average) ** 2, 0) / (moves.length - 1);
+  return Math.sqrt(variance * 252);
+}
+
+function biggestDay(points: StockFacts['points']): StockFacts['biggestDay'] {
+  let best: StockFacts['biggestDay'] = null;
+  for (let i = 1; i < points.length; i++) {
+    const move = points[i].close / points[i - 1].close - 1;
+    if (!best || Math.abs(move) > Math.abs(best.move)) best = { date: points[i].date, move };
+  }
+  return best;
+}
+
+const toDay = (date: string) => Date.parse(`${date}T00:00:00Z`) / dayMs;
+const fromDay = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
+
+function nextDividend(dates: string[], today: string): string | null {
+  if (dates.length < 2) return null;
+  const days = dates.map(toDay);
+  const gaps = days.slice(1).map((d, i) => d - days[i]).sort((a, b) => a - b);
+  const gap = gaps[Math.floor(gaps.length / 2)];
+  let guess = days[days.length - 1];
+  if (gap < 20 || toDay(today) - guess > 2 * gap) return null;
+  while (guess < toDay(today)) guess += gap;
+  return fromDay(guess);
+}
+
+export function factsOf(c: Chart, now: number): Result<StockFacts> {
+  const quote = quoteOf(c);
+  if (!quote.ok) return quote;
+  const points = closesOf(c);
+  const { closes: _month, ...latest } = quote.value;
+  const closes = points.map((p) => p.close);
+  const today = inZone(now / 1000, c.timezone).date;
+  const yearAgo = fromDay(toDay(today) - 365);
+  const paid = c.dividends.filter((d) => d.date > yearAgo);
+  const average = (n: number) => (closes.length >= n ? mean(closes.slice(-n)) : null);
+  return {
+    ok: true,
+    value: {
+      ...latest,
+      low52w: c.low52w,
+      high52w: c.high52w,
+      average50d: average(50),
+      average200d: average(200),
+      volatility30d: volatility(closes.slice(-31)),
+      volatility1y: volatility(closes),
+      biggestDay: biggestDay(points.slice(-31)),
+      dividendLast: c.dividends.at(-1) ?? null,
+      dividendYear: paid.length ? paid.reduce((s, d) => s + d.amount, 0) : null,
+      dividendNextGuess: nextDividend(c.dividends.map((d) => d.date), today),
+      splits: c.splits,
+      points,
+    },
+  };
+}
+
+export function readSearch(body: any): Result<Listing[]> {
+  if (!Array.isArray(body?.quotes)) return { ok: false, problem: 'unreadable' };
+  return {
+    ok: true,
+    value: body.quotes
+      .filter((q: any) => typeof q?.symbol === 'string')
+      .map((q: any): Listing => ({
+        code: q.symbol,
+        name: q.longname ?? q.shortname ?? q.symbol,
+        exchange: q.exchDisp ?? q.exchange ?? '',
+        timezone: null,
+        currency: null,
+        type: types[q.quoteType] ?? 'other',
+      })),
+  };
+}

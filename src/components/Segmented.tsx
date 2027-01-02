@@ -38,7 +38,7 @@ export function Segmented<T extends string>({ options, value, onChange, labels, 
               borderColor: active ? color.line : 'transparent',
             }}
           >
-            <Text variant="secondary" weight={active ? 'semibold' : 'regular'} tone={active ? 'ink' : 'inkMuted'}>
+            <Text maxFontSizeMultiplier={1.5} variant="secondary" weight={active ? 'semibold' : 'regular'} tone={active ? 'ink' : 'inkMuted'}>
               {labels?.[o] ?? o}
             </Text>
           </Pressable>

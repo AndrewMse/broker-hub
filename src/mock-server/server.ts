@@ -3,7 +3,7 @@ import type {
   BrokerAccount,
   BrokerId,
   Currency,
-  Holding,
+  PricedHolding,
   InstrumentDetail,
   MarketRow,
   OptionInfo,
@@ -28,6 +28,9 @@ import { asOf, convert, daysBetween, instrumentById, instruments, riskFree, stoc
  */
 export const adapters: BrokerAdapter[] = [etoroAdapter, ibkrAdapter];
 const adapterFor = (id: BrokerId) => adapters.find((a) => a.broker.id === id)!;
+
+/** The sample data is dated, current and complete. */
+export const sampleData = { asOf, source: 'sample' as const, leftOut: 0 };
 
 /** Index exposure through an ETF, offered by any broker that lists the ETF. */
 const etfProxies: Record<string, string> = { SPX: 'SPY', NDX: 'QQQ' };
@@ -91,7 +94,9 @@ function optionInfo(p: NormalizedPosition, base: Currency): OptionInfo {
   };
 }
 
-export function toHolding(p: NormalizedPosition, base: Currency): Holding {
+type SampleHolding = PricedHolding & { option?: OptionInfo };
+
+export function toHolding(p: NormalizedPosition, base: Currency): SampleHolding {
   const inst = instrumentById.get(p.instrumentId)!;
   const units = p.quantity * p.multiplier;
   if (p.option) {
@@ -125,7 +130,7 @@ export async function getPortfolio(base: Currency): Promise<Portfolio> {
   const all = await loadAll();
   const holdings = all.flatMap(({ positions }) => positions.map((p) => ({ p, h: toHolding(p, base) })));
 
-  const groupsById = new Map<string, PositionGroup>();
+  const groupsById = new Map<string, Omit<PositionGroup, 'holdings' | 'valueBase'> & { valueBase: number; holdings: PricedHolding[] }>();
   for (const { p, h } of holdings) {
     const g = groupsById.get(p.instrumentId) ?? {
       instrument: instrumentById.get(p.instrumentId)!,
@@ -158,10 +163,10 @@ export async function getPortfolio(base: Currency): Promise<Portfolio> {
     const valueBase =
       holdings.filter(({ h }) => h.brokerId === adapter.broker.id).reduce((s, { h }) => s + h.valueBase, 0) +
       cash.find((c) => c.brokerId === adapter.broker.id)!.valueBase;
-    return { broker: adapter.broker, valueBase, share: valueBase / totalBase };
+    return { broker: adapter.broker, valueBase, share: valueBase / totalBase, ...sampleData };
   });
 
-  return { currency: base, totalBase, cashBase, groups, cash, byBroker };
+  return { currency: base, totalBase, cashBase, groups, cash, byBroker, leftOut: 0, cashLeftOut: 0 };
 }
 
 export async function getMarkets(): Promise<MarketRow[]> {
@@ -207,6 +212,7 @@ export async function getBrokerAccounts(base: Currency): Promise<BrokerAccount[]
       holdingsCount: positions.length,
       instrumentsOffered: mine.size,
       onlyHere: [...mine].filter((i) => others.every((o) => !o.has(i))).length,
+      ...sampleData,
     };
   });
 }
@@ -217,7 +223,7 @@ const portfolioChange: Record<Range, number> = { '1D': 0.0042, '1W': 0.0131, '1M
 export async function getHistory(key: string, range: Range, base: Currency): Promise<Series> {
   if (key === 'portfolio') {
     const p = await getPortfolio(base);
-    return makeSeries('portfolio', range, p.totalBase, 'portfolio', portfolioChange[range]);
+    return makeSeries('portfolio', range, p.totalBase!, 'portfolio', portfolioChange[range]);
   }
   const inst = instrumentById.get(key)!;
   await new Promise((r) => setTimeout(r, 150));
@@ -241,7 +247,7 @@ export async function previewTrade(req: TradePreviewRequest): Promise<TradePrevi
     const pricing = adapter.pricing(quoted);
     const unitPriceUsd = inst.price * usdPer[inst.currency] * pricing.multiplier;
     const held = detail.holdings.filter((h) => h.brokerId === availability.brokerId && h.form === availability.form && h.via === availability.via);
-    const heldValue = held.reduce((s, h) => s + h.valueBase, 0);
+    const heldValue = held.reduce((s, h) => s + (h.valueBase ?? 0), 0);
 
     const base = {
       availability,

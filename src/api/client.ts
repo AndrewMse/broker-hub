@@ -1,45 +1,33 @@
+import { book, setChangeListener, standInAnswers } from '@/book/current';
+import { realAnswers } from '@/book/answers';
 import { getDividendProjection } from '@/mock-server/dividends';
 import { getExposure } from '@/mock-server/exposure';
 import { getCalendar, getOptionsBook, getPremiumIncome } from '@/mock-server/options';
 import * as server from '@/mock-server/server';
 import { getTaxYear } from '@/mock-server/tax';
 import { getWheels } from '@/mock-server/wheel';
-import type {
-  BrokerAccount,
-  CalendarEvent,
-  CountryRule,
-  Currency,
-  DividendProjection,
-  Exposure,
-  InstrumentDetail,
-  MarketRow,
-  OptionsBook,
-  Portfolio,
-  PremiumIncome,
-  TaxYear,
-  WheelCycle,
-  Range,
-  Series,
-  TradePreview,
-  TradePreviewRequest,
-} from './types';
+import type { Api } from './contract';
+import { createDataSwitch, routeApi } from './switch';
 
-/**
- * The only thing screens talk to. Backed by the in-app mock server for now;
- * replace each method with a `fetch` to the real aggregation API later.
- */
-export const api = {
-  portfolio: (currency: Currency): Promise<Portfolio> => server.getPortfolio(currency),
-  markets: (): Promise<MarketRow[]> => server.getMarkets(),
-  instrument: (id: string, currency: Currency): Promise<InstrumentDetail> => server.getInstrument(id, currency),
-  brokers: (currency: Currency): Promise<BrokerAccount[]> => server.getBrokerAccounts(currency),
-  history: (key: string, range: Range, currency: Currency): Promise<Series> => server.getHistory(key, range, currency),
-  previewTrade: (req: TradePreviewRequest): Promise<TradePreview> => server.previewTrade(req),
-  exposure: (currency: Currency): Promise<Exposure> => getExposure(currency),
-  options: (currency: Currency): Promise<OptionsBook> => getOptionsBook(currency),
-  premiumIncome: (currency: Currency): Promise<PremiumIncome> => getPremiumIncome(currency),
-  calendar: (currency: Currency): Promise<CalendarEvent[]> => getCalendar(currency),
-  wheels: (currency: Currency): Promise<WheelCycle[]> => getWheels(currency),
-  dividendProjection: (currency: Currency): Promise<DividendProjection> => getDividendProjection(currency),
-  taxYear: (currency: Currency, year: number, rule: CountryRule): Promise<TaxYear> => getTaxYear(currency, year, rule),
+const sample: Api = {
+  portfolio: server.getPortfolio,
+  markets: server.getMarkets,
+  instrument: server.getInstrument,
+  brokers: server.getBrokerAccounts,
+  history: server.getHistory,
+  previewTrade: server.previewTrade,
+  exposure: getExposure,
+  options: getOptionsBook,
+  premiumIncome: getPremiumIncome,
+  calendar: getCalendar,
+  wheels: getWheels,
+  dividendProjection: getDividendProjection,
+  taxYear: getTaxYear,
 };
+
+/** Sample or real: decided here and nowhere else, by whether any account is saved. */
+export const dataSwitch = createDataSwitch(async () => (await book.accounts()).length > 0);
+setChangeListener(() => dataSwitch.changed());
+
+/** The only thing screens ask for figures. */
+export const api: Api = routeApi(dataSwitch, sample, () => ({ ...standInAnswers(), ...realAnswers(book) }));

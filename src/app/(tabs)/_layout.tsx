@@ -2,6 +2,7 @@ import { Tabs } from 'expo-router';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDataMode } from '@/api/mode';
 import { useCalendar, useOptionsBook } from '@/api/queries';
 import { Icon } from '@/components/Icon';
 import { syncAlerts } from '@/lib/alerts';
@@ -10,11 +11,12 @@ import { color, font } from '@/theme/tokens';
 
 function useAlertSync() {
   const { alerts } = useSettings();
+  const mode = useDataMode();
   const book = useOptionsBook();
   const calendar = useCalendar();
   useEffect(() => {
-    if (book.data && calendar.data) syncAlerts(book.data, calendar.data, alerts).catch(() => {});
-  }, [book.data, calendar.data, alerts]);
+    syncAlerts(mode, book.data, calendar.data, alerts).catch(() => {});
+  }, [mode, book.data, calendar.data, alerts]);
 }
 
 export default function TabsLayout() {
