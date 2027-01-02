@@ -6,17 +6,18 @@ export interface Market {
   quotes: Map<string, Quote>;
   /** What one unit of a currency is worth in the currency asked for */
   rates: Map<string, number>;
-  /** Only for what needs them: typed-in stocks (splits) and stocks under options */
+  /** For every stock held or under an option: a split can hide behind an ordinary looking price */
   facts: Map<string, StockFacts>;
   /** Something failed that may work next time */
   unreached: boolean;
 }
 
 export async function loadMarket(accounts: BookAccount[], base: string, prices: Prices, alsoCurrencies: string[] = []): Promise<Market> {
-  const holdings = accounts.flatMap((a) => a.holdings.map((h) => ({ h, typed: a.source === 'typed' })));
-  const quoted = new Set(holdings.flatMap(({ h }) => (h.code && !h.option ? [h.code] : [])));
-  const detailed = new Set(holdings.flatMap(({ h, typed }) => (h.code && (typed || h.option) ? [h.code] : [])));
-  const currencies = new Set([...holdings.map(({ h }) => h.currency), ...accounts.flatMap((a) => a.cash.map((c) => c.currency)), ...alsoCurrencies]);
+  const holdings = accounts.flatMap((a) => a.holdings);
+  const quoted = new Set(holdings.flatMap((h) => (h.code && !h.option ? [h.code] : [])));
+  const detailed = new Set(holdings.flatMap((h) => (h.code ? [h.code] : [])));
+  // An amount of 0 needs no rate
+  const currencies = new Set([...holdings.map((h) => h.currency), ...accounts.flatMap((a) => a.cash.flatMap((c) => (c.amount ? [c.currency] : []))), ...alsoCurrencies]);
 
   const market: Market = { quotes: new Map(), rates: new Map([[base, 1]]), facts: new Map(), unreached: false };
   const keep = <T>(map: Map<string, T>, key: string) => (result: { ok: true; value: T } | { ok: false; problem: string }) => {

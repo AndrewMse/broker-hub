@@ -3,7 +3,7 @@
  * write, so what is saved can always be restored. Pure.
  */
 import { fee } from './book.ts';
-import { isDay, isSymbol, keyOf, validInstrument } from './instruments.ts';
+import { isDay, isSymbol, keyOf, today, validInstrument } from './instruments.ts';
 import { rebuild } from './replay.ts';
 import { startingCashRange } from './state.ts';
 import type { Fill, PracticeState } from './types.ts';
@@ -174,12 +174,15 @@ function rollsMatch(s: PracticeState) {
   });
 }
 
-/** A price the engine could have closed at: no put above its strike, no share wildly off what was paid. */
+/** A price the engine could have closed at: no put above its strike, no share wildly above what was paid. */
 function plausible(f: Fill, average: number | undefined) {
   const i = f.instrument;
   if (f.price > 1e7) return false;
   if (i.kind === 'option') return i.right === 'call' || f.price <= i.strike;
-  return f.price > 0 && (average === undefined || (f.price <= average * 10_000 && f.price >= average / 10_000));
+  // Any low price: shares can collapse to nearly nothing, and a worthless one is closed at 0. Only an
+  // absurdly high one is refused.
+  if (f.price === 0) return f.source === 'stopped';
+  return average === undefined || f.price <= Math.max(average * 10_000, 1_000);
 }
 
 /**
@@ -201,6 +204,40 @@ function closesHold(s: PracticeState, rebuilt: ReturnType<typeof rebuild>) {
   });
 }
 
+/** New York's day at a moment. Days change on the hour, and every save asks about the whole history, so each hour is worked out once. */
+const days = new Map<string, string>();
+function dayOf(at: string) {
+  const hour = at.slice(0, 13);
+  const known = days.get(hour);
+  if (known) return known;
+  if (days.size > 5000) days.clear();
+  const found = today(new Date(at));
+  days.set(hour, found);
+  return found;
+}
+
+/**
+ * No date later than the engine could have written it: a fill or a split not after the day it was
+ * booked, and a stock's terms not after its last check or the newest moment saved.
+ */
+function datesHold(s: PracticeState) {
+  const last = [s.orders, s.fills, s.splits, s.rolls, s.notices].flatMap((list) => list.map((x) => x.at)).reduce((a, b) => (a > b ? a : b), '');
+  const newest = last && dayOf(last);
+  return (
+    s.fills.every((f) => f.effectiveOn <= dayOf(f.at)) &&
+    s.splits.every((x) => x.date <= dayOf(x.at)) &&
+    s.stocks.every((t) => t.splitsThrough <= t.checkedOn && t.splitsThrough <= newest && (!t.frozen || t.frozen.date <= t.checkedOn))
+  );
+}
+
+/** Every number handed out is below `nextSeq`, a notice's `n4` included. */
+function numbersHold(s: PracticeState) {
+  return (
+    [...s.fills, ...s.splits].every((x) => x.seq < s.nextSeq) &&
+    s.notices.every((n) => /^n[1-9]\d*$/.test(n.id) && Number(n.id.slice(1)) < s.nextSeq)
+  );
+}
+
 export function checkState(value: unknown): value is PracticeState {
   if (!state(value)) return false;
   const s = value as PracticeState;
@@ -208,7 +245,8 @@ export function checkState(value: unknown): value is PracticeState {
   if (
     !unique(s.orders, (o) => o.id) ||
     !unique(seqs, (x) => x) ||
-    seqs.some((x) => x >= s.nextSeq) ||
+    !numbersHold(s) ||
+    !datesHold(s) ||
     !unique(s.positions, (p) => keyOf(p.instrument)) ||
     !unique(s.stocks, (x) => x.symbol) ||
     !unique(s.rolls, (r) => r.id) ||

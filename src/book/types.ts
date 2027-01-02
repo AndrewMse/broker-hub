@@ -88,6 +88,21 @@ export interface BookDividend {
   currency: string;
   country: string | null;
   name?: string;
+  /** What the figures add up. Missing on dividends saved before this was kept. */
+  rows?: PaymentRow[];
+  /** What is saved doesn't tell whether a correction is counted already */
+  unsure?: true;
+}
+
+/** One line of a report about a dividend: the payment, its tax, or a correction of either */
+export interface PaymentRow {
+  gross: number;
+  withheld: number;
+  /** The dates of the report that listed it */
+  from: string;
+  to: string;
+  /** The day it was booked, when the report says */
+  on?: string;
 }
 
 /** The total of one day the app was opened, for the chart. */

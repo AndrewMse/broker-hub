@@ -1,5 +1,6 @@
 /** What the practice page says, worked out from `practice.view()`. Pure. */
 import type { Instrument, OrderInput, PracticeOrder, PracticeView, PositionView, RollView, Side } from '../../practice/index.ts';
+import { perShareText } from '../../practice/instruments.ts';
 
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
 
@@ -136,16 +137,16 @@ export function settleText(p: Pick<PositionView, 'name' | 'qty' | 'instrument' |
   const many = plural(shares, `${i.symbol} share`);
   const then = h.assigned
     ? i.right === 'put'
-      ? `You buy ${many} at ${moneyText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
-      : `You sell ${many} at ${moneyText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
+      ? `You buy ${many} at ${perShareText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
+      : `You sell ${many} at ${perShareText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
     : h.price > 0
-      ? `You ${p.qty > 0 ? 'are paid' : 'pay'} ${moneyText(h.price * shares)}, ${moneyText(h.price)} a share.`
+      ? `You ${p.qty > 0 ? 'are paid' : 'pay'} ${moneyText(h.price * shares)}, ${perShareText(h.price)} a share.`
       : p.qty > 0
         ? 'It ends worth nothing and you lose what you paid.'
         : 'It ends and you keep what you were paid.';
   const at = h.stopped
-    ? `at ${i.symbol}’s last known price, ${moneyText(h.close)}, from ${day}`
-    : `as if ${i.symbol} had closed at ${moneyText(h.close)}, its close on ${day}`;
+    ? `at ${i.symbol}’s last known price, ${perShareText(h.close)}, from ${day}`
+    : `as if ${i.symbol} had closed at ${perShareText(h.close)}, its close on ${day}`;
   return `${plural(count, 'contract')} of ${p.name} will be settled ${at}. ${then} There is no fee. This can’t be undone.`;
 }
 
@@ -170,7 +171,10 @@ export function closeStoppedText({ symbol, last, positions }: StoppedStock, day:
     return `${p.qty > 0 ? 'Sells' : 'Buys back'} ${plural(Math.abs(p.qty), unit)} of ${p.name}.`;
   });
   const options = positions.some((p) => p.instrument.kind === 'option') ? ' Options are closed at what that price makes them worth, with nothing for time left.' : '';
-  return `${parts.join(' ')} ${symbol} is closed at its last known price, ${moneyText(last.price)} a share, from ${day}.${options} There is no fee. Waiting orders on ${symbol} are cancelled. This can’t be undone.`;
+  const at = last.worthless
+    ? `${symbol} is priced at less than $0.0001 a share, so it is closed at nothing.`
+    : `${symbol} is closed at its last known price, ${perShareText(last.price)} a share, from ${day}.`;
+  return `${parts.join(' ')} ${at}${options} There is no fee. Waiting orders on ${symbol} are cancelled. This can’t be undone.`;
 }
 
 /** Practice trading has US shares and funds priced in dollars. */

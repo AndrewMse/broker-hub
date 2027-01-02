@@ -48,7 +48,7 @@ test('cash, trades and dividends', () => {
     { id: 'T1', broker: 'ibkr', holding: 'ibkr:1', form: 'share', at: '2026-11-10T14:15:00', qty: -2, price: 115, fee: 1.3, currency: 'USD', realized: 28.7, country: 'US', name: 'ACME' },
   ]);
   assert.deepEqual(got.dividends, [
-    { id: 'div:1:2026-10-15:USD', broker: 'ibkr', holding: 'ibkr:1', paidOn: '2026-10-15', gross: 12, withheld: 1.2, currency: 'USD', country: 'US', name: 'ACME' },
+    { id: 'div:1:2026-10-15:USD', broker: 'ibkr', holding: 'ibkr:1', paidOn: '2026-10-15', gross: 12, withheld: 1.2, currency: 'USD', country: 'US', name: 'ACME', rows: [{ gross: 12, withheld: 0, from: '2026-01-01', to: '2026-12-30' }, { gross: 0, withheld: 1.2, from: '2026-01-01', to: '2026-12-30' }] },
   ]);
 });
 

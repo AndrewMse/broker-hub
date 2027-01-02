@@ -72,7 +72,7 @@ export function Holdings({ positions, actions }: { positions: PositionView[]; ac
             {!p.waitingForClose && (
               <>
                 <Line
-                  label={p.stopped && !option ? `Last known price, ${dataDate(p.stopped.date)}` : option ? 'Price now (estimate)' : 'Price now'}
+                  label={p.stopped && !p.stopped.worthless && !option ? `Last known price, ${dataDate(p.stopped.date)}` : option ? 'Price now (estimate)' : 'Price now'}
                   value={priceText(p.price)}
                 />
                 <Line label="Value" value={dollars(p.value)} />
@@ -119,7 +119,7 @@ export function Sold({ sold, actions }: { sold: SoldView[]; actions: Actions }) 
               <Line label="Result before fees" value={signed(s.unrealized)} tone={toneOf(s.unrealized)} />
               <Line label="Days left" value={s.daysLeft === 0 ? 'Expires today' : number(s.daysLeft ?? 0)} />
               <Line
-                label={s.stopped ? `${s.instrument.symbol} last known price, ${dataDate(s.stopped.date)}` : `${s.instrument.symbol} price now`}
+                label={s.stopped && !s.stopped.worthless ? `${s.instrument.symbol} last known price, ${dataDate(s.stopped.date)}` : `${s.instrument.symbol} price now`}
                 value={priceText(s.sharePrice)}
               />
               <Line label="Past its strike" value={strikeText(s)} />

@@ -1,8 +1,9 @@
 /** Changes to the saved account. Each function edits a fresh copy inside one transaction. Pure. */
 import { previousTradingDay, isTradingDay } from '../logic/market-calendar.ts';
+import { newYorkDay } from '../logic/options.ts';
 import { applyFill, fee, round4 } from './book.ts';
 import { amountText, dayName, daysBetween, instrumentName, keyOf, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
-import { closeKey, dataFor, stoppedSince, termsFactor, type Market, type StockData } from './market.ts';
+import { closeKey, dataFor, stoppedSince, termsFactor, worthless, type Market, type StockData } from './market.ts';
 import { appliedThrough } from './replay.ts';
 import { describeOrder, isExpired, unsettled } from './rules.ts';
 import type { ByHand, Fill, Instrument, Limits, NoticeCode, PracticeOrder, PracticeState, Problem, StockTerms } from './types.ts';
@@ -44,6 +45,8 @@ export function notice(state: PracticeState, now: Date, code: NoticeCode, symbol
   if (state.notices.length > 50) state.notices.splice(0, state.notices.length - 50);
 }
 
+const latestDay = (...days: (string | undefined)[]) => days.filter((d) => d !== undefined).sort().at(-1)!;
+
 export function termsFor(state: PracticeState, symbol: string, now: Date): StockTerms {
   let terms = state.stocks.find((s) => s.symbol === symbol);
   if (!terms) {
@@ -61,6 +64,7 @@ export function tidy(state: PracticeState) {
   // Saved terms from before a recorded split are put right, so that the account can go on being saved
   for (const terms of state.stocks) {
     for (const s of state.splits) if (s.symbol === terms.symbol && s.date > terms.splitsThrough) terms.splitsThrough = s.date;
+    terms.checkedOn = latestDay(terms.checkedOn, terms.splitsThrough, terms.frozen?.date);
   }
   state.rolls = state.rolls.filter((r) => state.orders.some((o) => o.id === r.buyId));
   state.stocks = state.stocks.filter(
@@ -109,11 +113,13 @@ export function syncSplits(state: PracticeState, market: Market, symbol: string,
   if (!terms || !data || terms.frozen) return false;
   const day = today(now);
   // Yahoo's history goes back a year, so a longer gap can hide a split
-  if (daysBetween(terms.checkedOn, day) > 360 && state.positions.some((p) => p.instrument.symbol === symbol)) {
+  const unchecked = daysBetween(terms.checkedOn, day) > 360;
+  // Never before a day the terms already hold, even with the phone's clock moved back
+  terms.checkedOn = latestDay(day, terms.splitsThrough);
+  if (unchecked && state.positions.some((p) => p.instrument.symbol === symbol)) {
     freeze(state, terms, day, 1, now, `${symbol} is frozen: it was too long to check for splits. Close it at the latest price to trade it again.`, except);
     return true;
   }
-  terms.checkedOn = day;
   let changed = false;
   const through = appliedThrough(state, terms);
   const due = data.splits.filter((s) => s.date > through && s.date <= upTo && s.date <= day && s.ratio > 0 && s.ratio !== 1);
@@ -137,7 +143,11 @@ export function syncSplits(state: PracticeState, market: Market, symbol: string,
         cancelOrder(state, order, { code: 'split', message: `${symbol} split, so its price and strikes changed.` }, now);
       }
     }
-    if (terms.last) terms.last.price = round4(terms.last.price / ratio);
+    if (terms.last) {
+      const price = round4(terms.last.price / ratio);
+      if (price > 0) terms.last.price = price;
+      else delete terms.last;
+    }
     state.splits.push({ seq: state.nextSeq++, at: now.toISOString(), symbol, date, ratio });
     terms.splitsThrough = date;
     notice(state, now, 'split', symbol, `${symbol} split: one share became ${amountText(ratio)}. Your shares, contracts, average price and strikes were adjusted.`);
@@ -233,11 +243,13 @@ export function nextToSettle(state: PracticeState, now: Date) {
 }
 
 /**
- * A stock without a newer price for a month, whose holdings can be closed by hand at the last one.
- * Expired options on it are settled first.
+ * A stock whose holdings can be closed by hand: without a newer price for a month, at the last one;
+ * or quoted at less than can be booked, at 0. Expired options on it are settled first.
  */
 export function stoppedStock(state: PracticeState, market: Market, symbol: string, now: Date) {
-  return unsettled(state, symbol, now) ? null : stoppedSince(state, market, symbol, now, 30);
+  if (unsettled(state, symbol, now)) return null;
+  if (worthless(state, market, symbol, now)) return { date: newYorkDay(dataFor(market, symbol)!.at), price: 0, worthless: true as const };
+  return stoppedSince(state, market, symbol, now, 30);
 }
 
 /** More than a year old: Yahoo's split history may no longer reach back to it. */

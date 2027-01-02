@@ -23,18 +23,37 @@ export interface PendingSplit {
 const marker = /~(\d{4}-\d{2}-\d{2})$/;
 const product = (splits: { ratio: number }[]) => splits.reduce((all, s) => all * s.ratio, 1);
 
-export function splitsAfter(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
-  if (account.source !== 'typed' || !holding.code) return [];
-  const applied = marker.exec(holding.id)?.[1] ?? '';
+const dayAfter = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** Every split the holding's numbers can't know about yet, typed in or not. */
+function unseen(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
+  if (!holding.code) return [];
+  const applied = (account.source === 'typed' && marker.exec(holding.id)?.[1]) || '';
   const asOf = account.asOf.slice(0, 10);
   const since = applied > asOf ? applied : asOf;
-  return (
-    (facts.get(holding.code)?.splits ?? [])
-      .filter((s) => s.date > since && s.ratio > 0 && s.ratio !== 1)
-      // Contracts can only be adjusted this simply for a whole number
-      .filter((s) => !holding.option || Number.isInteger(s.ratio))
-      .sort((a, b) => (a.date < b.date ? -1 : 1))
-  );
+  const found = facts.get(holding.code);
+  const splits = (found?.splits ?? []).filter((s) => s.ratio > 0 && s.ratio !== 1);
+  const later = splits.filter((s) => s.date > since);
+  if (!found || account.source === 'typed' || holding.option || !holding.stated) return later;
+  // Around the day of a split the date can't say whether the broker had counted it, but its price can
+  const surely = splits.filter((s) => s.date > dayAfter(asOf, 1));
+  const perhaps = splits.filter((s) => s.date >= dayAfter(asOf, -1) && s.date <= dayAfter(asOf, 1));
+  const then = (found.points ?? []).filter((p) => p.date <= holding.stated!.on.slice(0, 10)).slice(-2).map((p) => p.close);
+  const closes = (then.length ? then : [found.previousClose]).filter((c): c is number => !!c && c > 0);
+  if (!perhaps.length || !closes.length || !(holding.stated.price > 0)) return later;
+  const distance = (ratio: number) => Math.min(...closes.map((close) => Math.abs(Math.log(holding.stated!.price / (close * ratio)))));
+  return distance(product(surely) * product(perhaps)) < distance(product(surely)) ? [...perhaps, ...surely] : surely;
+}
+
+/** What today's price times this is worth in the shares the holding still counts in. A broker's next answer makes it 1 again. */
+export const oldShares = (account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) => product(unseen(account, holding, facts));
+
+export function splitsAfter(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
+  if (account.source !== 'typed') return [];
+  const splits = unseen(account, holding, facts).sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Contracts can only be adjusted this simply for whole numbers, and one answer covers every split before it
+  const uneven = holding.option ? splits.findIndex((s) => !Number.isInteger(s.ratio)) : -1;
+  return uneven < 0 ? splits : splits.slice(0, uneven);
 }
 
 export const pendingSplits = (accounts: BookAccount[], facts: Map<string, StockFacts>): PendingSplit[] =>
