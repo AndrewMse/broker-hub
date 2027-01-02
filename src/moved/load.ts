@@ -25,7 +25,7 @@ export interface Loaded {
 
 export const noneSaved: Saved = { prices: {}, rates: {} };
 
-export const savedKey = 'moved.prices.v1';
+export const savedKey = 'moved.prices.v2';
 
 /** Keeps what was just saved, or nothing at all once no account is left */
 export function keepPrices(store: { set(key: string, value: string): void; remove(key: string): void }, save: Saved, accounts: number) {
@@ -36,6 +36,7 @@ export function keepPrices(store: { set(key: string, value: string): void; remov
 export async function loadMoveData(accounts: BookAccount[], base: string, prices: Prices, saved: Saved, now: Date): Promise<Loaded> {
   const holdings = accounts.flatMap((a) => a.holdings).filter((h) => !h.option && h.code);
   const codes = [...new Set(holdings.map((h) => h.code!))];
+  const dates = new Map(codes.map((code) => [code, holdings.flatMap((h) => (h.code === code && h.stated ? [h.stated.on.slice(0, 10)] : []))]));
   const currencies = [...new Set(holdings.map((h) => h.currency))];
   const fetched = now.toISOString();
   const out: Loaded = { known: new Map(), rates: new Map([[base, 1]]), savedFrom: null, unreached: false, save: { prices: {}, rates: {} } };
@@ -45,8 +46,10 @@ export async function loadMoveData(accounts: BookAccount[], base: string, prices
 
   await Promise.all([
     ...codes.map(async (code) => {
-      const result = await prices.facts(code);
-      let entry = result.ok ? { ...knownFrom(result.value), fetched } : undefined;
+      // The total's own request, which may list a split before the year of prices does
+      const [result, latest] = await Promise.all([prices.facts(code), prices.quote(code)]);
+      let entry = result.ok ? { ...knownFrom(result.value, dates.get(code)), fetched } : undefined;
+      if (entry && latest.ok) entry.splits = [...entry.splits, ...(latest.value.splits ?? []).filter((s) => !entry!.splits.some((x) => x.date === s.date))];
       if (!result.ok && result.problem !== 'notFound') {
         entry = saved.prices[code];
         if (entry) old(entry.fetched);

@@ -13,7 +13,8 @@ import type { DayMove, Known, Left, Moves, Row, Why } from './types.ts';
 
 const daysApart = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86_400_000;
 
-export function knownFrom(facts: StockFacts): Known {
+/** `dates` are the days of the brokers' prices, whose closes the total compares with */
+export function knownFrom(facts: StockFacts, dates: string[] = []): Known {
   const timezone = facts.listing.timezone ?? 'UTC';
   const day = inZone(Date.parse(facts.at) / 1000, timezone).date;
   return {
@@ -25,7 +26,7 @@ export function knownFrom(facts: StockFacts): Known {
     timezone,
     coin: facts.listing.type === 'crypto',
     splits: facts.splits,
-    closes: facts.points.filter((p, i, all) => i >= all.length - 23 || facts.splits.some((s) => Math.abs(daysApart(p.date, s.date)) <= 10)),
+    closes: facts.points.filter((p, i, all) => i >= all.length - 23 || [...dates, ...facts.splits.map((s) => s.date)].some((d) => Math.abs(daysApart(p.date, d)) <= 10)),
   };
 }
 
@@ -50,12 +51,15 @@ function effectOf(account: BookAccount, h: BookHolding, known: Known | undefined
   if (known.splits.some((s) => s.ratio !== 1 && s.date > (known.previousDay ?? dayBefore(day)))) return 'split';
   // A split the holding's numbers don't know yet: the shares are the old ones, so the prices must be too
   const ratio = oldShares(account, h, market.facts);
-  const price = known.price * ratio;
+  let price = known.price * ratio;
   const previous = known.previousClose ? known.previousClose * ratio : null;
   // The total doesn't rely on that price either
   const counted = valueOf(account, h, market);
   if (counted.unsettled && !counted.live) return 'jump';
   if (account.source !== 'typed' && h.stated?.price && !counted.live && Math.abs(price / h.stated.price - 1) > (known.at.slice(0, 10) > h.stated.on.slice(0, 10) ? 0.15 : 0.5)) return 'mismatch';
+
+  // The total already has a later price of the same day
+  if (!counted.live && counted.price && h.stated && h.stated.price === counted.price && inZone(Date.parse(h.stated.on) / 1000, h.stated.on.length === 10 ? 'UTC' : known.timezone).date === day) price = counted.price;
 
   const since = known.previousDay ?? dayBefore(day);
   // As in `book/value.ts`, sums of parts such as 0.1 and 0.2 are matched with a tolerance
@@ -138,7 +142,7 @@ export function movesOf(accounts: BookAccount[], known: Map<string, Known>, rate
         name: old?.name ?? h.name,
         brokers: withBroker(old?.brokers ?? [], h.broker),
         amount: (old?.amount ?? 0) + amount,
-        change: !old ? effect.change : old.change !== null && effect.change !== null && Math.abs(old.change - effect.change) < 1e-9 ? old.change : null,
+        change: !old ? effect.change : old.change !== null && effect.change !== null && Math.abs(old.change - effect.change) < 0.005 ? old.change : null,
         bought: effect.bought || !!old?.bought,
         unplaced: effect.unplaced || !!old?.unplaced,
         coin: effect.coin,

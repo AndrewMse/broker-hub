@@ -12,9 +12,10 @@ const facts = {
   listing: { code: 'AAA', name: 'Invented A', exchange: 'x', timezone: 'America/New_York', currency: 'USD', type: 'stock' },
   price: 11, at: '2027-01-08T20:00:00Z', previousClose: 10, points: [{ date: '2027-01-07', close: 10 }], splits: [],
 } as unknown as StockFacts;
-const source = (problem?: 'offline' | 'notFound') =>
+const source = (problem?: 'offline' | 'notFound', latest: { date: string; ratio: number }[] = []) =>
   ({
     facts: async () => (problem ? { ok: false, problem } : { ok: true, value: facts }),
+    quote: async () => (problem ? { ok: false, problem } : { ok: true, value: { ...facts, splits: latest } }),
     rate: async () => (problem ? { ok: false, problem } : { ok: true, value: { rate: 0.9, at: '' } }),
   }) as unknown as Prices;
 const now = new Date('2027-01-08T21:00:00Z');
@@ -55,4 +56,9 @@ test('saved prices are only of what is held, and go with the last account', asyn
   assert.deepEqual(Object.keys(JSON.parse(store.kept.get(savedKey)!).prices), ['AAA']);
   keepPrices(store, noneSaved, 0);
   assert.equal(store.kept.size, 0);
+});
+
+test('a split only the shorter answer lists is known too', async () => {
+  const split = { date: '2027-01-08', ratio: 1.5 };
+  assert.deepEqual((await load(source(undefined, [split]), noneSaved)).known.get('AAA')!.splits, [split]);
 });

@@ -228,3 +228,17 @@ test('a very small amount of a coin still counts', () => {
   const m = one([account([holding({ form: 'crypto', qty: 5e-7 })])], prices({ price: 120000, previousClose: 100000, coin: true }));
   assert.ok(Math.abs(m.days[0].total - 0.009) < 1e-9);
 });
+
+test('a later broker price of the same day counts, as in the total', () => {
+  const at = (on: string) => one([account([holding({ stated: { price: 125, on } })])], prices(), new Map([['USD', 1]])).days[0];
+  assert.equal(at('2027-01-08T20:30:00Z').total, 250);
+  assert.equal(at('2027-01-08').total, 250);
+  assert.ok(Math.abs(at('2027-01-08T20:30:00Z').rows[0].change! - 0.25) < 1e-9);
+});
+
+test('the closes around an old broker price are kept', () => {
+  const points = [...Array(60)].map((_, i) => ({ date: new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10), close: 100 }));
+  const facts = { listing: { currency: 'USD', timezone: 'UTC' }, price: 1, at: '2027-01-08T20:00:00Z', previousClose: 1, points, splits: [] } as unknown as StockFacts;
+  assert.ok(!knownFrom(facts).closes!.some((p) => p.date === '2026-10-05'));
+  assert.ok(knownFrom(facts, ['2026-10-05']).closes!.some((p) => p.date === '2026-10-05'));
+});
