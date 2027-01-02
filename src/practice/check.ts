@@ -204,15 +204,25 @@ function closesHold(s: PracticeState, rebuilt: ReturnType<typeof rebuild>) {
   });
 }
 
+/** New York's day at a moment. Days change on the hour, and every save asks about the whole history, so each hour is worked out once. */
+const days = new Map<string, string>();
+function dayOf(at: string) {
+  const hour = at.slice(0, 13);
+  const known = days.get(hour);
+  if (known) return known;
+  if (days.size > 5000) days.clear();
+  const found = today(new Date(at));
+  days.set(hour, found);
+  return found;
+}
+
 /**
  * No date later than the engine could have written it: a fill or a split not after the day it was
  * booked, and a stock's terms not after its last check or the newest moment saved.
  */
 function datesHold(s: PracticeState) {
-  const dayOf = (at: string) => today(new Date(at));
-  const newest = [s.orders, s.fills, s.splits, s.rolls, s.notices]
-    .flatMap((list) => list.map((x) => dayOf(x.at)))
-    .reduce((a, b) => (a > b ? a : b), '');
+  const last = [s.orders, s.fills, s.splits, s.rolls, s.notices].flatMap((list) => list.map((x) => x.at)).reduce((a, b) => (a > b ? a : b), '');
+  const newest = last && dayOf(last);
   return (
     s.fills.every((f) => f.effectiveOn <= dayOf(f.at)) &&
     s.splits.every((x) => x.date <= dayOf(x.at)) &&

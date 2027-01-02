@@ -51,7 +51,7 @@ Buy and sell with $100,000 of practice money, from Overview or a stock's page. I
 - US shares and funds, and puts and calls on them, in dollars. Each order costs $1. Prices are delayed, option prices are estimates, and practice shares get no dividends.
 - An order can wait for your price. Waiting orders are checked only while the app is open.
 - A sold put sets its money aside, and a sold call needs the shares. Expiries are settled at that day's closing price, also after the app was closed for weeks. If the exchange was closed that day, the session before counts. If the price never arrives, you can settle by hand once two later sessions have prices, or after a week without any.
-- Nothing trades on a price from before the latest session. A stock that stopped trading can be closed by hand at its last price after 30 days.
+- Nothing trades on a price from before the latest session. A stock that stopped trading can be closed by hand at its last price after 30 days. One priced under $0.0001 can be closed by hand at nothing.
 - Roll a sold option in one step. If only the buy back goes through, the app says so and lets you carry on.
 - Safety limits you can change, a pause, a journal with your reasons (also for your real sales), a history download, and a fresh start.
 
