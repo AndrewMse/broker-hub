@@ -114,3 +114,14 @@ test('a fund isn’t offered after the last day that surely counts', () => {
   assert.deepEqual(on('2026-12-30').positions.map((p) => p.lastDay), ['2026-12-30']);
   assert.deepEqual(on('2026-12-31').excluded.map((e) => e.reason), ['tooLate']);
 });
+
+test('a position is offered only for an amount the page takes', () => {
+  const held = (lots: { boughtOn: string; qty: number; price: number }[]) =>
+    data(25, [holding({ id: 'ibkr:f', name: 'F', qty: lots.reduce((s, l) => s + l.qty, 0), lots, stated: { price: 100, on: '2026-12-14' } })]);
+  // The loss is in the first quarter alone, which can't be closed by itself
+  const quarter = closeLoss(held([{ boughtOn: '2024-01-05', qty: 0.25, price: 200 }, { boughtOn: '2025-01-06', qty: 1.75, price: 10 }]), market, now)!;
+  assert.deepEqual(quarter.positions, []);
+  // One and a quarter at a loss: one whole unit is the most that helps
+  const part = closeLoss(held([{ boughtOn: '2024-01-05', qty: 1.25, price: 200 }, { boughtOn: '2025-01-06', qty: 2, price: 10 }]), market, now)!;
+  assert.deepEqual([part.positions.map((p) => [p.units, p.loss]), part.toZero], [[[1, 400]], { 'ibkr:ibkr:f': 1 }]);
+});

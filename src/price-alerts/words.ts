@@ -3,9 +3,9 @@ import type { PriceAlert } from './model.ts';
 
 export const lineText = (alert: PriceAlert) => `${alert.direction === 'above' ? 'At or above' : 'At or below'} ${price(alert.price, alert.currency)}`;
 
-/** A price far past the line may be a split Yahoo hasn't listed yet. A real fall is still told at once. */
-export const splitHint = ({ status, price: line }: PriceAlert) =>
-  status.is === 'reached' && Math.abs(Math.log(status.price / line)) > 0.25 ? ' That’s a big move: check that the shares weren’t split.' : '';
+/** A real fall is still told at once, so this only asks for a look */
+export const splitHint = ({ status }: PriceAlert) =>
+  status.is === 'reached' && status.jump ? ' That’s a big move: check that the shares weren’t split.' : '';
 
 export function statusText(alert: PriceAlert) {
   const { status, currency, code } = alert;
