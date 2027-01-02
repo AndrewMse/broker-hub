@@ -741,11 +741,21 @@ export type TaxGap =
       from: string | null;
       to: string | null;
       statement: boolean;
-      /** Rows of an added file for this year that couldn't be read, when the year isn't covered */
+      /** Rows of an added file for this year that couldn't be read */
       unreadable?: number;
+      /** All that is missing: the last days of the year before, whose share sales count in this one */
+      late?: { from: string; to: string };
     }
-  /** Sales taken from the broker's first-in-first-out figure because the full history isn't there */
-  | { code: 'brokerFigures'; count: number }
+  /**
+   * Sales taken from the broker's first-in-first-out figure because the full history isn't there. Of
+   * them, `assigned`: an option behind the shares can't be tied to them. `order`: bought and sold on one
+   * day, with no times to say which came first.
+   */
+  | { code: 'brokerFigures'; count: number; assigned?: number; order?: number }
+  /** Assigned options whose shares aren't in the history: nothing counts their premium */
+  | { code: 'assignedAlone'; count: number }
+  /** An option's premium counts with its shares, which isn't settled, and the other reading changes the year */
+  | { code: 'assignedPremium' }
   | { code: 'unknownCountry'; count: number }
   /** Things no longer held whose type isn't known: counted as shares, which is wrong for crypto */
   | { code: 'unknownKind'; items: { broker: BrokerId; holding: string; sales: number; lastOn: string }[] }
@@ -768,7 +778,9 @@ export type TaxGap =
   /** Trades that may be one listed twice, by a statement and the connection or by two statements */
   | { code: 'tradesToCheck'; items: TradePair[] }
   /** A dividend of a file without an instrument number, counted once with the connection's */
-  | { code: 'dividendsToCheck'; items: DividendPair[] };
+  | { code: 'dividendsToCheck'; items: DividendPair[] }
+  /** Dividends with a correction that may be counted already, or whose payment isn't saved */
+  | { code: 'dividendsUnclear'; items: { holding: string; on: string; currency: string; gross: number; withheld: number }[] };
 
 export interface TradePair {
   key: string;

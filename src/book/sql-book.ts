@@ -1,5 +1,6 @@
 import type { createDatabase, Tx } from '../lib/database.ts';
 import { isoMoment } from './moment.ts';
+import { mergePayment } from './payments.ts';
 import type { Book, BookAccount, BookChange, BookData, BookDividend, BookHolding, BookTrade, DayTotal } from './types.ts';
 
 /** The saved book in `hub.db`. Pure apart from the database passed in, so `node --test` runs it. */
@@ -132,12 +133,15 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
     for (const table of ['book_accounts', 'book_cash', 'book_holdings']) await tx.runAsync(`DELETE FROM ${table} WHERE broker = ?`, [broker]);
   }
 
-  async function addHistory(tx: Tx, trades: BookTrade[], dividends: BookDividend[]) {
+  /** `from`: who says so, for dividends that are saved already. Null puts them in as they are. */
+  async function addHistory(tx: Tx, trades: BookTrade[], dividends: BookDividend[], from: 'connection' | 'file' | null) {
     for (const t of trades) {
       await tx.runAsync('INSERT OR REPLACE INTO book_trades (broker, id, at, data) VALUES (?, ?, ?, ?)', [t.broker, t.id, t.at, JSON.stringify(t)]);
     }
     for (const d of dividends) {
-      await tx.runAsync('INSERT OR REPLACE INTO book_dividends (broker, id, paid_on, data) VALUES (?, ?, ?, ?)', [d.broker, d.id, d.paidOn, JSON.stringify(d)]);
+      const [saved] = from ? parse<BookDividend>(await tx.getAllAsync('SELECT data FROM book_dividends WHERE broker = ? AND id = ?', [d.broker, d.id])) : [];
+      const now = from ? mergePayment(saved, d, from) : d;
+      await tx.runAsync('INSERT OR REPLACE INTO book_dividends (broker, id, paid_on, data) VALUES (?, ?, ?, ?)', [d.broker, d.id, d.paidOn, JSON.stringify(now)]);
     }
   }
 
@@ -149,7 +153,7 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
     // Trades from earlier answers stay saved, so the days they covered stay covered
     const covered = before?.covered || account.covered ? joined([...(before?.covered ?? []), ...(account.covered ?? [])]) : undefined;
     await writeAccount(tx, { ...account, ...(covered && { covered }) });
-    await addHistory(tx, trades, dividends);
+    await addHistory(tx, trades, dividends, 'connection');
   }
 
   const removals = new Map<string, number>();
@@ -208,7 +212,7 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
       check(account, trades, dividends);
       await db.write(async (tx) => {
         if (!(await tx.getFirstAsync('SELECT 1 AS x FROM book_accounts WHERE broker = ?', [account.broker]))) await writeAccount(tx, account);
-        await addHistory(tx, trades, dividends);
+        await addHistory(tx, trades, dividends, 'file');
       });
     },
 
@@ -229,7 +233,7 @@ export function createSavedBook(db: Database, now: () => Date): SavedBook {
           await tx.runAsync(`DELETE FROM ${table}`, []);
         }
         for (const a of data.accounts) await writeAccount(tx, a);
-        await addHistory(tx, data.trades, data.dividends);
+        await addHistory(tx, data.trades, data.dividends, null);
         for (const t of data.totals) {
           await tx.runAsync('INSERT INTO book_totals (day, currency, total, changed) VALUES (?, ?, ?, ?)', [t.day, t.currency, t.total, t.changed ? 1 : 0]);
         }
