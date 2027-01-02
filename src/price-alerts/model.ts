@@ -1,4 +1,5 @@
 import type { BookAccount } from '../book/types.ts';
+import { halfSplit } from '../book/value.ts';
 import { validDay } from '../copies/format.ts';
 import { inZone } from '../prices/parse.ts';
 import type { StockFacts } from '../prices/types.ts';
@@ -6,7 +7,8 @@ import { cleanCode, validCode } from '../watchlist/model.ts';
 
 export type AlertStatus =
   | { is: 'on' }
-  | { is: 'reached'; price: number; priceAt: string }
+  /** `jump`: the price moved so far in a day that it may be a split Yahoo hasn't listed yet */
+  | { is: 'reached'; price: number; priceAt: string; jump?: true }
   | { is: 'split'; on: string }
   | { is: 'expired' }
   | { is: 'tooOld' };
@@ -54,7 +56,10 @@ export function decide(alert: PriceAlert, facts: StockFacts, now: number): Price
   // Yahoo's splits go back a year, so an older line can't be vouched for
   if (alert.basis < daysBefore(today, 360)) return end({ is: 'tooOld' });
   if (isOldFor(facts, now) || !(facts.price > 0)) return null;
-  if (crosses(alert.direction, alert.price, facts.price)) return end({ is: 'reached', price: facts.price, priceAt: facts.at });
+  if (crosses(alert.direction, alert.price, facts.price)) {
+    const jump = facts.listing.type !== 'crypto' && halfSplit(facts, facts);
+    return end({ is: 'reached', price: facts.price, priceAt: facts.at, ...(jump && { jump }) });
+  }
   const checked = daysBefore(today, 30);
   return alert.basis < checked ? { ...alert, basis: checked } : null;
 }
@@ -140,7 +145,8 @@ const moment: Check = (v) => typeof v === 'string' && validDay(v.slice(0, 10)) &
   /^.{10}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(v);
 const one = (value: string): Check => (v) => v === value;
 const statuses = [
-  shape({ is: one('on') }), shape({ is: one('reached'), price: amount, priceAt: moment }), shape({ is: one('split'), on: validDay }),
+  shape({ is: one('on') }), shape({ is: one('reached'), price: amount, priceAt: moment }),
+  shape({ is: one('reached'), price: amount, priceAt: moment, jump: (v) => v === true }), shape({ is: one('split'), on: validDay }),
   shape({ is: one('expired') }), shape({ is: one('tooOld') }),
 ];
 const isAlert = shape({

@@ -72,6 +72,9 @@ export interface CloseLoss {
   unusedLoss: number;
 }
 
+/** A part of a holding is closed in whole units; the last fraction only goes with all of it */
+export const canClose = (held: number, units: number) => units > 0 && units <= held && (held < 1 || units === held || Number.isInteger(units));
+
 const outcome = (f: RealTaxFigures): Outcome => ({
   taxDue: f.totals.taxDue,
   cass: f.cass.contribution,
@@ -106,7 +109,7 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
   if (base.gaps.some((g) => g.code === 'coverage' && (g.status === 'part' || g.status === 'none'))) blocked.add('*');
 
   // Things a statement and the connection list differently, and the countries their sales count in
-  const unsure = new Set(base.gaps.flatMap((g) => (g.code === 'tradesToCheck' ? g.items.map((i) => i.holding) : [])));
+  const unsure = new Set(base.gaps.flatMap((g) => (g.code === 'tradesToCheck' || g.code === 'cancelUnclear' ? g.items.map((i) => i.holding) : [])));
   if (unsure.size) for (const r of resultsOf(data.trades, data.accounts, data.rule, data.inputs)) if (unsure.has(r.holding)) blocked.add(r.country);
 
   const positions: LosingPosition[] = [];
@@ -152,7 +155,9 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
       const result = (n: number) => side * (n * price - costOf(n)) * multiplier;
       let sum = 0;
       const steps = average !== null ? [size] : lots.map((l, i) => (i === lots.length - 1 ? size : Math.min(size, (sum += Math.abs(l.qty)))));
-      const units = steps.reduce((best, n) => (result(n) <= result(best) ? n : best), steps[0]);
+      // The result is straight between two steps, so the best amount that can be closed is next to one
+      const near = [...(size >= 1 ? [1] : []), ...steps.flatMap((n) => [n, Math.floor(n), Math.ceil(n)])].filter((n) => canClose(size, n));
+      const units = near.reduce((best, n) => (result(n) < result(best) || (result(n) === result(best) && n > best) ? n : best), near[0]);
       if (!(result(units) < -1e-9)) {
         // A holding in profit isn't listed, unless the broker makes it look like a loss
         if (covered && side * (h.qty * side * price - h.lots.reduce((s, l) => s + Math.abs(l.qty) * l.price, 0)) < 0) skip('notALoss');
@@ -181,7 +186,7 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
           skip('savesNothing');
           continue;
         }
-        closing.set(key, { lei, steps: steps.filter((n) => n <= units) });
+        closing.set(key, { lei, steps: [...steps.filter((n) => n < units), units] });
         const uncoversCalls = h.qty > 0 && !h.option && h.code !== null && calls.some((c) => c.broker === h.broker && c.code === h.code);
         const basis = average !== null ? ('average' as const) : ('broker' as const);
         positions.push({ key, broker: h.broker, holding: h.id, name: h.name, code: h.code, kind, country, qty: h.qty, currency: h.currency, loss: -lei(units), units, basis, lastDay, uncoversCalls });
@@ -197,6 +202,7 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
     const need = left.get(p.country) ?? 0;
     if (need <= 0) continue;
     const { lei, steps } = closing.get(p.key)!;
+    const size = Math.abs(p.qty);
     // Between two steps the loss grows evenly, so the amount that is enough can be worked out
     let from = 0;
     let lost = 0;
@@ -204,9 +210,14 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
     for (const to of steps) {
       const total = -lei(to);
       if (total >= need) {
-        // Whole units, unless only a fraction is held
-        n = Math.min(to, Math.ceil(from + ((need - lost) * (to - from)) / (total - lost) - 1e-9));
-        break;
+        const enough = from + ((need - lost) * (to - from)) / (total - lost);
+        const whole = Math.ceil(enough - 1e-9);
+        const closable = canClose(size, whole) ? whole : size < 1 ? Math.min(to, enough) : p.units;
+        // Rounded up past a step, it may lose less again
+        if (-lei(closable) >= need - 0.01) {
+          n = closable;
+          break;
+        }
       }
       from = to;
       lost = total;
