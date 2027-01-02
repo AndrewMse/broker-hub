@@ -12,9 +12,12 @@ export const majorCurrency = (code: string) => minorUnits[code] ?? code.toUpperC
 /** How many of `code` make one of its major currency: 100 for pence. */
 export const unitsPerMajor = (code: string) => (code in minorUnits ? 100 : 1);
 
-/** Date and seconds since midnight in the exchange's own timezone. */
-export function inZone(seconds: number, timezone: string) {
-  const text = new Intl.DateTimeFormat('en-US', {
+/** Making one takes far longer than using it */
+const formats = new Map<string, Intl.DateTimeFormat>();
+function formatOf(timezone: string) {
+  const known = formats.get(timezone);
+  if (known) return known;
+  const made = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
     year: 'numeric',
     month: '2-digit',
@@ -23,7 +26,14 @@ export function inZone(seconds: number, timezone: string) {
     minute: '2-digit',
     second: '2-digit',
     hourCycle: 'h23',
-  }).format(new Date(seconds * 1000));
+  });
+  formats.set(timezone, made);
+  return made;
+}
+
+/** Date and seconds since midnight in the exchange's own timezone. */
+export function inZone(seconds: number, timezone: string) {
+  const text = formatOf(timezone).format(new Date(seconds * 1000));
   const [month, day, year, hour, minute, second] = text.match(/\d+/g)!;
   return { date: `${year}-${month}-${day}`, time: (Number(hour) % 24) * 3600 + Number(minute) * 60 + Number(second) };
 }
@@ -122,11 +132,13 @@ function previousClose(c: Chart): number | null {
   return c.bars.filter((b) => b.date < today).at(-1)?.close ?? null;
 }
 
+const closesOf = (c: Chart) => c.bars.flatMap((b) => (b.close !== null && b.close > 0 ? [{ date: b.date, close: b.close }] : []));
+
 export function quoteOf(c: Chart): Result<Quote> {
   if (c.price === null || c.priceTime === null || !c.currency) return { ok: false, problem: 'unreadable' };
   return {
     ok: true,
-    value: { price: c.price, at: new Date(c.priceTime * 1000).toISOString(), previousClose: previousClose(c), listing: listing(c) },
+    value: { price: c.price, at: new Date(c.priceTime * 1000).toISOString(), previousClose: previousClose(c), listing: listing(c), splits: c.splits, closes: closesOf(c) },
   };
 }
 
@@ -212,7 +224,8 @@ function nextDividend(dates: string[], today: string): string | null {
 export function factsOf(c: Chart, now: number): Result<StockFacts> {
   const quote = quoteOf(c);
   if (!quote.ok) return quote;
-  const points = c.bars.flatMap((b) => (b.close !== null && b.close > 0 ? [{ date: b.date, close: b.close }] : []));
+  const points = closesOf(c);
+  const { closes: _month, ...latest } = quote.value;
   const closes = points.map((p) => p.close);
   const today = inZone(now / 1000, c.timezone).date;
   const yearAgo = fromDay(toDay(today) - 365);
@@ -221,7 +234,7 @@ export function factsOf(c: Chart, now: number): Result<StockFacts> {
   return {
     ok: true,
     value: {
-      ...quote.value,
+      ...latest,
       low52w: c.low52w,
       high52w: c.high52w,
       average50d: average(50),

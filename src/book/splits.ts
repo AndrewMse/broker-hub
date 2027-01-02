@@ -1,4 +1,5 @@
-import type { StockFacts } from '../prices/types.ts';
+import type { Quote, StockFacts } from '../prices/types.ts';
+import type { Market } from './market.ts';
 import type { BookAccount, BookChange, BookHolding } from './types.ts';
 
 /**
@@ -23,22 +24,51 @@ export interface PendingSplit {
 const marker = /~(\d{4}-\d{2}-\d{2})$/;
 const product = (splits: { ratio: number }[]) => splits.reduce((all, s) => all * s.ratio, 1);
 
+/** The closes a price from then can be compared with: that day's for a day's closing price, or the last two before a moment. */
+export function closesAt(on: string, points: StockFacts['points'] = []) {
+  const until = points.filter((p) => p.date <= on.slice(0, 10)).slice(-2);
+  const exact = on.length === 10 ? until.filter((p) => p.date === on) : [];
+  return (exact.length ? exact : until).map((p) => p.close);
+}
+
 const dayAfter = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
+/** What is known of a stock's splits, with closes adjusted for them */
+type SplitInfo = Pick<StockFacts, 'splits'> & Partial<Pick<StockFacts, 'points' | 'previousClose'>>;
+export interface SplitSource {
+  get(code: string): SplitInfo | undefined;
+}
+
+/** From the year of prices where it was looked up, else from the month that comes with a price. */
+export const splitsIn = (market: Pick<Market, 'facts' | 'quotes'>): SplitSource => ({
+  get(code) {
+    const quote = market.quotes.get(code);
+    return market.facts.get(code) ?? (quote?.splits && { splits: quote.splits, points: quote.closes, previousClose: quote.previousClose });
+  },
+});
+
+/** Whether the month that comes with a price reaches back to before the holding's numbers */
+export const monthCovers = (account: BookAccount, quote: Quote | undefined) =>
+  !!quote?.splits && !!quote.closes?.length && quote.closes[0].date < account.asOf.slice(0, 10);
+
+/** Whether every split since the holding's numbers would be known */
+export const splitsKnown = (account: BookAccount, code: string, market: Pick<Market, 'facts' | 'quotes'>) =>
+  market.facts.has(code) || (account.source !== 'typed' && monthCovers(account, market.quotes.get(code)));
+
 /** Every split the holding's numbers can't know about yet, typed in or not. */
-function unseen(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
+function unseen(account: BookAccount, holding: BookHolding, source: SplitSource) {
   if (!holding.code) return [];
   const applied = (account.source === 'typed' && marker.exec(holding.id)?.[1]) || '';
   const asOf = account.asOf.slice(0, 10);
   const since = applied > asOf ? applied : asOf;
-  const found = facts.get(holding.code);
+  const found = source.get(holding.code);
   const splits = (found?.splits ?? []).filter((s) => s.ratio > 0 && s.ratio !== 1);
   const later = splits.filter((s) => s.date > since);
   if (!found || account.source === 'typed' || holding.option || !holding.stated) return later;
   // Around the day of a split the date can't say whether the broker had counted it, but its price can
   const surely = splits.filter((s) => s.date > dayAfter(asOf, 1));
   const perhaps = splits.filter((s) => s.date >= dayAfter(asOf, -1) && s.date <= dayAfter(asOf, 1));
-  const then = (found.points ?? []).filter((p) => p.date <= holding.stated!.on.slice(0, 10)).slice(-2).map((p) => p.close);
+  const then = closesAt(holding.stated.on, found.points);
   const closes = (then.length ? then : [found.previousClose]).filter((c): c is number => !!c && c > 0);
   if (!perhaps.length || !closes.length || !(holding.stated.price > 0)) return later;
   const distance = (ratio: number) => Math.min(...closes.map((close) => Math.abs(Math.log(holding.stated!.price / (close * ratio)))));
@@ -46,7 +76,7 @@ function unseen(account: BookAccount, holding: BookHolding, facts: Map<string, S
 }
 
 /** What today's price times this is worth in the shares the holding still counts in. A broker's next answer makes it 1 again. */
-export const oldShares = (account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) => product(unseen(account, holding, facts));
+export const oldShares = (account: BookAccount, holding: BookHolding, source: SplitSource) => product(unseen(account, holding, source));
 
 export function splitsAfter(account: BookAccount, holding: BookHolding, facts: Map<string, StockFacts>) {
   if (account.source !== 'typed') return [];
