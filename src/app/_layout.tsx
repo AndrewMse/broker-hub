@@ -69,6 +69,7 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="instrument/[id]" options={{ title: '' }} />
             <Stack.Screen name="stock/[code]" options={{ title: 'Stock' }} />
+            <Stack.Screen name="practice/index" options={{ title: 'Practice trading' }} />
             <Stack.Screen name="calendar" options={{ title: 'Calendar' }} />
             <Stack.Screen name="tax" options={{ title: 'Tax' }} />
             <Stack.Screen name="connect/ibkr" options={{ title: 'Interactive Brokers' }} />

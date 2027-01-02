@@ -21,12 +21,24 @@ type Fetch = (url: string, init: { headers: Record<string, string>; signal: Abor
 }>;
 
 const fail = (problem: Problem) => ({ ok: false, problem }) as const;
+/** Yahoo's 400 for a range of days without a single price. Only `closeOn` and `leiFor` ask for one. */
+const noPricesThen = { ok: false, problem: 'unreadable', empty: true } as const;
+
+/** The code and words of Yahoo's own error reply; nothing when the body is something else. */
+async function errorOf(response: Awaited<ReturnType<Fetch>>) {
+  try {
+    const body = (await response.json()) as { chart?: { error?: { code?: unknown; description?: unknown } } } | null;
+    return body?.chart?.error ?? {};
+  } catch {
+    return {};
+  }
+}
 
 export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }): Prices {
   const charts = new WeakMap<object, Result<Chart>>();
   const kept = new Map<string, { until: number; answer: Promise<Result<unknown>> }>();
 
-  async function request(url: string, bounded = false): Promise<Result<unknown>> {
+  async function request(url: string, bounded = false): Promise<Result<unknown> & { empty?: true }> {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), limitMs);
     try {
@@ -36,7 +48,9 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
       } catch {
         return fail('offline');
       }
-      if (response.status === 404) return fail('notFound');
+      // Any other 404 is the service's trouble: it must not pass for a stock that is gone
+      if (response.status === 404) return fail((await errorOf(response)).code === 'Not Found' ? 'notFound' : 'busy');
+      if (response.status === 400 && String((await errorOf(response)).description).startsWith("Data doesn't exist for startDate")) return noPricesThen;
       if (response.status === 429 || response.status >= 500) return fail('busy');
       if (response.status !== 200) return fail('unreadable');
       try {
@@ -58,7 +72,8 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
   /** Good answers are kept for five minutes, and a request already on its way is shared. */
   function get(url: string, news = false): Promise<Result<unknown>> {
     const hit = kept.get(url);
-    if (hit && hit.until > now()) return hit.answer;
+    // Kept for longer than that means the phone's clock has been moved back since
+    if (hit && (hit.until === Infinity || (hit.until > now() && hit.until <= now() + keepMs))) return hit.answer;
     if (kept.size > 200) kept.clear();
     const entry = { until: Infinity, answer: news ? askYahoo(() => request(url, true)) : request(url) };
     kept.set(url, entry);
@@ -70,7 +85,7 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
     return entry.answer;
   }
 
-  async function chart(code: string, query: string): Promise<Result<Chart>> {
+  async function chart(code: string, query: string): Promise<Result<Chart> & { empty?: true }> {
     if (!codes.test(code)) return fail('notFound');
     const url = `${base}/v8/finance/chart/${encodeURIComponent(code)}?${query}`;
     const answer = await get(url);
@@ -121,9 +136,13 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
     async closeOn(code, date) {
       if (!dates.test(date)) return fail('notFound');
       const at = Date.parse(`${date}T00:00:00Z`);
-      // Enough either side for holidays before, and for a later session as proof after
-      const c = await chart(code, `period1=${seconds(at - 14 * dayMs)}&period2=${seconds(at + 14 * dayMs)}&interval=1d&events=splits`);
-      return c.ok ? closeFrom(c.value, date, now()) : c;
+      // A year before, so that a long halt still leaves a last close, and everything since: trading may resume long after, and later
+      // sessions are what allow settling by hand. Whole days, so that answers can be kept.
+      const until = Math.max(at + 14 * dayMs, Math.ceil(now() / dayMs) * dayMs);
+      const c = await chart(code, `period1=${seconds(at - 370 * dayMs)}&period2=${seconds(until)}&interval=1d&events=splits`);
+      if (c.ok) return closeFrom(c.value, date, now());
+      // No price in all that time is an answer too
+      return c.empty ? fail('notYet') : c;
     },
 
     async rate(from, to) {
@@ -144,7 +163,7 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
       if (code === 'RON') return { ok: true, value: { average: 1, from, to } };
       // Explicit dates: "ytd" has returned nothing for some currencies
       const c = await chart(`${code}RON=X`, `period1=${seconds(Date.parse(`${from}T00:00:00Z`) - 2 * dayMs)}&period2=${seconds(Date.parse(`${to}T00:00:00Z`) + 2 * dayMs)}&interval=1d`);
-      if (!c.ok) return c;
+      if (!c.ok) return c.empty ? fail('notFound') : c;
       const days = c.value.bars.filter((b) => b.date >= from && b.date <= to && b.close !== null);
       if (!days.length) return fail('notFound');
       return {

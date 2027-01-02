@@ -2,4 +2,6 @@
 import '@/book/tasks';
 import '@/brokers/tasks';
 import '@/copies/tasks';
+import '@/practice/tasks';
 import '@/price-alerts/tasks';
+import '@/journal/tasks';

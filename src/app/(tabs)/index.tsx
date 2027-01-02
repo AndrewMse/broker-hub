@@ -17,6 +17,7 @@ import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/IconButton';
 import { FormPill } from '@/components/Pill';
 import { PositionGroupRow } from '@/components/PositionGroupRow';
+import { PracticeLink } from '@/components/practice/PracticeLink';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SplitBar } from '@/components/SplitBar';
 import { SplitQuestionCard } from '@/components/SplitQuestionCard';
@@ -539,6 +540,7 @@ export default function Overview() {
           )}
         </>
       )}
+      <PracticeLink />
     </ScrollView>
   );
 }

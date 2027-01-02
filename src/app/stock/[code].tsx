@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 import { useDataMode } from '@/api/mode';
+import { canPractise, orderHref } from '@/components/practice/present';
+import { go } from '@/components/practice/ui';
 import { Loading } from '@/components/States';
 import { Text } from '@/components/Text';
 import { StockAlerts } from '@/components/stock/StockAlerts';
@@ -131,6 +133,9 @@ export default function StockPage() {
                 <Text accessibilityRole="alert">{priceMessage}</Text>
                 <StockButton label="Try again" onPress={retryPrice} />
               </>
+            )}
+            {facts.data && canPractise(facts.data.listing) && (
+              <StockButton label="Practise buying or selling" onPress={() => go(orderHref({ kind: 'share', symbol: code }))} />
             )}
             {watch.isError ? (
               <>

@@ -12,7 +12,7 @@ const chart = (body: unknown): Chart => {
 };
 const at = (iso: string) => Date.parse(iso);
 
-/** An invented chart for one week in New York. 2026-03-11 is left out: a market holiday. */
+/** An invented chart for one week in New York. 2026-03-11 is left out, though it was an ordinary day. */
 function week({ closes = {}, marketTime = '2026-03-13T16:00:01-04:00', price = 105 }: { closes?: Record<string, number | null>; marketTime?: string; price?: number } = {}) {
   const days: Record<string, number | null> = { '2026-03-09': 101, '2026-03-10': 102, '2026-03-12': 104, '2026-03-13': 105, ...closes };
   const seconds = (iso: string) => at(iso) / 1000;
@@ -44,18 +44,47 @@ test('a finished day gives its close', () => {
   assert.deepEqual(close(week(), '2026-03-10'), { ok: true, value: { date: '2026-03-10', close: 102 } });
 });
 
-test('a shut day gives the day before, once a later session proves it', () => {
-  assert.deepEqual(close(week(), '2026-03-11'), { ok: true, value: { date: '2026-03-10', close: 102 } });
-  // Nothing after it yet: it may simply not have arrived
-  const body = week({ closes: { '2026-03-12': undefined as never, '2026-03-13': undefined as never }, marketTime: '2026-03-10T16:00:00-04:00' });
-  body.chart.result[0].timestamp = body.chart.result[0].timestamp.slice(0, 2);
-  body.chart.result[0].indicators.quote[0].close = [101, 102];
-  assert.deepEqual(close(body, '2026-03-11'), { ok: false, problem: 'notYet' });
+/** A chart of only these days, the last price being that of the last one. */
+function days(closes: Record<string, number | null>) {
+  const body = week();
+  const result = body.chart.result[0];
+  result.meta.regularMarketTime = at(`${Object.keys(closes).at(-1)}T20:00:00Z`) / 1000;
+  result.timestamp = Object.keys(closes).map((d) => at(`${d}T14:30:00Z`) / 1000);
+  result.indicators.quote[0].close = Object.values(closes);
+  return body;
+}
+
+test('an ordinary day without a price is not a shut market, whatever came later', () => {
+  assert.deepEqual(close(days({ '2026-03-10': 102 }), '2026-03-11'), { ok: false, problem: 'notYet' });
+  assert.deepEqual(close(days({ '2026-03-10': 102, '2026-03-12': 104 }), '2026-03-11'), { ok: false, problem: 'notYet' });
+  // Thursday and Monday, Friday left out
+  assert.deepEqual(close(days({ '2026-03-19': 120, '2026-03-23': 90 }), '2026-03-20', at('2026-03-24T12:00:00Z')), {
+    ok: false,
+    problem: 'notYet',
+  });
+});
+
+test('two later sessions offer the last close before the day, to settle by hand', () => {
+  const offer = { ok: false, problem: 'notYet', byHand: { date: '2026-03-10', close: 102 } };
+  assert.deepEqual(close(week(), '2026-03-11'), offer);
+  assert.deepEqual(close(days({ '2026-03-10': 102, '2026-03-11': null, '2026-03-12': 104, '2026-03-13': 105 }), '2026-03-11'), offer);
+  // Nothing before the day to offer
+  assert.deepEqual(close(days({ '2026-03-12': 104, '2026-03-13': 105 }), '2026-03-11'), { ok: false, problem: 'notYet' });
+});
+
+test('on a day the market is shut by rule, the session before counts at once', () => {
+  // Good Friday
+  const body = days({ '2026-04-01': 195, '2026-04-02': 180 });
+  const found = { ok: true, value: { date: '2026-04-02', close: 180 } };
+  assert.deepEqual(close(body, '2026-04-03', at('2026-04-03T21:00:00Z')), found);
+  // Not a day further back, when that session's price is the one missing
+  assert.deepEqual(close(days({ '2026-04-01': 195 }), '2026-04-03', at('2026-04-03T21:00:00Z')), { ok: false, problem: 'notYet' });
 });
 
 test('an empty close is never replaced by an older day', () => {
-  assert.deepEqual(close(week({ closes: { '2026-03-10': null } }), '2026-03-10'), { ok: false, problem: 'notYet' });
-  assert.deepEqual(close(week({ closes: { '2026-03-10': null } }), '2026-03-11'), { ok: false, problem: 'notYet' });
+  const offer = { date: '2026-03-09', close: 101 };
+  assert.deepEqual(close(week({ closes: { '2026-03-10': null } }), '2026-03-10'), { ok: false, problem: 'notYet', byHand: offer });
+  assert.deepEqual(close(week({ closes: { '2026-03-10': null } }), '2026-03-11'), { ok: false, problem: 'notYet', byHand: offer });
 });
 
 test('an empty close takes the last price only from that day, at or after the end', () => {

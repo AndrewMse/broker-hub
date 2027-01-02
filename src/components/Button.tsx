@@ -25,7 +25,8 @@ export function Button({
       style={({ pressed }) => [
         {
           minHeight: 54,
-          paddingVertical: 10,
+          paddingHorizontal: 16,
+          paddingVertical: 8,
           borderRadius: radius.round,
           alignItems: 'center',
           justifyContent: 'center',
@@ -37,7 +38,7 @@ export function Button({
         style,
       ]}
     >
-      <Text variant="body" weight="semibold" tone={primary ? '#FFFFFF' : 'ink'}>
+      <Text variant="body" weight="semibold" tone={primary ? '#FFFFFF' : 'ink'} align="center">
         {label}
       </Text>
     </Pressable>

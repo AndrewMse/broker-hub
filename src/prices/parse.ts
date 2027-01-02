@@ -1,3 +1,4 @@
+import { isTradingDay, previousTradingDay } from '../logic/market-calendar.ts';
 import type { Listing, Quote, Result, StockFacts } from './types.ts';
 
 /** Reading Yahoo's answers. Pure: no network, no clock. */
@@ -141,33 +142,48 @@ export function quoteOf(c: Chart): Result<Quote> {
   };
 }
 
+export interface Close {
+  date: string;
+  close: number;
+}
+
 /**
- * The close of `date`, or of the last day before it when a later session proves the market was shut.
- * A day that hasn't finished, or whose close Yahoo hasn't filled in, is "not yet".
+ * `byHand`: the close isn't known, but two later sessions have prices. It is the last close before
+ * the day, which the owner may choose to settle at.
  */
-export function closeFrom(c: Chart, date: string, now: number): Result<{ date: string; close: number }> {
+export type CloseAnswer = Result<Close> | { ok: false; problem: 'notYet'; byHand: Close };
+
+/** A close of 0 is a hole in the data, not a price */
+const closed = (b: Bar | undefined): b is Bar & Close => !!b?.close && b.close > 0;
+
+/**
+ * The close of `date`, or of the session before it when the exchange's calendar says it was shut.
+ * A day that hasn't finished, or whose close Yahoo hasn't filled in, is "not yet": a missing price
+ * is not proof of a shut market.
+ */
+export function closeFrom(c: Chart, date: string, now: number): CloseAnswer {
   const notYet = { ok: false, problem: 'notYet' } as const;
   const today = inZone(now / 1000, c.timezone).date;
   if (date > today) return notYet;
+
+  const shut = c.timezone === 'America/New_York' && !isTradingDay(date);
+  const day = shut ? previousTradingDay(date) : date;
+  const bar = c.bars.find((b) => b.date === day);
   const priceAt = c.priceTime === null ? null : inZone(c.priceTime, c.timezone);
   const end = c.session ? inZone(c.session.end, c.timezone) : null;
-  const bar = c.bars.find((b) => b.date === date);
+  // Without that day's own session times, the usual 16:00
+  const ends = end && end.date === day ? end.time : 16 * 3600;
+  const atClose = priceAt?.date === day && priceAt.time >= ends;
 
-  if (bar) {
-    // While the session is on, the day's "close" is only the price so far
-    const running = date === today && !(end && end.date === date && now / 1000 >= c.session!.end);
-    if (bar.close !== null && !running) return { ok: true, value: { date, close: bar.close } };
-    // An empty close: the last price counts only when it is from that day, at or after the end
-    if (c.price !== null && priceAt?.date === date && end && priceAt.time >= end.time) {
-      return { ok: true, value: { date, close: c.price } };
-    }
-    return notYet;
-  }
+  // The day's bar is only the price so far until the answer's own market time reaches the close
+  const final = priceAt === null ? day < today : priceAt.date > day || atClose;
+  if (closed(bar) && final) return { ok: true, value: { date: day, close: bar.close } };
+  // No close in the bar, or no bar: a market price from that day, at or after its close, is the close
+  if (!closed(bar) && atClose && c.price) return { ok: true, value: { date: day, close: c.price } };
 
-  const laterSession = c.bars.some((b) => b.date > date && b.close !== null) || (priceAt !== null && priceAt.date > date);
-  const before = c.bars.filter((b) => b.date < date).at(-1);
-  if (!laterSession || !before || before.close === null) return notYet;
-  return { ok: true, value: { date: before.date, close: before.close } };
+  const later = c.bars.filter((b) => b.date > date && closed(b)).length;
+  const before = c.bars.filter((b) => b.date < date).filter(closed).at(-1);
+  return later >= 2 && before ? { ...notYet, byHand: { date: before.date, close: before.close } } : notYet;
 }
 
 /* ---------- Facts ---------- */
