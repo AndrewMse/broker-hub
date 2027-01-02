@@ -19,7 +19,7 @@ const known = (more: Partial<YearData> = {}): KnownYear => {
   };
 };
 const typed = account({ source: 'typed' });
-const full = { ...emptyInputs(), otherIncome: [{ year: 2026, amount: 0 }], statements: [{ from: '2026-01-01', to: '2026-12-31', trades: 0 }] };
+const full = { ...emptyInputs(), otherIncome: [{ year: 2026, amount: 0 }], statements: [{ from: '2025-12-01', to: '2026-12-31', trades: 0 }] };
 
 test('the year is the one in Romania', () => {
   assert.equal(romanianYear(new Date('2026-12-31T21:59:00Z')), 2026);

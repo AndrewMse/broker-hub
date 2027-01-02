@@ -27,7 +27,7 @@ function saved() {
 }
 
 const csv = (rows: string[], year = 2025) => `Statement,Header,Field Name,Field Value
-Statement,Data,Period,"January 1, ${year} - December 31, ${year}"
+Statement,Data,Period,"December 1, ${year - 1} - December 31, ${year}"
 Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price,Comm/Fee,Realized P/L,Code
 ${rows.join('\n')}
 Financial Instrument Information,Header,Asset Category,Symbol,Description,Conid,Security ID,Type
