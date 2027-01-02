@@ -188,6 +188,51 @@ test('a day’s own close tells a small split from a big move', async () => {
   assert.equal((await askedWith(connected(100, 111.1), month(closes, [{ date: '2026-12-31', ratio: 1.1 }], 101))).value, 11_110);
 });
 
+test('closes that don’t match the broker’s price on its own day mean an unlisted split', async () => {
+  for (const ratio of [1.5, 2, 4, 10]) {
+    const closes: [string, number][] = [['2026-12-01', 190 / ratio], ['2026-12-29', 198 / ratio], ['2026-12-30', 200 / ratio]];
+    const r = await askedWith(connected(100, 200), month(closes, [], 202 / ratio));
+    assert.deepEqual([r.value, r.saved], [20_000, 20_000], `${ratio}`);
+  }
+});
+
+test('a split is noticed without yesterday’s close, and the day after while the older closes are still the old ones', async () => {
+  const split = [{ date: '2026-12-31', ratio: 10 }];
+  const unknown = { ...month([['2026-12-01', 190], ['2026-12-30', 200]], split, 20.2), previousClose: null };
+  const r = await askedWith(connected(100, 200), unknown);
+  assert.deepEqual([r.value, r.saved], [20_000, undefined]);
+  const after = await askedWith(connected(100, 200, '2026-12-29'), month([['2026-12-28', 198], ['2026-12-29', 200], ['2026-12-30', 20.2]], [{ date: '2026-12-30', ratio: 10 }], 20.3));
+  assert.deepEqual([after.value, after.saved], [20_000, undefined]);
+});
+
+test('a big move the broker has seen too doesn’t stop the history', async () => {
+  // No trading since the fall, and the broker's price is newer
+  const halted = { ...month([['2026-12-01', 5], ['2026-12-18', 5]], [], 2), at: '2026-12-21T17:00:00Z' };
+  assert.deepEqual(await askedWith(connected(100, 2), halted), { value: 200, saved: 200, asked: 0 });
+  const fell = month([['2026-12-01', 99], ['2026-12-30', 100]], [], 60);
+  const today = connected(100, 61);
+  today.holdings[0].stated = { price: 61, on: '2026-12-31T15:00:00Z' };
+  assert.deepEqual(await askedWith(today, fell), { value: 6000, saved: 6000, asked: 0 });
+});
+
+test('a typed holding is worth the same on the morning of a split, whichever side the price is on', async () => {
+  const typed = (price: number, closes: number, ratio = 4) => {
+    const answer = month([['2026-12-01', closes], ['2026-12-30', closes]], [{ date: '2026-12-31', ratio }], price);
+    const p = { quote: async () => ({ ok: true, value: answer }), facts: async () => ({ ok: true, value: { ...answer, points: answer.closes } }), rate: async () => ({ ok: true, value: { rate: 1, at: '' } }) } as unknown as Prices;
+    const held: BookAccount = { ...connected(100, 200), source: 'typed', holdings: [{ ...apple, broker: 'xtb', qty: 100, stated: null }] };
+    return loadMarket([held], 'USD', p).then((m) => portfolioOf([held], 'USD', m, now).totalBase);
+  };
+  assert.equal(await typed(200, 50), 20_000);
+  assert.equal(await typed(51, 200), 20_400);
+  assert.equal(await typed(51, 50), 20_400);
+  assert.equal(await typed(20, 200, 0.1), 2000);
+});
+
+test('a price of 0 is no price', async () => {
+  const r = await askedWith(connected(100, 200), { ...month([['2026-12-30', 200]], [], 0), previousClose: null });
+  assert.equal(r.value, 20_000);
+});
+
 test('on the day of a split the broker’s own price tells whether it was counted', async () => {
   const total = async (ratio: number, qty: number, stated: number, asOf: string, price: number, points: [string, number][]) => {
     const held = { broker: 'etoro', source: 'connected', asOf, cash: [], holdings: [{ ...apple, broker: 'etoro', qty, stated: { price: stated, on: asOf } }] } as BookAccount;
