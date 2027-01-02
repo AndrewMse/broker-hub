@@ -107,3 +107,13 @@ test('an open eToro CFD on gold or a currency is known by its number, and can be
   }
   assert.equal(of('etoro:3').excluded[0].reason, 'unknownKind');
 });
+
+test('a loss that has run out by now still went before the newer ones while it lasted', () => {
+  const f = run({ accounts: since('2024-12-01'), trades: [gain(2025, 1000), gain(2026, 1000)], inputs: typed({ losses: [loss(2018, 1000, 2025), loss(2024, 1000, 2025)] }) });
+  // 2025's room of 700 lei went to the 2018 loss, in its last year, so all of the 2024 one is left
+  assert.deepEqual(f.carried.map((l) => [l.lossYear, l.usedBefore, l.usedNow, l.left]), [[2024, 0, 700, 300]]);
+  assert.equal(f.totals.taxDue, 48);
+  // One that was over before the newer one could be used says nothing about it
+  const g = run({ accounts: since('2025-12-01'), trades: [gain(2026, 1000)], inputs: typed({ losses: [loss(2018), loss(2024, 1000, 2026)] }) });
+  assert.deepEqual([g.carried.map((l) => [l.lossYear, l.usedNow, l.unknown]), g.totals.taxDue], [[[2024, 700, undefined]], 48]);
+});
