@@ -1,5 +1,6 @@
 import type { BrokerId, DividendPair, RealTaxYear, TaxGap, TaxInputs, TaxKind, TradePair } from '../../api/types.ts';
 import type { BookData, BookDividend } from '../../book/types.ts';
+import type { Outcome } from '../../tax/close-loss.ts';
 import { dayIn } from '../../tax/dates.ts';
 
 /** The words and choices of the tax screens. No figures are worked out here. */
@@ -172,8 +173,6 @@ export function describeGap(gap: TaxGap): string {
         : `Settle or fill in what’s missing, or enter what was left of the loss after ${last}.`;
       return `What’s left of your earlier losses in ${gap.countries.map(countryName).join(', ')} isn’t known, because ${missing}. The tax is worked out without them, so it could be lower. ${settle}`;
     }
-    case 'cassDividends':
-      return `It isn’t settled whether CASS counts dividends before or after foreign tax. The figures count them before. After, CASS would be ${lei(gap.contribution)}.`;
     case 'lateFundSale':
       return `It isn’t settled which year a fund sold in the last days of December counts in. ${sales(gap.count)} of ${gap.count === 1 ? 'this kind is' : 'these are'} counted in this year.`;
     case 'carriedAndCass':
@@ -186,8 +185,8 @@ export function splitGaps(year: KnownYear) {
   const toCheck: TaxGap[] = [];
   const covered: TaxGap[] = [];
   for (const gap of year.gaps) {
-    // Said at the top of every tax screen, or beside CASS
-    if (gap.code === 'xtbNotIncluded' || gap.code === 'secondarySources' || gap.code === 'cassDividends') continue;
+    // Said at the top of every tax screen
+    if (gap.code === 'xtbNotIncluded' || gap.code === 'secondarySources') continue;
     // A currency with no average matters only when an amount was left out for it
     const fine =
       (gap.code === 'coverage' && (gap.status === 'whole' || gap.status === 'soFar') && !gap.unreadable) ||
@@ -221,12 +220,18 @@ export function taxHeadline(year: KnownYear) {
 }
 
 export function cassHeadline(year: KnownYear) {
-  const { certainty, contribution, income, toNext, steps, reached } = year.cass;
+  const { certainty, contribution, income, toNext, steps, reached, unsure } = year.cass;
   const value = certainty === 'unknown' ? 'Not known yet' : certainty === 'atLeast' ? `At least ${lei(contribution)}` : lei(contribution);
   const known = certainty === 'estimate' ? '' : ' from what’s known';
-  const next = toNext === null ? `The highest step is reached${known}.` : `${lei(toNext)} more income${known} reaches the next step, ${lei(steps[reached + 1].contribution)}.`;
-  return { value, income: `Income counted${known}: ${lei(income)}.`, next };
+  // The step can be certain while the gain, and so the distance to the next one, isn't
+  const sofar = unsure ? ' from what’s known' : known;
+  const next = toNext === null ? `The highest step is reached${known}.` : `${lei(toNext)} more income${sofar} reaches the next step, ${lei(steps[reached + 1].contribution)}.`;
+  return { value, income: `Income counted${sofar}: ${lei(income)}.`, next };
 }
+
+/** Close a loss's tax. One that can move either way isn't "at least": the screen says so beside it. */
+export const closeTax = ({ certainty, unsure, taxDue }: Outcome) =>
+  certainty === 'unknown' ? 'Unknown' : `${certainty === 'atLeast' && !unsure ? 'At least ' : ''}${lei(taxDue)}`;
 
 /** False when only XTB is there: a total of 0 would then say nothing. */
 export function hasForeignFigures(accounts: { broker: BrokerId }[], trades: { broker: BrokerId }[], inputs?: TaxInputs) {
@@ -260,11 +265,9 @@ export const rateNote = 'Gains are turned into lei at the year’s average rate.
 
 /** One line for each rule these figures rest on that isn't settled, where it matters to them */
 export function unsettled(year: KnownYear) {
-  const cass = year.gaps.find((g) => g.code === 'cassDividends');
   return [
     `${ruleName[year.rule]} counts for gains. It isn’t settled which should.`,
     ...(year.leiRates.length ? [rateNote] : []),
-    ...(cass ? [describeGap(cass)] : []),
     ...year.gaps.filter((g) => g.code === 'assignedPremium' || g.code === 'cfdFigures').map(describeGap),
   ];
 }

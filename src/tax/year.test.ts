@@ -37,12 +37,12 @@ test('each CASS step at, just under and just over', () => {
 });
 
 test('dividends and other income count toward CASS', () => {
-  const f = run({ trades: [sale({ realized: 20000 })], dividends: [dividend({ gross: 3000 })], inputs: typed({ otherIncome: [{ year: 2026, amount: 1300 }] }) });
-  assert.deepEqual(f.cass.parts, { gains: 20000, crypto: 0, dividends: 3000, other: 1300 });
+  const f = run({ trades: [sale({ realized: 20000 })], dividends: [dividend({ gross: 3000 })], inputs: typed({ otherIncome: [{ year: 2026, amount: 1310 }] }) });
+  assert.deepEqual(f.cass.parts, { gains: 20000, crypto: 0, dividends: 2990, other: 1310 });
   assert.equal(f.cass.contribution, 2430);
 });
 
-test('carried losses: oldest first, 70% of the gain, over several years, gone after five', () => {
+test('carried losses: oldest first, 70% of the gain, over several years, gone when too old', () => {
   const inputs = typed({ losses: [{ year: 2025, country: 'US', amount: 1000, leftAtStartOf: null }, { year: 2024, country: 'US', amount: 500, leftAtStartOf: 2025 }] });
   const trades = [sale({ at: '2025-03-02', realized: 1000, form: 'option', holding: 'ibkr:7' }), sale({ realized: 800, form: 'option', holding: 'ibkr:8' })];
   const accounts = [account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] })];
@@ -57,9 +57,9 @@ test('carried losses: oldest first, 70% of the gain, over several years, gone af
   const in2027 = run({ accounts: longer, year: 2027, today: '2027-06-01', trades: [...trades, sale({ at: '2027-02-01', realized: 100, form: 'option', holding: 'ibkr:9' })], inputs });
   assert.deepEqual(in2027.carried.map((l) => [l.lossYear, l.usedBefore, l.usedNow, l.left]), [[2024, 500, 0, 0], [2025, 560, 70, 370]]);
 
-  const old = typed({ losses: [{ year: 2020, country: 'US', amount: 900, leftAtStartOf: 2026 }, { year: 2021, country: 'US', amount: 100, leftAtStartOf: 2026 }] });
+  const old = typed({ losses: [{ year: 2018, country: 'US', amount: 900, leftAtStartOf: 2026 }, { year: 2021, country: 'US', amount: 100, leftAtStartOf: 2026 }] });
   const aged = run({ trades: [sale({ realized: 1000 })], inputs: old });
-  assert.deepEqual(aged.carried.map((l) => [l.lossYear, l.usedNow]), [[2021, 100]]); // 2020 ran out in 2025
+  assert.deepEqual(aged.carried.map((l) => [l.lossYear, l.usedNow]), [[2021, 100]]); // 2018 ran out in 2025
 });
 
 test('carried losses only meet their own country, and the app says which years it could not check', () => {
@@ -326,12 +326,6 @@ test('a carried loss is not known when an earlier year’s gain can’t be worke
 test('the foreign tax allowed goes over the treaty rate by rounding alone', () => {
   const of = (withheld: number) => country(run({ dividends: [dividend({ gross: 1000, withheld })] }), 'US').dividends.credit;
   assert.deepEqual([of(100), of(100.01), of(101), of(99)], [100, 100.01, 100, 99]);
-});
-
-test('CASS counts dividends before foreign tax, and says when after would change the step', () => {
-  const at = (other: number) => run({ dividends: [dividend({ gross: 1000, withheld: 100 })], inputs: typed({ otherIncome: [{ year: 2026, amount: other }] }) });
-  assert.deepEqual([at(23350).cass.contribution, gap(at(23350), 'cassDividends')?.contribution], [2430, 0]);
-  assert.equal(gap(at(25000), 'cassDividends'), undefined);
 });
 
 test('a fund sold in the last days of December counts this year, and is said not to be settled', () => {

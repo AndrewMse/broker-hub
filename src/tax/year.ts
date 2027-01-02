@@ -20,7 +20,7 @@ import { coveredSpans, joinedSpans, shift, trading } from './covered.ts';
 import { lastBusinessDay, lastSellDay } from './dates.ts';
 import { delivered, type Premium } from './premiums.ts';
 import { round2, wholeLei } from './round.ts';
-import { cassSteps, rulesFor, treatyRates, type YearRules } from './rules.ts';
+import { cassSteps, lossYears, rulesFor, treatyRates, type YearRules } from './rules.ts';
 import { brokerCountry, countryOf, kindOf, tradesToCheck, workedOut, type Result, type TaxTrade } from './trades.ts';
 
 /** One year's figures in lei from the saved book. Pure: rates and today's date are passed in. */
@@ -223,18 +223,18 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
   for (const l of data.inputs.losses) {
     const from = l.leftAtStartOf ?? l.year + 1;
     const rules = rulesFor(data.year)!;
-    if (l.year >= data.year || data.year - l.year > rules.lossCarry.years || from > data.year) continue;
+    if (l.year >= data.year || data.year - l.year > lossYears(rules, l.year) || from > data.year) continue;
     byCountry.set(l.country, [...(byCountry.get(l.country) ?? []), l]);
   }
   for (const [country, list] of byCountry) {
     const vintages = list
       .sort((a, b) => a.year - b.year)
-      .map((l) => ({ loss: l, from: l.leftAtStartOf ?? l.year + 1, left: l.amount, before: 0, now: 0, unknown: false }));
-    // Once one year is in doubt, so is all that was left; later years are still looked at, to say what is missing
-    let blocked = false;
+      .map((l) => ({ loss: l, from: l.leftAtStartOf ?? l.year + 1, left: l.amount, before: 0, now: 0, unknown: false, leftUnsure: false }));
+    // A year in doubt leaves unknown what could be used in it, and not what was typed as left later. Later
+    // years are still looked at, to say what is missing.
     for (let year = Math.min(...vintages.map((v) => v.from)); year <= data.year; year++) {
       const rules = rulesFor(year);
-      const usable = vintages.filter((v) => v.from <= year && year - v.loss.year <= (rules ?? rulesFor(data.year)!).lossCarry.years && v.left > 0);
+      const usable = vintages.filter((v) => v.from <= year && year - v.loss.year <= lossYears(rules ?? rulesFor(data.year)!, v.loss.year) && v.left > 0);
       if (!usable.length) continue;
       if (year < data.year) {
         const pairs = unsure.filter((p) => touches(data, p, results, year, country));
@@ -263,43 +263,49 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
         if (doubtful || partial) {
           unknownYears.add(year);
           unknownIn.add(country);
-          blocked = true;
+          for (const v of usable) v.unknown = true;
         }
-        if (blocked) {
-          for (const v of vintages) v.unknown ||= v.left > 0;
-          continue;
-        }
+        if (usable.every((v) => v.unknown)) continue;
         // With no broker at all, there is nothing to say whether the year had sales
         const untold = !needed.length && !results.some((r) => r.countYear === year && r.amount !== null);
         // Without the year's rules, only that there was no gain says that none of the loss was used
         if (untold || (!rules && netOf(results, data, year, country).most > 0)) {
           unchecked.add(year);
-          blocked = true;
-          for (const v of vintages) v.unknown ||= v.left > 0;
+          for (const v of usable) v.unknown = true;
           continue;
         }
       }
       // A year without rules has no share to use a loss by
-      if (blocked || !rules) continue;
+      if (!rules) continue;
       const before = year === data.year ? null : netOf(results, data, year, country);
       const roomFor = (net: number) => round2(Math.max(0, net) * rules.lossCarry.share);
-      const all = round2(usable.reduce((s, v) => s + v.left, 0));
-      // What can't be told is how much of the loss a gain used that isn't sure itself
-      if (before && Math.min(all, roomFor(before.least)) !== Math.min(all, roomFor(before.most))) {
-        unknownYears.add(year);
-        unknownIn.add(country);
-        byBroker = true;
-        blocked = true;
-        for (const v of vintages) v.unknown ||= v.left > 0;
-        continue;
-      }
-      let room = roomFor(before ? before.net : (netNow.get(country) ?? 0));
+      // Oldest first. What the unknown ones have left could be anything up to what they started with.
+      let older = 0;
+      let perhaps = 0;
       for (const v of usable) {
-        const used = Math.min(room, v.left);
-        room = round2(room - used);
-        v.left = round2(v.left - used);
-        if (year === data.year) v.now = used;
-        else v.before = round2(v.before + used);
+        const left = v.left;
+        const take = (net: number, ahead: number) => Math.min(left, round2(Math.max(0, roomFor(net) - ahead)));
+        const used = take(before ? before.net : (netNow.get(country) ?? 0), older);
+        if (before && !v.unknown) {
+          const most = take(before.most, older);
+          // What can't be told is how much of the loss a gain used that isn't sure itself
+          if (take(before.least, older) !== most) {
+            unknownYears.add(year);
+            unknownIn.add(country);
+            byBroker = true;
+          }
+          v.unknown = take(before.least, older + perhaps) !== most;
+        }
+        if (v.unknown) {
+          perhaps += left;
+          continue;
+        }
+        older += left;
+        v.left = round2(left - used);
+        if (year === data.year) {
+          v.now = used;
+          v.leftUnsure = take(netNow.get(country) ?? 0, older - left + perhaps) !== used;
+        } else v.before = round2(v.before + used);
       }
     }
     for (const v of vintages) {
@@ -310,8 +316,8 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
         usedBefore: v.before,
         usedNow: v.unknown ? 0 : v.now,
         left: v.unknown ? 0 : v.left,
-        lastYear: v.loss.year + rulesFor(data.year)!.lossCarry.years,
-        ...(v.unknown && { unknown: true }),
+        lastYear: v.loss.year + lossYears(rulesFor(data.year)!, v.loss.year),
+        ...(v.unknown ? { unknown: true } : v.leftUnsure && { leftUnsure: true as const }),
       });
     }
   }
@@ -645,7 +651,8 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   const parts = {
     gains: add((c) => (c.country === '?' ? c.gains : Math.max(0, c.net))),
     crypto: crypto.taxable,
-    dividends: add((c) => Math.max(0, c.dividends.gross)),
+    // What was paid, less the tax withheld: tax code, Art. 170 (4) (d)
+    dividends: add((c) => Math.max(0, Math.max(0, c.dividends.gross) - Math.max(0, c.dividends.withheld))),
     other,
   };
   // A gain that can be another figure matters to CASS only when that reaches another step
@@ -653,12 +660,10 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   const reached = (gains: number) => cassOf(rules, { ...parts, gains, crypto: 0 }, sure).reached;
   const moves = !eitherWay && reached(range.least) !== reached(range.most);
   const certainty: TaxCertainty = moves ? 'unknown' : sure;
-  const cass: RealTaxCass = { ...cassOf(rules, parts, certainty), ...(moves && { gainsOnly: true as const }) };
+  const cass: RealTaxCass = { ...cassOf(rules, parts, certainty), ...(moves && { gainsOnly: true as const }), ...(range.most - range.least > 0.01 && { unsure: true as const }) };
   const lower = cassOf(rules, { ...parts, gains: totals.taxable }, certainty).contribution;
   if (lower !== cass.contribution) gaps.push({ code: 'carriedAndCass', contribution: lower });
 
-  const kept = cassOf(rules, { ...parts, dividends: add((c) => Math.max(0, c.dividends.gross - c.dividends.withheld)) }, certainty).contribution;
-  if (kept !== cass.contribution) gaps.push({ code: 'cassDividends', contribution: kept });
   const lateFunds = mine.filter((r) => r.kind === 'fund' && r.on > lastSellDay(data.year, r.currency)).length;
   if (lateFunds) gaps.push({ code: 'lateFundSale', count: lateFunds });
 
