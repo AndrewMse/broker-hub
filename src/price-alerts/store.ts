@@ -9,6 +9,7 @@ import { prices } from '@/prices';
 import { askYahoo } from '@/prices/pace';
 import type { PriceAlert } from './model';
 import { createPriceAlerts } from './service';
+import { splitHint } from './words';
 
 const offKey = 'priceAlerts.off';
 const enabled = () => storage.get(offKey) !== '1';
@@ -23,7 +24,7 @@ const service = createPriceAlerts({
     await notifyNow(
       `price:${alert.id}:${alert.status.priceAt}`,
       `${alert.code} ${alert.direction === 'above' ? 'rose to' : 'fell to'} ${price(alert.status.price, alert.currency)}`,
-      `You asked about ${price(alert.price, alert.currency)}.`,
+      `You asked about ${price(alert.price, alert.currency)}.${splitHint(alert)}`,
     );
   },
 });
