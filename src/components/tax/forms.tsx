@@ -166,7 +166,7 @@ export function LossForm({ year, current, inputs }: FormProps) {
 
   return (
     <>
-      <Text>A loss you already declared. It can lower gains from the same country for 5 years.</Text>
+      <Text>A loss you already declared. It can lower gains from the same country for 5 years, or 7 if it’s from before 2024.</Text>
       {!inputs.losses.length && <Text tone="inkMuted">No losses typed in.</Text>}
       {[...inputs.losses].sort((a, b) => b.year - a.year).map((row) => (
         <Panel key={`${row.year}:${row.country}`}>
