@@ -287,3 +287,10 @@ test('a morning price in Sydney is from that day there, though it is still the d
   sydney.listing = { ...sydney.listing, timezone: 'Australia/Sydney' };
   assert.equal((await askedWith(held, sydney)).value, 500);
 });
+
+test('a holding typed in during trading follows the price for the rest of that day', async () => {
+  const typed: BookAccount = { ...connected(10, 100.5), source: 'typed', asOf: '2026-12-31', holdings: [{ ...apple, broker: 'xtb', qty: 10, stated: { price: 100.5, on: '2026-12-31T14:35:00Z' } }] };
+  const answer = month([['2026-12-30', 100]], [], 108);
+  const p = { quote: async () => ({ ok: true, value: answer }), facts: async () => ({ ok: true, value: { ...answer, points: answer.closes } }), rate: async () => ({ ok: true, value: { rate: 1, at: '' } }) } as unknown as Prices;
+  assert.equal(portfolioOf([typed], 'USD', await loadMarket([typed], 'USD', p), now).totalBase, 1080);
+});
