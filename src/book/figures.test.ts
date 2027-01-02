@@ -200,7 +200,7 @@ test('only what is needed is asked of Yahoo, and failures are left unknown', asy
     rate: async (from: string, to: string) => (asked.push(`rate ${from}${to}`), from === 'EUR' ? { ok: true, value: { rate: 1.1, at: '' } } : { ok: false, problem: 'offline' }),
   } as unknown as Prices;
   const m = await loadMarket(book(), 'USD', prices);
-  assert.deepEqual(asked.sort(), ['facts AAPL', 'facts TLV.RO', 'quote AAPL', 'quote NVDA', 'quote TLV.RO', 'rate CHFUSD', 'rate EURUSD', 'rate RONUSD']);
+  assert.deepEqual(asked.sort(), ['facts AAPL', 'facts NVDA', 'facts TLV.RO', 'quote AAPL', 'quote NVDA', 'quote TLV.RO', 'rate CHFUSD', 'rate EURUSD', 'rate RONUSD']);
   assert.equal(m.unreached, true);
   assert.deepEqual([...m.rates], [['USD', 1], ['EUR', 1.1]]);
 });
