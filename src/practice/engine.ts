@@ -7,7 +7,7 @@ import type { createDatabase, Reader, Tx } from '../lib/database.ts';
 import { createQueue } from '../lib/queue.ts';
 import type { Close, CloseAnswer } from '../prices/parse.ts';
 import type { Prices } from '../prices/types.ts';
-import { round4 } from './book.ts';
+import { endWorth } from './book.ts';
 import { checkState } from './check.ts';
 import { instrumentName, keyOf, today, validInstrument } from './instruments.ts';
 import { closeKey, dataFor, fromFuture, noMarket, priceOf, sharePrice, stockData, type Market } from './market.ts';
@@ -576,7 +576,7 @@ export function createPractice({ db, prices, now }: Deps) {
             .filter((p) => p.instrument.symbol === symbol)
             .map((p) => {
               const i = p.instrument;
-              const price = i.kind === 'share' ? last.price : round4(Math.max(0, i.right === 'call' ? last.price - i.strike : i.strike - last.price));
+              const price = i.kind === 'share' ? last.price : endWorth(i, last.price);
               return { ...p, price };
             });
           closeAll(state, symbol, 'stopped', closing, at);

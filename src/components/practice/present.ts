@@ -1,5 +1,6 @@
 /** What the practice page says, worked out from `practice.view()`. Pure. */
 import type { Instrument, OrderInput, PracticeOrder, PracticeView, PositionView, RollView, Side } from '../../practice/index.ts';
+import { endWorth } from '../../practice/book.ts';
 import { perShareText } from '../../practice/instruments.ts';
 
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
@@ -167,8 +168,13 @@ export type StoppedStock = ReturnType<typeof stoppedStocks>[number];
 /** What closing a stopped stock will do. `day` is the last price's, ready to show. */
 export function closeStoppedText({ symbol, last, positions }: StoppedStock, day: string) {
   const parts = positions.map((p) => {
-    const unit = p.instrument.kind === 'share' ? 'share' : 'contract';
-    return `${p.qty > 0 ? 'Sells' : 'Buys back'} ${plural(Math.abs(p.qty), unit)} of ${p.name}.`;
+    const i = p.instrument;
+    const count = Math.abs(p.qty);
+    const what = `${p.qty > 0 ? 'Sells' : 'Buys back'} ${plural(count, i.kind === 'share' ? 'share' : 'contract')} of ${p.name}`;
+    if (i.kind === 'share') return `${what}.`;
+    // An option can cost or bring far more than its shares
+    const worth = endWorth(i, last.price);
+    return worth > 0 ? `${what}: you ${p.qty > 0 ? 'are paid' : 'pay'} ${moneyText(worth * 100 * count)}, ${perShareText(worth)} a share.` : `${what} for nothing.`;
   });
   const options = positions.some((p) => p.instrument.kind === 'option') ? ' Options are closed at what that price makes them worth, with nothing for time left.' : '';
   const at = last.worthless

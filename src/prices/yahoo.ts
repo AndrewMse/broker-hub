@@ -71,7 +71,8 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
   /** Good answers are kept for five minutes, and a request already on its way is shared. */
   function get(url: string, news = false): Promise<Result<unknown>> {
     const hit = kept.get(url);
-    if (hit && hit.until > now()) return hit.answer;
+    // Kept for longer than that means the phone's clock has been moved back since
+    if (hit && (hit.until === Infinity || (hit.until > now() && hit.until <= now() + keepMs))) return hit.answer;
     if (kept.size > 200) kept.clear();
     const entry = { until: Infinity, answer: news ? askYahoo(() => request(url, true)) : request(url) };
     kept.set(url, entry);
