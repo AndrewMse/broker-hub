@@ -211,7 +211,7 @@ test('trades that add up don’t prove the average price when a year between the
   const f = await year();
   assert.deepEqual(f.results.map((r) => [r.amount, r.basis]), [[200, 'broker']]);
   assert.match(describeGap(gap(f, 'brokerFigures')!), /because the full purchase history is missing/);
-  await add(csv(all(2025), [line('2025-03-02, 10:00:00', 10, 200, 0), line('2025-04-02, 10:00:00', -10, 210, 600)]));
+  await add(csv(all(2025), [line('2025-03-02, 10:00:00', 10, 200, 0), line('2025-04-02, 10:00:00', -10, 210, 1100)]));
   assert.deepEqual((await year()).results.map((r) => [r.amount, r.basis]), [[700, 'average']]);
 });
 
@@ -220,15 +220,15 @@ test('a year isn’t whole without the last days of the one before, whose share 
   await book.save(connected('2026-01-01'), [sale({ id: '1', at: '2026-03-03T10:00:00', qty: -10, price: 220, realized: 1000 })]);
   const f = await year();
   const missing = gap(f, 'coverage')!;
-  assert.deepEqual([missing.status, missing.late, f.cass.certainty], ['part', { from: '2025-12-31', to: '2025-12-31' }, 'unknown']);
-  assert.match(describeGap(missing), /last days of 2025 count in 2026.*31 December 2025\. Add the statement for 2025/);
+  assert.deepEqual([missing.status, missing.late, f.cass.certainty], ['part', { from: '2025-12-30', to: '2025-12-31' }, 'unknown']);
+  assert.match(describeGap(missing), /last days of 2025 count in 2026.*30 December 2025 to 31 December 2025\. Add the statement for 2025/);
   await add(csv(all(2025), [line('2025-12-31, 10:00:00', -10, 500, 5000)]));
   const whole = await year();
   assert.deepEqual([gap(whole, 'coverage')?.status, whole.totals.net], ['whole', 6000]);
-  // In Europe payment takes two days, so a euro account needs one more
+  // In Europe payment takes two days, so the day before is needed too, whatever is held
   const other = await setup();
-  await other.book.save(connected('2025-12-31', { cash: [{ currency: 'EUR', amount: 1 }] }));
-  assert.deepEqual(gap(await other.year(), 'coverage')?.late, { from: '2025-12-30', to: '2025-12-31' });
+  await other.book.save(connected('2025-12-31'));
+  assert.deepEqual(gap(await other.year(), 'coverage')?.late, { from: '2025-12-30', to: '2025-12-30' });
 });
 
 test('one trade on two neighbouring days: in parts, or with clocks a few seconds apart', async () => {
@@ -336,4 +336,74 @@ test('a closed option alone doesn’t say that the purchase history is missing',
   await book.save(connected(), [put('1', '2026-03-03T10:00:00', -1, 3), put('2', '2026-03-20T16:20:00', 1, 0, { realized: 300, how: 'expired' })]);
   const f = await year();
   assert.deepEqual([f.totals.net, gap(f, 'brokerFigures')], [300, undefined]);
+});
+
+const whole = (qty: number, price: number) => connected('2025-12-01', { holdings: qty ? [holding({ qty, lots: [{ boughtOn: '2026-09-01', qty, price }] })] : [] });
+
+test('two splits that undo each other leave the broker’s own result', async () => {
+  const { book, year } = await setup();
+  // 100 bought at 100; two for one; 100 sold at 60; 100 bought at 80; one for two
+  await book.save(whole(100, 130), [
+    sale({ id: '1', at: '2026-01-05T15:00:00', qty: 100, price: 100, realized: 0 }),
+    sale({ id: '2', at: '2026-06-15T15:00:00', qty: -100, price: 60, realized: 1000 }),
+    sale({ id: '3', at: '2026-09-01T15:00:00', qty: 100, price: 80, realized: 0 }),
+  ]);
+  const f = await year();
+  assert.deepEqual([f.totals.net, f.totals.gainsTax, gap(f, 'brokerFigures')], [1000, 160, { code: 'brokerFigures', count: 1, differs: 1 }]);
+  assert.match(describeGap(gap(f, 'brokerFigures')!), /doesn’t follow from your trades alone\. A share split can do that/);
+});
+
+test('without the broker’s result, only what it says the rest has cost can prove the average', async () => {
+  for (const [cost, basis] of [[80, 'average'], [130, 'broker']] as const) {
+    const { book, year } = await setup();
+    await book.save(whole(100, cost), [
+      sale({ id: '1', at: '2026-01-05T15:00:00', qty: 100, price: 100, realized: 0 }),
+      sale({ id: '2', at: '2026-06-15T15:00:00', qty: -100, price: 60, realized: null }),
+      sale({ id: '3', at: '2026-09-01T15:00:00', qty: 100, price: 80, realized: 0 }),
+    ]);
+    const f = await year();
+    assert.deepEqual([f.results[0].amount, f.results[0].basis, !!gap(f, 'unknownResult')], [basis === 'average' ? -4000 : null, basis, basis === 'broker']);
+  }
+});
+
+test('a day without times that can have gone short uses the broker’s results', async () => {
+  const day = (sold: number, bought: number) => [
+    sale({ id: '1', at: '2026-02-02T12:00:00', qty: 5, price: 100, realized: 0 }),
+    sale({ id: '2', at: '2026-06-15', qty: -10, price: 175, realized: sold }),
+    sale({ id: '3', at: '2026-06-15', qty: 10, price: 200, realized: bought }),
+  ];
+  const short = await setup();
+  await short.book.save(whole(5, 200), day(375, -125));
+  const f = await short.year();
+  assert.deepEqual([f.totals.net, gap(f, 'brokerFigures')], [250, { code: 'brokerFigures', count: 2, order: 2 }]);
+  // The purchase made nothing, so it came first
+  const long = await setup();
+  await long.book.save(whole(5, 200), day(250, 0));
+  const g = await long.year();
+  assert.deepEqual(g.results.map((r) => [Math.round(r.amount! * 100) / 100, r.basis]), [[83.33, 'average']]);
+});
+
+test('a cancellation that fits two trades with different results is a gap, not a guess', async () => {
+  const { book, year } = await setup();
+  const sold = (id: string, realized: number) => put(id, '2026-06-15', -1, 2, { realized });
+  await book.save(connected('2025-12-01'), [sold('1', 100), sold('2', 400), put('9:cancel', '2026-06-16', 1, 2, { realized: 0 })]);
+  const f = await year();
+  assert.deepEqual([gap(f, 'cancelUnclear')?.items.length, f.cass.certainty, f.partial.gains], [1, 'unknown', true]);
+  assert.match(describeGap(gap(f, 'cancelUnclear')!), /cancelled a trade, but it isn’t clear which: 1 at 2 USD, cancelled 16 June 2026/);
+});
+
+test('what was closed for exactly nothing is listed with 0', async () => {
+  const { book, year } = await setup();
+  await book.save(connected('2025-12-01', { holdings: [holding({ id: 'ibkr:4', qty: -5, lots: [] })] }), [
+    put('1', '2026-07-01T15:00:00', -1, 3), put('2', '2026-08-01T15:00:00', 1, 3),
+    // Sold short and bought back
+    sale({ id: '3', holding: 'ibkr:2', at: '2026-07-01T15:00:00', qty: -5, price: 10, realized: 0 }), sale({ id: '4', holding: 'ibkr:2', at: '2026-08-02T15:00:00', qty: 5, price: 10, realized: 0 }),
+    // Opened in another year, which isn't here: the broker says it closes
+    sale({ id: '5', holding: 'ibkr:3', at: '2026-08-03T15:00:00', qty: 5, price: 10, realized: 0, closes: true }),
+    // Only opened
+    sale({ id: '6', holding: 'ibkr:4', at: '2026-08-04T15:00:00', qty: -5, price: 10, realized: 0 }),
+  ]);
+  assert.deepEqual((await year()).results.map((r) => [r.holding, r.lei]), [['ibkr:3', 0], ['ibkr:2', 0], ['ibkr:7', 0]]);
+  const { trades } = readActivityStatement(csv(all(2026), [line('2026-03-02, 10:00:00', -10, 200, 0, { code: 'C;P' }), line('2026-03-03, 10:00:00', 10, 200, 0, { code: 'O' })]));
+  assert.deepEqual(trades.map((t) => t.closes), [true, undefined]);
 });

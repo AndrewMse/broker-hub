@@ -272,3 +272,11 @@ test('a 0 beside something unknown stays unknown', () => {
   assert.equal(portfolioOf([typed([euro], [{ currency: 'RON', amount: 0 }])], 'USD', market, now).totalBase, null);
   assert.equal(brokerAccountsOf([typed([euro], [{ currency: 'USD', amount: 0 }])], 'USD', market, now)[0].valueBase, null);
 });
+
+test('a stock without a broker price that stopped trading after a fall doesn’t stop the history', async () => {
+  const held = connected(100, 5);
+  held.holdings[0].stated = null;
+  const fell = (at: string) => ({ ...month([['2026-12-01', 5], ['2026-12-18', 5]], [], 2), at });
+  assert.equal((await askedWith(held, fell('2026-12-21T17:00:00Z'))).saved, 200);
+  assert.equal((await askedWith(held, fell('2026-12-31T17:00:00Z'))).saved, undefined);
+});
