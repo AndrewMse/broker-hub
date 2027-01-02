@@ -51,9 +51,8 @@ test('a missing part of the year leaves the total and CASS unknown', () => {
 
 test('missing eToro dividends make the total a least amount, and "none" clears it without an empty country', () => {
   const accounts = [{ ...account({ broker: 'etoro', source: 'connected', asOf: '2026-12-14' }) }];
-  const trades = [sale({ broker: 'etoro', holding: 'etoro:1', at: '2026-01-02T10:00:00', realized: 0 })];
-  assert.equal(taxStatus(known({ accounts, trades })), 'atLeast');
-  const none = known({ accounts, trades, inputs: { ...full, dividends: [{ year: 2026, country: 'US', currency: 'RON', gross: 0, withheld: 0 }] } });
+  assert.equal(taxStatus(known({ accounts })), 'atLeast');
+  const none = known({ accounts, inputs: { ...full, dividends: [{ year: 2026, country: 'US', currency: 'RON', gross: 0, withheld: 0 }] } });
   assert.equal(taxStatus(none), 'estimate');
   assert.deepEqual(shownCountries(none), []);
 });
