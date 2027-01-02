@@ -315,7 +315,7 @@ export function HoldingEditor({
         exchange: q.value.listing.exchange || item.exchange || 'Unknown exchange',
         currency: q.value.listing.currency!,
         listingType: q.value.listing.type,
-        stated: { price: q.value.price, on: q.value.at.slice(0, 10) },
+        stated: { price: q.value.price, on: q.value.at },
       }));
     } else {
       setNeedCurrencyConfirm(true);
