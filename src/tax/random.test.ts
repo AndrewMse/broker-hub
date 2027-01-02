@@ -75,7 +75,7 @@ function history({ int, chance }: ReturnType<typeof random>, late: boolean) {
   const held = ids.map(() => ({ lots: [] as { qty: number; cost: number }[], qty: 0, cost: 0 }));
   const truth = { average: new Map<string, number>(), broker: new Map<string, number>() };
   const add = (to: Map<string, number>, key: string, amount: number) => to.set(key, (to.get(key) ?? 0) + amount);
-  const doubled = [false, false];
+  const doubled = [0, 0];
   let number = 0;
   let order = 0;
 
@@ -90,10 +90,11 @@ function history({ int, chance }: ReturnType<typeof random>, late: boolean) {
     if (iso(clock).slice(0, 10) > end) break;
     const thing = int(0, 1);
     const mine = held[thing];
-    // Two for one, and back later: the trades can then add up to what is held
-    if (mine.qty && chance(0.12)) {
+    // Two for one, and back later: the trades can then add up to what is held. Not a third time, which can
+    // leave every figure of the broker as if there had been no split.
+    if (mine.qty && doubled[thing] < 2 && chance(0.12)) {
       const times = !doubled[thing] ? 2 : mine.qty % 2 ? 1 : 0.5;
-      if (times !== 1) doubled[thing] = !doubled[thing];
+      if (times !== 1) doubled[thing]++;
       mine.qty *= times;
       for (const lot of mine.lots) lot.qty *= times;
     }
