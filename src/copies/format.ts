@@ -59,7 +59,7 @@ const tradeOption = shape({
 const trade = shape({
   id: text, broker, holding: text, form: nullable(form), at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
-}, { name: text, option: tradeOption, how: oneOf('assigned', 'exercised', 'expired') });
+}, { name: text, option: tradeOption, how: oneOf('assigned', 'exercised', 'expired'), closes: (v) => v === true });
 const dividend = shape({
   id: text, broker, holding: text, paidOn: validDay, gross: finite, withheld: finite, currency, country: nullable(text),
 }, { name: text });

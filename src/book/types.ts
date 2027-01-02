@@ -74,6 +74,8 @@ export interface BookTrade {
   name?: string;
   /** Options only. Missing on trades saved before this was read. */
   option?: TradeOption;
+  /** Closed something for a result of nought, when the broker says so: an opening trade has nought too */
+  closes?: true;
   /** Booked by the broker itself, when it says how */
   how?: 'assigned' | 'exercised' | 'expired';
 }
