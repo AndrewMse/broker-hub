@@ -12,6 +12,7 @@ import { dayIn } from '@/tax/dates';
 import { rulesFor, taxRules } from '@/tax/rules';
 import { color, space } from '@/theme/tokens';
 import { useRomanianYear, useTaxRecords } from './hooks';
+import { Answered, DividendPairs, TradePairs } from './Pairs';
 import {
   availableYears, brokerName, cassHeadline, countryLines, countryName, describeGap, hasForeignFigures, holdingName, kindName, namesOf,
   lei, leftOutLines, longDate, rateNote, ruleName, shownCountries, splitGaps, taxHeadline, xtbNote, type KnownYear,
@@ -149,6 +150,11 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
           {toCheck.map((gap, index) => (
             <View key={index} style={{ gap: space.s, paddingVertical: space.m }}>
               <Text variant="secondary">{describeGap(gap)}</Text>
+              {gap.code === 'tradesToCheck' && <TradePairs items={gap.items} held={held} ready={!!edit} />}
+              {gap.code === 'dividendsToCheck' && <DividendPairs items={gap.items} held={held} ready={!!edit} />}
+              {edit && gap.code === 'carriedUnknown' && gap.uncovered && (
+                <TaxAction label="Add a statement" onPress={() => router.push('/tax/statement')} />
+              )}
               {edit && gap.code === 'unknownKind' &&
                 gap.items.map((item) => (
                   <TaxAction key={item.holding} label={`Say what ${holdingName(item.holding, held)} is`} onPress={() => edit('instrument', item.holding)} />
@@ -163,7 +169,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
               {edit && gap.code === 'etoroNoDividends' && <TaxAction label="Enter eToro dividends" onPress={() => edit('dividends')} />}
               {edit && gap.code === 'otherIncomeNotTyped' && <TaxAction label="Answer other income" onPress={() => edit('other')} />}
               {edit && (gap.code === 'carriedUnchecked' || gap.code === 'carriedUnknown') && <TaxAction label="Check your declared losses" onPress={() => edit('loss')} />}
-              {edit && gap.code === 'coverage' && gap.broker === 'ibkr' && (
+              {edit && ((gap.code === 'coverage' && gap.broker === 'ibkr') || gap.code === 'assignedAlone' || gap.code === 'dividendsUnclear') && (
                 <TaxAction label="Add a statement" onPress={() => router.push('/tax/statement')} />
               )}
             </View>
@@ -279,6 +285,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
       </Section>
 
       <Section title="What the figures use" bare>
+        <Answered items={year.answered} held={held} ready={!!edit} />
         {covered.map((gap, index) => (
           <Text key={index} variant="secondary" tone="inkMuted">
             {describeGap(gap)}

@@ -4,6 +4,7 @@ import type { PracticeOrder, PositionView, RollView } from '../../practice/index
 import {
   canPractise,
   chartSeries,
+  closeStoppedText,
   closeFrozenText,
   frozenStocks,
   heldPositions,
@@ -16,6 +17,7 @@ import {
   resultFraction,
   rollHref,
   settleText,
+  stoppedStocks,
   unpriced,
 } from './present.ts';
 
@@ -36,6 +38,7 @@ const position = (more: Partial<PositionView>): PositionView => ({
   waitingForClose: false,
   frozen: false,
   byHand: null,
+  stopped: null,
   reopened: null,
   ...more,
 });
@@ -125,4 +128,16 @@ test('settling by hand says what will happen', () => {
   assert.match(sold({ assigned: false, price: 12.5 }), /You pay \$1,250\.00/);
   assert.match(sold({ assigned: false, price: 0 }, 1), /you lose what you paid/);
   assert.match(sold({ assigned: false, price: 0 }), /keep what you were paid/);
+});
+
+test('a stopped stock is closed as a whole, and the confirmation dates the price', () => {
+  const last = { date: '2026-03-10', price: 150 };
+  const positions = [position({ stopped: last }), position({ name: 'AAPL put', instrument: put, qty: -2, stopped: last, frozen: true })];
+  const [stock] = stoppedStocks({ positions });
+  assert.equal(stock.positions.length, 2);
+  assert.deepEqual(frozenStocks({ positions }), []);
+  assert.equal(
+    closeStoppedText(stock, '10 Mar'),
+    'Sells 10 shares of AAPL. Buys back 2 contracts of AAPL put. AAPL is closed at its last known price, $150.00 a share, from 10 Mar. Options are closed at what that price makes them worth, with nothing for time left. There is no fee. Waiting orders on AAPL are cancelled. This can’t be undone.',
+  );
 });

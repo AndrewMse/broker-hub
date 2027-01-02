@@ -7,7 +7,7 @@ import { Button } from '@/components/Button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useActions } from '@/components/practice/actions';
 import { Holdings, Sold } from '@/components/practice/Holdings';
-import { Frozen, Notices, Rolls, Unfinished, Waiting } from '@/components/practice/Orders';
+import { Frozen, Notices, Rolls, Stopped, Unfinished, Waiting } from '@/components/practice/Orders';
 import { heldPositions, isEmpty, orderHref } from '@/components/practice/present';
 import { History, Summary } from '@/components/practice/Summary';
 import { Card, go, LinkRow, Title, Warn } from '@/components/practice/ui';
@@ -43,7 +43,7 @@ export default function PracticePage() {
     setPulled(false);
   }, [refetch]);
   const view = query.data;
-  const unknownPrices = !!view && (view.positions.some((p) => p.price === null && !p.waitingForClose) || view.waiting.some((o) => o.price === null));
+  const unknownPrices = !!view && (view.positions.some((p) => p.price === null && !p.waitingForClose && !p.stopped) || view.waiting.some((o) => o.price === null));
 
   return (
     <>
@@ -64,6 +64,7 @@ export default function PracticePage() {
             )}
             <Summary view={view} />
             <Frozen view={view} actions={actions} />
+            <Stopped view={view} actions={actions} />
             <Rolls view={view} />
             <Unfinished view={view} actions={actions} />
             <Notices view={view} actions={actions} />

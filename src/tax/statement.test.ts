@@ -11,7 +11,7 @@ test('reads every trade once, with its country, and never the name or account', 
     [['ibkr:265598', -10, 1199, 1, 'US', '2026-03-02'], ['ibkr:265598', 10, 0, 1, 'US', '2026-02-02'], ['ibkr:700001', 1, 150, 0, 'US', '2026-03-20']],
   );
   assert.deepEqual(s.instruments.map((i) => i.kind), ['share', 'option']);
-  assert.deepEqual(s.dividends, [{ id: 'div:265598:2026-05-01:USD', broker: 'ibkr', holding: 'ibkr:265598', paidOn: '2026-05-01', gross: 25, withheld: 2.5, currency: 'USD', country: 'US', name: 'APPLE INC' }]);
+  assert.deepEqual(s.dividends, [{ id: 'div:265598:2026-05-01:USD', broker: 'ibkr', holding: 'ibkr:265598', paidOn: '2026-05-01', gross: 25, withheld: 2.5, currency: 'USD', country: 'US', name: 'APPLE INC', rows: [{ gross: 25, withheld: 0, from: '2026-01-01', to: '2026-12-24' }, { gross: 0, withheld: 2.5, from: '2026-01-01', to: '2026-12-24' }] }]);
   assert.doesNotMatch(JSON.stringify(s), /Invented Person|U0000000/);
 });
 
@@ -67,4 +67,10 @@ test('on a day with one doubtful row, the rows surely saved still count as alrea
   const extra = 'Trades,Data,Order,Stocks,USD,AAPL,"2026-03-02, 15:00:00",-2,207,201,414,-1,-80,9,0,C\n';
   const preview = previewImport(readActivityStatement(file.replace('Trades,SubTotal', `${extra}Trades,SubTotal`)), own, []);
   assert.deepEqual([preview.newTrades.length, preview.tradesAlreadyThere], [s.trades.length, 1]);
+});
+
+test('a trade line with a damaged label is counted as unreadable, not dropped', () => {
+  const row = (type: string, kind: string) => `Trades,${type},${kind},Stocks,USD,AAPL,"2026-04-02, 10:00:00",-1,200,201,200,-1,-80,119,0,C\n`;
+  const skipped = (line: string) => readActivityStatement(file.replace('Trades,SubTotal', `${line}Trades,SubTotal`)).skipped.unreadable;
+  assert.deepEqual([skipped(row('D?ta', 'Order')), skipped(row('Data', 'Ord?r')), skipped(row('Data', 'Trade')), skipped(row('SubTotal', ''))], [1, 1, 0, 0]);
 });

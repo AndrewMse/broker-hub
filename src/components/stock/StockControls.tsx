@@ -45,7 +45,7 @@ export function StockTabs<T extends string>({ options, value, onChange }: {
             opacity: pressed ? 0.7 : 1,
           })}
         >
-          <Text variant="secondary" weight={value === option ? 'semibold' : 'regular'} align="center">{option}</Text>
+          <Text maxFontSizeMultiplier={1.3} variant="secondary" weight={value === option ? 'semibold' : 'regular'} align="center">{option}</Text>
         </Pressable>
       ))}
     </View>

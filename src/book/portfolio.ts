@@ -26,7 +26,7 @@ export function instrumentOf(key: string, list: Valued[]): HeldInstrument {
     currency: h.currency,
     price,
     // Only when the price shown is Yahoo's can its day be compared
-    change1D: price !== null && previous && main.quote && price === main.quote.price ? price / previous - 1 : null,
+    change1D: price !== null && previous && main.quote && (main.live || price === main.quote.price) ? main.quote.price / previous - 1 : null,
   };
 }
 
@@ -105,22 +105,32 @@ export function brokerAccountsOf(accounts: BookAccount[], base: Currency, market
   const { byBroker } = portfolioOf(accounts, base, market, now);
   return accounts.map((a, i) => {
     const broker = brokerInfo[a.broker];
-    const own = market.rates.get(broker.accountCurrency);
-    const inOwn = (value: number | null) => (value === null || !own ? null : value / own);
+    const own = broker.accountCurrency;
+    // Straight from each amount's own currency: what is already in the account's currency needs no rate
+    const inOwn = (amount: number | null, currency: string) => {
+      const rate = market.rates.get(own);
+      if (currency === own || amount === 0) return amount;
+      const value = convert(amount, currency, market);
+      return value === null || !rate ? null : value / rate;
+    };
+    const holdings = a.holdings.map((h) => inOwn(valueOf(a, h, market).value, h.currency));
+    const lines = cashLines(a, market);
+    const cash = lines.map((c) => inOwn(c.amount, c.currency));
     const slice = byBroker[i];
     return {
       broker,
       currency: broker.accountCurrency,
-      value: inOwn(slice.valueBase),
-      cash: inOwn(sum(cashLines(a, market).map((c) => c.valueBase))),
+      value: sum([...holdings, ...cash]),
+      cash: sum(cash),
       valueBase: slice.valueBase,
-      cashLeftOut: cashLines(a, market).filter((c) => c.valueBase === null).length,
+      cashLeftOut: cash.filter((v) => v === null).length,
+      baseLeftOut: { holdings: slice.leftOut, cash: lines.filter((c) => c.valueBase === null).length },
       holdingsCount: a.holdings.length,
       instrumentsOffered: null,
       onlyHere: null,
       asOf: slice.asOf,
       source: slice.source,
-      leftOut: slice.leftOut,
+      leftOut: holdings.filter((v) => v === null).length,
     };
   });
 }

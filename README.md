@@ -50,8 +50,8 @@ Buy and sell with $100,000 of practice money, from Overview or a stock's page. I
 
 - US shares and funds, and puts and calls on them, in dollars. Each order costs $1. Prices are delayed, option prices are estimates, and practice shares get no dividends.
 - An order can wait for your price. Waiting orders are checked only while the app is open.
-- A sold put sets its money aside, and a sold call needs the shares. Expiries are settled at that day's closing price, also after the app was closed for weeks. If the exchange was closed that day, the session before counts. If the price never arrives, you can settle by hand once two later sessions have prices.
-- Nothing trades on a price from before the latest session.
+- A sold put sets its money aside, and a sold call needs the shares. Expiries are settled at that day's closing price, also after the app was closed for weeks. If the exchange was closed that day, the session before counts. If the price never arrives, you can settle by hand once two later sessions have prices, or after a week without any.
+- Nothing trades on a price from before the latest session. A stock that stopped trading can be closed by hand at its last price after 30 days. One priced under $0.0001 can be closed by hand at nothing.
 - Roll a sold option in one step. If only the buy back goes through, the app says so and lets you carry on.
 - Safety limits you can change, a pause, a journal with your reasons (also for your real sales), a history download, and a fresh start.
 
@@ -60,7 +60,12 @@ Buy and sell with $100,000 of practice money, from Overview or a stock's page. I
 Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania. **XTB isn't included**, in the tax or in CASS, and the screens say so.
 
 - Results are worked out from your trades and dividends, in lei at the year's average rate. You can type in a rate, old losses, other income, and any dividend the broker didn't report.
-- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known. Only the dates a report or file really holds count as covered.
+- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known. Only the dates a report or file really holds count as covered. A file counts only while the trades it brought are still saved.
+- A year counts as covered only with the last days of the December before it, because those sales can settle in January. A statement for a year without trades can be added too.
+- The average price is used only when every day since the first purchase is covered. Otherwise the broker's own result is used, and the screen says so.
+- The money from an assigned option counts with its shares. A later correction of dividend tax changes the saved dividend.
+- If a file and the connection list a trade that might be the same one, the app asks you: same trade, or two.
+- An old loss is carried forward only when every year in between is covered in full, or when you type in what was left.
 - Anything the app can't work out is listed as left out, never counted as 0.
 - Rates and CASS steps are in a table by year in `src/tax/rules.ts`. They come from news articles and not from the law itself, and a year missing from the table shows as not known yet.
 

@@ -144,8 +144,10 @@ export interface BrokerAccount extends BrokerData {
   value: number | null;
   cash: number | null;
   valueBase: number | null;
-  /** Cash balances not counted because there's no exchange rate */
+  /** Cash balances not counted in `value` because there's no exchange rate */
   cashLeftOut?: number;
+  /** Not counted in `valueBase`, which needs other exchange rates than `value` */
+  baseLeftOut?: { holdings: number; cash: number };
   holdingsCount: number;
   instrumentsOffered: number | null;
   onlyHere: number | null;
@@ -313,6 +315,8 @@ export type OptionsBook = SampleOptionsBook | RealOptionsBook;
 
 export interface StockExposure {
   instrument: HeldInstrument;
+  /** For the stock page. Only for real accounts. */
+  code?: string | null;
   /** "Unknown" when it isn't known */
   sector: string;
   country: string;
@@ -348,6 +352,7 @@ export interface ConcentrationAlert {
 
 export interface Exposure {
   currency: Currency;
+  /** Null when something is missing from it */
   netLiquidation: number | null;
   /** All equity exposure, delta-adjusted */
   equity: number | null;
@@ -624,7 +629,10 @@ export interface TaxInputs {
   /** What a thing is, or where it counts, when the data doesn't say */
   instruments: { holding: string; kind: TaxKind | null; country: string | null }[];
   /** `unreadable`: rows the app couldn't read, so the file doesn't cover its dates by itself */
-  statements: { from: string; to: string; trades: number; unreadable?: number }[];
+  /** `ids`: what the file's rows are saved as. It covers its dates only while all of them are saved. */
+  statements: { from: string; to: string; trades: number; ids?: string[]; unreadable?: number }[];
+  /** "Same trade" or "two trades", for a flagged pair */
+  answers?: { key: string; same: boolean }[];
 }
 
 /** One sale, option result or dividend-free gain that counts this year. */
@@ -733,11 +741,21 @@ export type TaxGap =
       from: string | null;
       to: string | null;
       statement: boolean;
-      /** Rows of an added file for this year that couldn't be read, when the year isn't covered */
+      /** Rows of an added file for this year that couldn't be read */
       unreadable?: number;
+      /** All that is missing: the last days of the year before, whose share sales count in this one */
+      late?: { from: string; to: string };
     }
-  /** Sales taken from the broker's first-in-first-out figure because the full history isn't there */
-  | { code: 'brokerFigures'; count: number }
+  /**
+   * Sales taken from the broker's first-in-first-out figure because the full history isn't there. Of
+   * them, `assigned`: an option behind the shares can't be tied to them. `order`: bought and sold on one
+   * day, with no times to say which came first.
+   */
+  | { code: 'brokerFigures'; count: number; assigned?: number; order?: number }
+  /** Assigned options whose shares aren't in the history: nothing counts their premium */
+  | { code: 'assignedAlone'; count: number }
+  /** An option's premium counts with its shares, which isn't settled, and the other reading changes the year */
+  | { code: 'assignedPremium' }
   | { code: 'unknownCountry'; count: number }
   /** Things no longer held whose type isn't known: counted as shares, which is wrong for crypto */
   | { code: 'unknownKind'; items: { broker: BrokerId; holding: string; sales: number; lastOn: string }[] }
@@ -747,7 +765,7 @@ export type TaxGap =
   /** The US kept clearly more than 10% */
   | { code: 'usOverWithheld' }
   /** A gain of these years can't be worked out, so what is left of a loss isn't known. None of it is used. */
-  | { code: 'carriedUnknown'; years: number[]; countries: string[] }
+  | { code: 'carriedUnknown'; years: number[]; countries: string[]; uncovered?: number[] }
   /** A typed loss may already have been used in these years, which the app has no trades for */
   | { code: 'carriedUnchecked'; years: number[] }
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
@@ -757,8 +775,39 @@ export type TaxGap =
   | { code: 'cassDividends'; contribution: number }
   /** Fund sales in the last days of December, counted in this year, which isn't settled */
   | { code: 'lateFundSale'; count: number }
-  /** A statement and the connection list these days differently */
-  | { code: 'tradesToCheck'; items: { broker: BrokerId; holding: string; on: string }[] };
+  /** Trades that may be one listed twice, by a statement and the connection or by two statements */
+  | { code: 'tradesToCheck'; items: TradePair[] }
+  /** A dividend of a file without an instrument number, counted once with the connection's */
+  | { code: 'dividendsToCheck'; items: DividendPair[] }
+  /** Dividends with a correction that may be counted already, or whose payment isn't saved */
+  | { code: 'dividendsUnclear'; items: { holding: string; on: string; currency: string; gross: number; withheld: number }[] };
+
+export interface TradePair {
+  key: string;
+  broker: BrokerId;
+  holding: string;
+  on: string;
+  currency: string;
+  rows: { from: 'statement' | 'connection'; at: string; qty: number; price: number; realized: number | null }[];
+}
+
+export interface DividendPair {
+  key: string;
+  holding: string;
+  on: string;
+  currency: string;
+  gross: number;
+  names: string[];
+}
+
+/** A pair the owner settled, so the answer can be taken back */
+export interface SettledPair {
+  key: string;
+  what: 'trade' | 'dividend';
+  holding: string;
+  on: string;
+  same: boolean;
+}
 
 /** Amounts left out for lack of an exchange rate, in their own currency. */
 export interface TaxLeftOut {
@@ -793,6 +842,7 @@ export interface RealTaxFigures {
   results: RealTaxResult[];
   leftOut: TaxLeftOut[];
   gaps: TaxGap[];
+  answered: SettledPair[];
 }
 
 export type RealTaxYear = { kind: 'real'; year: number; currency: 'RON'; rule: CountryRule } & (

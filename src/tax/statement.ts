@@ -1,13 +1,15 @@
 import type { TaxKind } from '../api/types.ts';
-import type { BookDividend } from '../book/types.ts';
-import { matchSources } from '../book/cancelled.ts';
+import { mergePayment } from '../book/payments.ts';
+import type { BookDividend, PaymentRow, TradeOption } from '../book/types.ts';
+import { currenciesAt, yahooFromIbkr } from '../brokers/yahooCodes.ts';
+import { fromFile, isMarked, markedId, matchSources, unmarked } from '../book/cancelled.ts';
 import { majorCurrency, unitsPerMajor } from '../prices/parse.ts';
-import { countedDividends } from './year.ts';
+import { matchDividends } from './year.ts';
 import { countedTrades, type TaxTrade } from './trades.ts';
 
 /**
  * An Interactive Brokers activity statement (CSV, English) into the book's trades and dividends, as
- * `readStatement` in Tradeo reads it. Only these sections are looked at: the period, trades, instrument
+ * an older reader did. Only these sections are looked at: the period, trades, instrument
  * information, dividends and withholding. The name and account number are never read.
  */
 
@@ -74,7 +76,42 @@ function periodDay(text: string | undefined) {
   return m && month ? `${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}` : null;
 }
 
-const wanted = new Set(['Statement', 'Trades', 'Financial Instrument Information', 'Dividends', 'Withholding Tax']);
+const wanted = new Set(['Statement', 'Trades', 'Financial Instrument Information', 'Dividends', 'Withholding Tax', 'Cash Report']);
+const totals = new Set(['SubTotal', 'Total', 'Notes']);
+const rowKinds = new Set(['Order', 'Trade', 'ClosedLot', 'Execution', 'SymbolSummary', 'AssetSummary', 'Lot', 'WashSale']);
+interface Listing {
+  row: Record<string, string>;
+  category: string;
+  id: string;
+  isin: string;
+  kind: TaxKind | null;
+  name: string;
+}
+const classOf = (category = '') =>
+  /option/i.test(category) ? 'option' : /cfd/i.test(category) ? 'cfd' : /crypto/i.test(category) ? 'crypto' : /stock/i.test(category) ? 'stock' : category.trim().toLowerCase();
+
+/** What an option is on, from its own row or else its name, "AAPL 20MAR26 190 P". Nothing when a detail is missing. */
+function optionOf(listing: Listing, symbol: string, share: Listing | null, currency: string, units: number): TradeOption | undefined {
+  const m = /^(.+) (\d{2})([A-Z]{3})(\d{2}) ([\d.]+) ([PC])$/.exec(symbol);
+  const month = m ? months.findIndex((x) => x.startsWith(m[3].toLowerCase())) + 1 : 0;
+  const { row } = listing;
+  const expiry = /^\d{4}-\d{2}-\d{2}$/.test(row.Expiry ?? '') ? row.Expiry : m && month ? `20${m[4]}-${String(month).padStart(2, '0')}-${m[2]}` : null;
+  const strike = number(row.Strike) ?? number(m?.[5]);
+  const multiplier = number(row.Multiplier);
+  const right = /^(P|C)/i.exec(row.Type ?? '')?.[1].toUpperCase() ?? m?.[6];
+  if (!expiry || !strike || !multiplier || !right || strike < 0 || multiplier < 0) return undefined;
+  const on = row.Underlying?.trim() || m?.[1] || null;
+  return {
+    underlying: share?.id ? `ibkr:${share.id}` : null,
+    code: yahooFromIbkr(on, share?.row['Listing Exch'] ?? null, currency),
+    symbol: on,
+    kind: right === 'P' ? 'put' : 'call',
+    strike: strike / units,
+    expiry,
+    multiplier,
+  };
+}
+
 const isinCountry = (isin: string | undefined) => (isin && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin) && !isin.startsWith('XS') ? isin.slice(0, 2) : null);
 const round = (x: number) => Math.round(x * 1e8) / 1e8;
 
@@ -82,13 +119,26 @@ export function readActivityStatement(text: string): ImportedStatement {
   if (text.length > maxStatementBytes) throw new StatementError('That file is too large for a statement.');
   const sections: Record<string, Record<string, string>[]> = {};
   const heads: Record<string, string[]> = {};
+  let garbled = 0;
   for (const [section, type, ...cells] of parseCsv(text.replace(/^\uFEFF/, ''))) {
     if (!wanted.has(section)) continue;
     if (type === 'Header') heads[section] = cells;
     else if (type === 'Data' && heads[section]) (sections[section] ||= []).push(Object.fromEntries(heads[section].map((h, i) => [h, cells[i]])));
+    // A dated line of an unknown kind may be a trade or payment the file lost
+    else if (!totals.has(type) && section !== 'Statement' && section !== 'Cash Report' && cells.some((c) => /^\d{4}-\d{2}-\d{2}\b/.test(c))) garbled++;
   }
-  if (!sections.Statement || !(sections.Trades || sections.Dividends || sections['Financial Instrument Information'])) {
+  const title = sections.Statement?.find((r) => r['Field Name'] === 'Title')?.['Field Value'] ?? '';
+  const some = !!(sections.Trades || sections.Dividends || sections['Withholding Tax'] || sections['Financial Instrument Information']);
+  // A year without a single trade or payment has none of these sections
+  if (!sections.Statement || !(some || /^\s*activity statement/i.test(title))) {
     throw new StatementError('This doesn’t look like an Interactive Brokers activity statement. Export it as CSV, in English.');
+  }
+  // The cash report adds up what moved: a file made without the trades or payments themselves says so there
+  const moved = (label: RegExp) => (sections['Cash Report'] ?? []).some((r) => label.test(r['Currency Summary'] ?? '') && number(r.Total));
+  for (const [section, label] of [['Trades', /^Trades \((Sales|Purchase)\)/i], ['Dividends', /^(Dividends|Payment In Lieu)/i], ['Withholding Tax', /^Withholding Tax/i]] as const) {
+    if (!sections[section] && !garbled && moved(label)) {
+      throw new StatementError(`This statement was made without its ${section === 'Trades' ? 'trades' : 'dividends and tax withheld'}. Download the full activity statement.`);
+    }
   }
   const period = sections.Statement.find((r) => r['Field Name'] === 'Period')?.['Field Value'] ?? '';
   const [start, end] = period.split(' - ');
@@ -96,17 +146,31 @@ export function readActivityStatement(text: string): ImportedStatement {
   const to = periodDay(end ?? start);
   if (!from || !to) throw new StatementError('The statement doesn’t say which dates it covers.');
 
-  const info: Record<string, { id: string; country: string | null; kind: TaxKind | null; underlying: string; name: string }> = {};
+  const info = new Map<string, Listing[]>();
   for (const r of sections['Financial Instrument Information'] ?? []) {
-    const category = r['Asset Category'] ?? '';
-    const kind: TaxKind | null = /option/i.test(category) ? 'option' : /cfd/i.test(category) ? 'cfd' : /crypto/i.test(category) ? 'crypto' : /stock/i.test(category) ? (/ETF|FUND/i.test(r.Type ?? '') ? 'fund' : 'share') : null;
+    const category = classOf(r['Asset Category']);
+    const kind: TaxKind | null = category === 'stock' ? (/ETF|FUND/i.test(r.Type ?? '') ? 'fund' : 'share') : category === 'option' || category === 'cfd' || category === 'crypto' ? category : null;
     for (const name of (r.Symbol ?? '').split(',').map((s) => s.trim())) {
-      if (name) info[name] = { id: (r.Conid ?? '').trim(), country: isinCountry(r['Security ID']), kind, underlying: r.Underlying ?? '', name: r.Description || name };
+      if (!name) continue;
+      const listing = { row: r, category, id: (r.Conid ?? '').trim(), isin: (r['Security ID'] ?? '').trim(), kind, name: r.Description || name };
+      const same = info.get(name) ?? [];
+      // A later row about the same thing takes the place of the earlier one
+      info.set(name, [...same.filter((s) => s.id !== listing.id || s.category !== category), listing]);
     }
   }
-  const countryOf = (symbol: string) => info[symbol]?.country ?? info[info[symbol]?.underlying]?.country ?? info[symbol.split(' ')[0]]?.country ?? null;
+  /** What a trade row is about. One symbol can stand for a share and a CFD, or for listings in two currencies. */
+  const listingOf = (symbol: string, category: string, currency: string) => {
+    const same = (info.get(symbol) ?? []).filter((l) => l.category === category);
+    if (same.length < 2) return same[0] ?? null;
+    const fits = same.map((l) => currenciesAt(l.row['Listing Exch'] ?? '')?.includes(currency) ?? null);
+    return fits.filter((f) => f).length === 1 && !fits.includes(null) ? same[fits.indexOf(true)] : null;
+  };
+  /** The share an option or CFD is on, when the file leaves no doubt */
+  const shareOf = (symbol: string, currency: string) => listingOf(symbol, 'stock', currency);
+  const countryOf = (listing: Listing, symbol: string, currency: string) =>
+    isinCountry(listing.isin) ?? isinCountry(shareOf(listing.row.Underlying ?? '', currency)?.isin) ?? (listing.category === 'stock' ? null : (isinCountry(shareOf(symbol.split(' ')[0], currency)?.isin) ?? null));
 
-  const out: ImportedStatement = { from, to, trades: [], dividends: [], instruments: [], skipped: { forex: 0, unreadable: 0, otherPayments: 0 } };
+  const out: ImportedStatement = { from, to, trades: [], dividends: [], instruments: [], skipped: { forex: 0, unreadable: garbled, otherPayments: 0 } };
   const seenHoldings = new Set<string>();
   const occurrences = new Map<string, number>();
 
@@ -114,7 +178,10 @@ export function readActivityStatement(text: string): ImportedStatement {
   // "Order" rows add up their "Trade" rows; counting both would double it
   const level = rows.some((r) => r.DataDiscriminator === 'Order') ? 'Order' : 'Trade';
   for (const r of rows) {
-    if (r.DataDiscriminator !== level) continue;
+    if (r.DataDiscriminator !== level) {
+      if (!rowKinds.has(r.DataDiscriminator ?? '')) out.skipped.unreadable++;
+      continue;
+    }
     if (/forex/i.test(r['Asset Category'] ?? '')) {
       out.skipped.forex++;
       continue;
@@ -124,8 +191,9 @@ export function readActivityStatement(text: string): ImportedStatement {
     const raw = r.Currency ?? '';
     const qty = number(r.Quantity);
     const price = number(r['T. Price']);
-    const conid = info[symbol]?.id;
-    if (!at || !qty || price === null || !conid || !/^[A-Za-z]{3}$/.test(raw)) {
+    const listing = listingOf(symbol, classOf(r['Asset Category']), majorCurrency(raw));
+    const conid = listing?.id;
+    if (!at || !qty || price === null || !listing || !conid || !/^[A-Za-z]{3}$/.test(raw)) {
       out.skipped.unreadable++;
       continue;
     }
@@ -133,13 +201,17 @@ export function readActivityStatement(text: string): ImportedStatement {
     const commission = number(r['Comm/Fee']);
     const realized = number(r['Realized P/L']);
     const holding = `ibkr:${conid}`;
-    const kind = info[symbol].kind;
+    const { kind } = listing;
+    const currency = majorCurrency(raw);
+    const codes = (r.Code ?? '').split(/\s*;\s*/).map((c) => c.trim());
+    const how = codes.includes('A') ? 'assigned' : codes.includes('Ex') ? 'exercised' : codes.includes('Ep') ? 'expired' : null;
+    const option = kind === 'option' ? optionOf(listing, symbol, shareOf(listing.row.Underlying?.trim() || symbol.split(' ')[0], currency), currency, units) : undefined;
     const key = `csv:${conid}:${at[1]}T${at[2] ?? '00:00:00'}:${qty}:${price}`;
     const n = (occurrences.get(key) ?? 0) + 1;
     occurrences.set(key, n);
     out.trades.push({
       // The code "Ca" marks a line that takes an earlier trade back
-      id: `${key}:${n}${/(^|;)\s*Ca\s*(;|$)/.test(r.Code ?? '') ? ':cancel' : ''}`,
+      id: `${key}:${n}${codes.includes('Ca') ? ':cancel' : ''}`,
       broker: 'ibkr',
       holding,
       form: kind === 'fund' ? 'etf' : kind,
@@ -147,19 +219,21 @@ export function readActivityStatement(text: string): ImportedStatement {
       qty,
       price: price / units,
       fee: commission === null ? null : round(0 - commission / units),
-      currency: majorCurrency(raw),
+      currency,
       realized: realized === null ? null : realized / units,
-      country: countryOf(symbol),
-      name: info[symbol].name,
+      country: countryOf(listing, symbol, currency),
+      name: listing.name,
+      ...(option && { option }),
+      ...(how && { how }),
     });
     if (!seenHoldings.has(holding)) {
       seenHoldings.add(holding);
-      out.instruments.push({ holding, kind: info[symbol].kind, name: info[symbol].name });
+      out.instruments.push({ holding, kind, name: listing.name });
     }
   }
 
   // Rows read "KO(US1912161007) Cash Dividend USD 0.51 per Share (Ordinary Dividend)", tax ones end "- US Tax"
-  const found = new Map<string, BookDividend>();
+  const found = new Map<string, BookDividend & { rows: PaymentRow[] }>();
   const taxedBy = new Map<BookDividend, string>();
   for (const [name, isTax] of [['Dividends', false], ['Withholding Tax', true]] as const) {
     for (const r of sections[name] ?? []) {
@@ -188,9 +262,15 @@ export function readActivityStatement(text: string): ImportedStatement {
         continue;
       }
       const currency = majorCurrency(raw);
-      const key = info[m[1]]?.id || `csv-${m[1]}`;
+      const shares = (info.get(m[1]) ?? []).filter((l) => l.category === 'stock');
+      // The number in the row says which listing paid; one that isn't there still has its own line
+      const exact = shares.filter((l) => l.isin === m[2]);
+      const share = exact.length > 1 ? shareOf(m[1], currency) : (exact[0] ?? (shares.length === 1 && !isinCountry(shares[0].isin) ? shares[0] : undefined));
+      const key = share?.id || (shares.length ? `csv-${m[1]}-${m[2]}` : `csv-${m[1]}`);
       const id = `div:${key}:${r.Date}:${currency}`;
-      const line = found.get(id) ?? { id, broker: 'ibkr' as const, holding: `ibkr:${key}`, paidOn: r.Date, gross: 0, withheld: 0, currency, country: isinCountry(m[2]), name: info[m[1]]?.name ?? m[1] };
+      const line = found.get(id) ?? { id, broker: 'ibkr' as const, holding: `ibkr:${key}`, paidOn: r.Date, gross: 0, withheld: 0, currency, country: isinCountry(m[2]), name: share?.name ?? m[1], rows: [] };
+      const money = round(amount / unitsPerMajor(raw));
+      line.rows.push({ gross: isTax ? 0 : money, withheld: isTax ? round(0 - money) : 0, from, to });
       if (isTax) {
         line.withheld = round(line.withheld - amount / unitsPerMajor(raw));
         // A foreign company's US listing is taxed at home
@@ -209,8 +289,15 @@ export interface StatementPreview {
   newTrades: TaxTrade[];
   /** Already saved, from the connection or an earlier statement */
   tradesAlreadyThere: number;
+  /** Dividends to save, with the lines that correct a saved one */
   newDividends: BookDividend[];
+  /** Saved dividends the file changes, or doesn't agree with: `unsure` then */
+  corrections: { before: BookDividend; after: BookDividend }[];
+  /** Lines that change no figure but say when a saved one was booked */
+  confirmed: BookDividend[];
   dividendsAlreadyThere: number;
+  /** What every row of the file is saved as, once the new ones are: see the statements of TaxInputs */
+  standing: string[];
 }
 
 /**
@@ -219,24 +306,72 @@ export interface StatementPreview {
  */
 export function previewImport(statement: ImportedStatement, trades: TaxTrade[], dividends: BookDividend[]): StatementPreview {
   const own = trades.filter((t) => t.broker === 'ibkr');
-  const saved = new Set(own.map((t) => t.id));
+  const saved = new Map(own.map((t) => [unmarked(t.id), t]));
+  // A saved row of the same number with another result is a second listing, not the same row again
+  const differs = (t: TaxTrade) => {
+    const old = saved.get(t.id);
+    return !!old && fromFile(old) && old.realized !== null && t.realized !== null && Math.abs(old.realized - t.realized) > 0.02 && !own.some((o) => o.id === markedId(t.id));
+  };
+  const isSaved = (t: TaxTrade) => saved.has(t.id) && !differs(t);
+  const given = statement.trades.map((t) => (differs(t) ? { ...t, id: markedId(t.id) } : t));
   // Rows saved under the same number are matched first, so that their twin isn't taken for them
-  const rows = [...statement.trades].sort((a, b) => Number(saved.has(b.id)) - Number(saved.has(a.id)));
+  const rows = [...given].sort((a, b) => Number(isSaved(b)) - Number(isSaved(a)));
   // What is saved stands in for the connection, whatever it came from
   const held = countedTrades(own).map((t) => ({ ...t, id: `saved:${t.id}` }));
-  const { copies, doubtful } = matchSources([...held, ...rows]);
-  const newTrades = statement.trades.filter((t) => !saved.has(t.id) && (!copies.has(t) || doubtful.has(t)));
+  const { copies, doubtful, others, unsure } = matchSources([...held, ...rows]);
+  // A new row the book can't tell from a saved one is marked, so that it stays compared with it
+  const asked = new Set(unsure.flatMap((p) => p.rows));
+  const newTrades: TaxTrade[] = [];
+  const standing: string[] = [];
+  for (const t of rows) {
+    const asNew = asked.has(t) || isMarked(t) ? markedId(t.id) : t.id;
+    // Saved before under this number, marked or not
+    const old = isSaved(t) ? saved.get(t.id) : own.find((o) => o.id === markedId(t.id));
+    if (old) standing.push(old.id);
+    else if (copies.has(t) && !doubtful.has(t)) standing.push(...(others.get(t) ?? []).map((o) => o.id.replace(/^saved:/, '')));
+    else {
+      newTrades.push({ ...t, id: asNew });
+      standing.push(asNew);
+    }
+  }
 
   const known = dividends.filter((d) => d.broker === 'ibkr');
-  const ids = new Set(known.map((d) => d.id));
-  const fresh = statement.dividends.filter((d) => !ids.has(d.id));
-  const counts = new Set(countedDividends([...known, ...fresh]).map((d) => d.id));
-  const newDividends = fresh.filter((d) => counts.has(d.id));
+  const ids = new Map(known.map((d) => [d.id, d]));
+  // A line without an instrument number belongs to the saved payment of the same name and day
+  const lines = statement.dividends.map((d) => {
+    if (ids.has(d.id) || !d.holding.startsWith('ibkr:csv-')) return d;
+    const same = known.filter((k) => k.paidOn === d.paidOn && k.currency === d.currency && (!k.country || !d.country || k.country === d.country) && !!k.name && k.name.toUpperCase() === d.name?.toUpperCase());
+    return same.length === 1 ? { ...d, id: same[0].id, holding: same[0].holding } : d;
+  });
+  const fresh = lines.filter((d) => !ids.has(d.id));
+  const match = matchDividends([...known, ...fresh]);
+  const counts = new Set(match.counted.map((d) => d.id));
+  // One taken for the connection's on the amount alone is saved, so that the owner can still be asked
+  const doubted = new Set(match.unsure.map((d) => d.key.split(',')[0]));
+  const corrections: StatementPreview['corrections'] = [];
+  const confirmed: BookDividend[] = [];
+  for (const d of lines) {
+    const before = ids.get(d.id);
+    if (!before) continue;
+    const after = mergePayment(before, d, 'file');
+    if (after.gross !== before.gross || after.withheld !== before.withheld || after.unsure !== before.unsure) corrections.push({ before, after });
+    else if (JSON.stringify(after.rows) !== JSON.stringify(before.rows)) confirmed.push(d);
+  }
+  const corrected = new Set(corrections.map((c) => c.after.id));
+  const newDividends = lines.filter((d) => (ids.has(d.id) ? corrected.has(d.id) : counts.has(d.id) || doubted.has(d.id)));
+  // Each dividend of the file is saved under its own number, or is the connection's of the same day and amount
+  for (const d of lines) {
+    const as = ids.has(d.id) || newDividends.includes(d) ? d : known.find((k) => k.paidOn === d.paidOn && k.currency === d.currency && Math.abs(k.gross - d.gross) < 0.005);
+    if (as) standing.push(as.id);
+  }
   return {
     statement,
     newTrades,
     tradesAlreadyThere: statement.trades.length - newTrades.length,
     newDividends,
+    corrections,
+    confirmed,
     dividendsAlreadyThere: statement.dividends.length - newDividends.length,
+    standing: [...new Set(standing)],
   };
 }

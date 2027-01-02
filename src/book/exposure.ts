@@ -4,6 +4,7 @@ import { optionDelta } from './greeks.ts';
 import { groupKeys } from './groups.ts';
 import type { Market } from './market.ts';
 import { instrumentOf, portfolioOf, valueAccounts } from './portfolio.ts';
+import { oldShares } from './splits.ts';
 import type { BookAccount, BookHolding } from './types.ts';
 import { convert, type Valued } from './value.ts';
 
@@ -21,12 +22,14 @@ function closing(date: string) {
 }
 
 /** The shares an option position moves like, times the price: null without enough to go on. */
-function optionEffect(h: BookHolding, market: Market, now: Date): number | null {
+function optionEffect(account: BookAccount, h: BookHolding, market: Market, now: Date): number | null {
   const o = h.option!;
   const facts = h.code ? market.facts.get(h.code) : undefined;
   const years = (closing(o.expiry) - now.getTime()) / yearMs;
   if (!facts || facts.listing.currency !== h.currency || !facts.volatility1y || !(facts.price > 0) || !(o.strike > 0) || !(years > 0)) return null;
-  return optionDelta(o.kind, facts.price, o.strike, years, facts.volatility1y) * h.qty * o.multiplier * facts.price;
+  // The agreed price may still be from before a split
+  const spot = facts.price * oldShares(account, h, market.facts);
+  return optionDelta(o.kind, spot, o.strike, years, facts.volatility1y) * h.qty * o.multiplier * spot;
 }
 
 export function exposureOf(accounts: BookAccount[], base: Currency, market: Market, now: Date, sectors: ReadonlyMap<string, string> = new Map()): Exposure {
@@ -44,6 +47,8 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     stocks.set(id, found);
     return found;
   };
+  /** Stocks with a holding that couldn't be counted: their total is unknown too */
+  const unsure = new Set<string>();
   const currency = new Map<string, number>();
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v);
   let otherEquity = 0;
@@ -54,7 +59,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
   for (const v of all) {
     const h = v.holding;
     if (h.option) {
-      const effect = convert(optionEffect(h, market, now), h.currency, market);
+      const effect = convert(optionEffect(accounts.find((a) => a.broker === h.broker)!, h, market, now), h.currency, market);
       const s = stock(v);
       if (effect === null) {
         s.options = null;
@@ -69,6 +74,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     // A CFD counts here at its full size
     const size = convert(v.size, h.currency, market);
     if (size === null) {
+      unsure.add(key(h));
       add(leftOut, h.broker, 1);
       continue;
     }
@@ -88,16 +94,20 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     else s.shares += size;
   }
 
+  // A share of the total is certain only when nothing is missing from the total
+  const complete = p.leftOut === 0 && p.cashLeftOut === 0;
+
   const list: StockExposure[] = [...stocks]
     .map(([id, s]) => {
       const gross = s.shares + s.cfd;
-      const total = s.options === null ? null : gross + s.options;
+      const total = s.options === null || unsure.has(id) ? null : gross + s.options;
       const knownSectors = new Set(s.parts.flatMap(({ holding }) => {
         const sector = holding.code && holding.form === 'share' ? sectors.get(holding.code) : undefined;
         return sector ? [sector] : [];
       }));
       return {
         instrument: instrumentOf(id, s.parts),
+        code: (s.parts.find((v) => !v.holding.option && v.holding.code) ?? s.parts.find((v) => v.holding.code))?.holding.code ?? null,
         sector: knownSectors.size === 1 ? [...knownSectors][0] : unknown,
         country: unknown,
         beta: null,
@@ -106,7 +116,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
         options: s.options,
         funds: 0,
         total,
-        share: total !== null && net !== null && net > 0 ? total / net : null,
+        share: complete && total !== null && net !== null && net > 0 ? total / net : null,
         gross,
         viaFunds: [],
       };
@@ -122,12 +132,10 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
   const unsorted = equity ? new Map([[unknown, equity]]) : new Map<string, number>();
   const sectorBuckets = new Map<string, number>([[unknown, otherEquity]]);
   for (const stock of list) add(sectorBuckets, stock.sector, stock.total ?? stock.gross);
-  // A share of the total is certain only when nothing is missing from the total
-  const complete = p.leftOut === 0 && p.cashLeftOut === 0;
 
   return {
     currency: base,
-    netLiquidation: net,
+    netLiquidation: complete ? net : null,
     equity,
     betaWeighted: null,
     spxDown1: null,

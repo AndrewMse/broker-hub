@@ -106,15 +106,12 @@ test('a frozen stock is not closed at an old price', async () => {
   assert.equal((await d.state()).positions.length, 1);
 });
 
-test('expiry waits while the latest price is old', async () => {
+test('expiry needs the close of its own day, not a newer price', async () => {
   const d = desk();
   await d.filled(put(190), 'sell', 1);
   d.world.close('AAPL', '2026-03-20', 200);
   d.world.stock('AAPL', 200, { at: march2 });
   d.at('2026-03-23T15:00:00Z');
-  await d.practice.catchUp();
-  assert.equal((await d.state()).positions.length, 1);
-  d.world.stock('AAPL', 200, { at: '2026-03-23T14:59:00Z' });
   await d.practice.catchUp();
   assert.equal((await d.state()).positions.length, 0);
 });

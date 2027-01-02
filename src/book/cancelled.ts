@@ -3,11 +3,26 @@ import type { BookTrade } from './types.ts';
 
 /** Which trades stand: copies of the same trade from two sources, and cancelled ones. Pure. */
 
+/** What the owner said about a flagged pair. It stops applying when a trade in the pair changes or goes. */
+export interface Answer {
+  key: string;
+  same: boolean;
+}
+
 /** A broker's line that takes an earlier trade back. */
 export const isCancel = (t: Pick<BookTrade, 'id'>) => t.id.endsWith(':cancel');
 
 /** Where a trade came from: a statement file and the connection can both list it. */
-const fromFile = (t: BookTrade) => t.id.startsWith('csv:');
+export const fromFile = (t: Pick<BookTrade, 'id'>) => t.id.startsWith('csv:');
+/**
+ * The mark on a file row that may be a second listing of a trade saved before it: it is then compared
+ * with file rows too. Rows of one file are otherwise all different trades.
+ */
+const marked = /:again(?=(:cancel)?$)/;
+export const isMarked = (t: Pick<BookTrade, 'id'>) => marked.test(t.id);
+export const unmarked = (id: string) => id.replace(marked, '');
+export const markedId = (id: string) => (isCancel({ id }) ? `${unmarked(id).slice(0, -':cancel'.length)}:again:cancel` : `${unmarked(id)}:again`);
+const dayOf = (t: Pick<BookTrade, 'at'>) => t.at.slice(0, 10);
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-6;
 /** A file rounds the price it works out for a summed row */
 const samePrice = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-4, Math.abs(a) * 5e-5);
@@ -37,13 +52,13 @@ function judge(file: BookTrade[], connection: BookTrade[]): Verdict {
   const within = known && few.every((x) => x! >= Math.min(...(many as number[])) - 60 && x! <= Math.max(...(many as number[])) + 60);
   if (!known || within) return agree === false ? 'unsure' : 'same';
   // Whole hours apart: the two clocks are set to different zones
-  const zone = file.length === 1 && connection.length === 1 && (times[0][0]! - times[1][0]!) % 3600 === 0;
+  const zone = few.length === 1 && many.some((x) => (x! - few[0]!) % 3600 === 0);
   if (agree === false) return 'other';
   return zone && agree ? 'same' : 'unsure';
 }
 
-/** Rows of one size at one price add up to `target`. Gives up rather than search for ever. */
-function partsOf<T extends BookTrade>(target: T, rows: T[], verdict: Verdict): T[] | null {
+/** Rows that add up to `target` in size, and pass `fits`. Gives up rather than search for ever. */
+function addingUp<T extends BookTrade>(target: T, rows: T[], fits: (picked: T[]) => boolean): T[] | null {
   const sorted = [...rows].sort((a, b) => Math.abs(b.qty) - Math.abs(a.qty));
   const picked: T[] = [];
   let steps = 20_000;
@@ -54,8 +69,7 @@ function partsOf<T extends BookTrade>(target: T, rows: T[], verdict: Verdict): T
       if (next < -1e-6) continue;
       picked.push(sorted[i]);
       if (Math.abs(next) <= 1e-6) {
-        const [file, connection] = fromFile(target) ? [[target], picked] : [picked, [target]];
-        if (picked.length > 1 && judge(file, connection) === verdict) return true;
+        if (picked.length > 1 && fits(picked)) return true;
       } else if (search(i + 1, next)) return true;
       picked.pop();
     }
@@ -64,86 +78,106 @@ function partsOf<T extends BookTrade>(target: T, rows: T[], verdict: Verdict): T
   return search(0, Math.abs(target.qty)) ? picked : null;
 }
 
-export interface Unsure {
+const partsOf = <T extends BookTrade>(target: T, rows: T[], verdict: Verdict) =>
+  addingUp(target, rows, (picked) => (fromFile(target) ? judge([target], picked) : judge(picked, [target])) === verdict);
+
+export interface Unsure<T = BookTrade> {
   broker: BrokerId;
   holding: string;
-  /** The day, as the broker wrote it */
+  /** The first day of the pair, as the broker wrote it */
   on: string;
+  /** Names the pair and its figures, for the owner's answer */
+  key: string;
+  rows: T[];
 }
 
 export interface Matched<T> {
-  /** Rows another source's rows already stand for: not to be counted */
+  /** Rows another row already stands for: not to be counted */
   copies: Set<T>;
   /** Those of `copies` that may not be copies after all */
   doubtful: Set<T>;
-  /** For a row in a matched group, the other source's rows of that group */
+  /** For a row in a matched group, the other rows of that group */
   others: Map<T, T[]>;
-  /** Where the two sources can't be squared */
-  unsure: Unsure[];
+  /** Pairs that can't be squared, waiting for the owner */
+  unsure: Unsure<T>[];
+  /** Pairs the owner settled */
+  answered: (Unsure<T> & { same: boolean })[];
+}
+
+/** `drop`: the rows that go if both sides are the same trade */
+interface Found<T> {
+  keep: T[];
+  drop: T[];
+}
+
+const keyOf = (rows: BookTrade[]) =>
+  rows
+    .map((t) => [unmarked(t.id), t.at, t.qty, t.price, t.fee, t.currency, t.realized].join(','))
+    .sort()
+    .join(' ');
+
+const hour = 3600;
+/** Seconds from `a` to `b`, null when a time isn't known */
+const between = (a: BookTrade, b: BookTrade) =>
+  clock(a) === null || clock(b) === null ? null : (Date.parse(`${b.at.slice(0, 19)}Z`) - Date.parse(`${a.at.slice(0, 19)}Z`)) / 1000;
+
+/**
+ * The rows that may be `row` on a neighbouring day: two clocks can put one trade on two days, whole
+ * hours apart, give or take a minute. One row, or several that add up to it.
+ */
+function acrossDays<T extends BookTrade>(row: T, rows: T[]): T[] | null {
+  const near = rows.flatMap((t) => {
+    const apart = between(row, t);
+    return apart !== null && Math.abs(apart) <= 24 * hour + 60 ? [{ t, apart }] : [];
+  });
+  const hoursOf = (apart: number) => Math.round(apart / hour);
+  const whole = (apart: number) => Math.abs(apart - hoursOf(apart) * hour) <= 60;
+  const one = near.find(({ t, apart }) => whole(apart) && dayOf(t) !== dayOf(row) && sameTotals([row], [t]));
+  if (one) return [one.t];
+  for (const hours of new Set(near.filter((n) => whole(n.apart)).map((n) => hoursOf(n.apart)))) {
+    // The parts of one order can be filled over some time
+    const parts = near.filter((n) => Math.abs(n.apart - hours * hour) <= hour).map((n) => n.t);
+    const found = addingUp(row, parts, (picked) => picked.some((t) => dayOf(t) !== dayOf(row)) && picked.some((t) => whole(between(row, t)!)) && sameTotals([row], picked));
+    if (found) return [...found];
+  }
+  return null;
 }
 
 /**
  * A statement and the connection can both list a trade, and a row of either can add up several of the
  * other's. Rows are matched by holding, direction, currency, day, time where known, quantity and
  * price. A matched group counts once, as the connection has it. Everything unmatched counts, unless a
- * bigger row may hold it: then only the bigger one does, and the day is shown to check.
+ * bigger row may hold it: then only the bigger one does, and the pair is shown to check. A marked file
+ * row is compared with the other file rows too. The owner's answers settle pairs either way.
  */
-export function matchSources<T extends BookTrade>(trades: T[]): Matched<T> {
-  const out: Matched<T> = { copies: new Set(), doubtful: new Set(), others: new Map(), unsure: [] };
-  const groups = new Map<string, { file: T[]; connection: T[] }>();
+export function matchSources<T extends BookTrade>(trades: T[], answers: Answer[] = []): Matched<T> {
+  const out: Matched<T> = { copies: new Set(), doubtful: new Set(), others: new Map(), unsure: [], answered: [] };
+  const found: Found<T>[] = [];
+  const groups = new Map<string, T[]>();
+  const kin = (t: T) => [t.broker, t.holding, Math.sign(t.qty), t.currency, isCancel(t)].join('|');
   for (const t of trades) {
-    const key = [t.broker, t.holding, t.at.slice(0, 10), Math.sign(t.qty), t.currency, isCancel(t)].join('|');
-    const group = groups.get(key) ?? { file: [], connection: [] };
-    (fromFile(t) ? group.file : group.connection).push(t);
-    groups.set(key, group);
+    const key = `${kin(t)}|${dayOf(t)}`;
+    const group = groups.get(key);
+    if (group) group.push(t);
+    else groups.set(key, [t]);
   }
 
-  for (const group of groups.values()) {
-    if (!group.file.length || !group.connection.length) continue;
-    let { file, connection } = group;
-    const note = () => {
-      const t = group.file[0];
-      if (!out.unsure.some((u) => u.broker === t.broker && u.holding === t.holding && u.on === t.at.slice(0, 10))) {
-        out.unsure.push({ broker: t.broker, holding: t.holding, on: t.at.slice(0, 10) });
-      }
-    };
-    const take = (f: T[], c: T[], verdict: Verdict) => {
-      for (const t of f) {
-        out.copies.add(t);
-        if (verdict === 'unsure') out.doubtful.add(t);
-        out.others.set(t, c);
-      }
-      for (const t of c) out.others.set(t, f);
-      file = file.filter((t) => !f.includes(t));
-      connection = connection.filter((t) => !c.includes(t));
-      if (verdict === 'unsure') note();
-    };
-
-    for (const verdict of ['same', 'unsure'] as const) {
-      // One row each
-      for (const f of [...file]) {
-        const found = connection.filter((c) => judge([f], [c]) === verdict);
-        const gap = (c: T) => Math.abs((clock(f) ?? 0) - (clock(c) ?? 0));
-        if (found.length) take([f], [found.sort((a, b) => gap(a) - gap(b))[0]], verdict);
-      }
-      // One row that adds up several
-      for (const f of [...file].sort((a, b) => Math.abs(b.qty) - Math.abs(a.qty))) {
-        const parts = partsOf(f, connection, verdict);
-        if (parts) take([f], [...parts], verdict);
-      }
-      for (const c of [...connection].sort((a, b) => Math.abs(b.qty) - Math.abs(a.qty))) {
-        const parts = partsOf(c, file, verdict);
-        if (parts) take([...parts], [c], verdict);
-      }
-      // All that is left of both
-      if (file.length && connection.length && judge(file, connection) === verdict) take([...file], [...connection], verdict);
+  /** `keep` stands for `drop`; `doubtful`: the owner is asked */
+  const take = (keep: T[], drop: T[], doubtful: boolean) => {
+    for (const t of drop) {
+      out.copies.add(t);
+      if (doubtful) out.doubtful.add(t);
+      out.others.set(t, keep);
     }
+    for (const t of keep) out.others.set(t, [...(out.others.get(t) ?? []), ...drop]);
+    if (doubtful) found.push({ keep, drop });
+  };
 
-    if (!file.length || !connection.length) continue;
-    note();
-    // A bigger row at about the same time may be a total that holds the smaller ones
-    const close = (a: T, b: T) => clock(a) === null || clock(b) === null || Math.abs(clock(a)! - clock(b)!) <= 3600;
-    for (const [big, small] of [[file, connection], [connection, file]]) {
+  // A bigger row at about the same time may be a total that holds the smaller ones
+  const close = (a: T, b: T) => clock(a) === null || clock(b) === null || Math.abs(clock(a)! - clock(b)!) <= 3600;
+  const leftOver = (file: T[], other: T[]) => {
+    const dropped: T[] = [];
+    for (const [big, small] of [[file, other], [other, file]]) {
       for (const row of big) {
         if (out.copies.has(row)) continue;
         let room = Math.abs(row.qty);
@@ -153,37 +187,165 @@ export function matchSources<T extends BookTrade>(trades: T[]): Matched<T> {
           room -= qty;
           out.copies.add(part);
           out.doubtful.add(part);
+          dropped.push(part);
         }
       }
+    }
+    // With no row inside another, "the same" keeps the side with more
+    const smaller = Math.abs(size(file)) <= Math.abs(size(other)) ? file : other;
+    const drop = dropped.length ? dropped : smaller;
+    found.push({ keep: [...file, ...other].filter((t) => !drop.includes(t)), drop });
+  };
+
+  const waitingFor = new Map<T[], { file: T[]; connection: T[] }>();
+  for (const group of groups.values()) {
+    let file = group.filter(fromFile);
+    let connection = group.filter((t) => !fromFile(t));
+    const settle = (f: T[], c: T[], verdict: Verdict) => {
+      take(c, f, verdict === 'unsure');
+      file = file.filter((t) => !f.includes(t));
+      connection = connection.filter((t) => !c.includes(t));
+    };
+
+    if (file.length && connection.length) {
+      for (const verdict of ['same', 'unsure'] as const) {
+        // One row each
+        for (const f of [...file]) {
+          const matches = connection.filter((c) => judge([f], [c]) === verdict);
+          const gap = (c: T) => Math.abs((clock(f) ?? 0) - (clock(c) ?? 0));
+          if (matches.length) settle([f], [matches.sort((a, b) => gap(a) - gap(b))[0]], verdict);
+        }
+        // One row that adds up several
+        for (const f of [...file].sort((a, b) => Math.abs(b.qty) - Math.abs(a.qty))) {
+          const parts = partsOf(f, connection, verdict);
+          if (parts) settle([f], [...parts], verdict);
+        }
+        for (const c of [...connection].sort((a, b) => Math.abs(b.qty) - Math.abs(a.qty))) {
+          const parts = partsOf(c, file, verdict);
+          if (parts) settle([...parts], [c], verdict);
+        }
+        // All that is left of both
+        if (file.length && connection.length && judge(file, connection) === verdict) settle([...file], [...connection], verdict);
+      }
+    }
+    waitingFor.set(group, { file, connection });
+  }
+
+  const kinOf = new Map<string, T[]>();
+  for (const t of trades) {
+    const list = kinOf.get(kin(t));
+    if (list) list.push(t);
+    else kinOf.set(kin(t), [t]);
+  }
+  for (const list of kinOf.values()) {
+    if (!list.some(fromFile) || list.every(fromFile)) continue;
+    const free = (t: T) => !out.copies.has(t) && !out.others.has(t);
+    for (const row of list) {
+      if (!free(row)) continue;
+      const found = acrossDays(row, list.filter((t) => free(t) && fromFile(t) !== fromFile(row)));
+      if (!found) continue;
+      if (fromFile(row)) take(found, [row], true);
+      else take([row], found, true);
+    }
+  }
+
+  for (const [group, left] of waitingFor) {
+    const free = (t: T) => !out.copies.has(t) && !out.others.has(t);
+    const [file, connection] = [left.file.filter(free), left.connection.filter(free)];
+    if (file.length && connection.length) leftOver(file, connection);
+
+    // Marked rows, known to be a second listing of something, against everything else still counted, its match
+    // or not: any likeness is a question
+    const waiting = new Set(found.flatMap((p) => [...p.keep, ...p.drop]).filter(isMarked));
+    let again = group.filter((t) => isMarked(t) && !out.copies.has(t) && !waiting.has(t));
+    if (!again.length) continue;
+    const rest = group.filter((t) => !isMarked(t) && !out.copies.has(t));
+    const alike = (row: T, rows: T[]) => partsOf(row, rows, 'same') ?? partsOf(row, rows, 'unsure');
+    for (const row of rest) {
+      const parts = alike(row, again);
+      if (!parts) continue;
+      take([row], [...parts], true);
+      again = again.filter((t) => !parts.includes(t));
+    }
+    again = again.filter((row) => {
+      const one = rest.find((t) => judge([row], [t]) !== 'other');
+      const parts = one ? [one] : alike(row, rest);
+      if (parts) take([...parts], [row], true);
+      return !parts;
+    });
+    // Two clocks can have put the parts on two days
+    again = again.filter((row) => {
+      const parts = acrossDays(row, kinOf.get(kin(row))!.filter((t) => !isMarked(t) && !out.copies.has(t)));
+      if (parts) take(parts, [row], true);
+      return !parts;
+    });
+    const near = rest.filter((t) => again.some((row) => close(row, t)));
+    if (near.length) leftOver(again, near);
+  }
+
+  for (const { keep, drop } of found) {
+    const rows = [...keep, ...drop];
+    const key = keyOf(rows);
+    const pair = { broker: rows[0].broker, holding: rows[0].holding, on: rows.map(dayOf).sort()[0], key, rows };
+    const answer = answers.find((a) => a.key === key);
+    if (!answer) {
+      out.unsure.push(pair);
+      continue;
+    }
+    out.answered.push({ ...pair, same: answer.same });
+    for (const t of drop) {
+      out.doubtful.delete(t);
+      if (answer.same) {
+        out.copies.add(t);
+        out.others.set(t, keep);
+      } else {
+        out.copies.delete(t);
+        out.others.delete(t);
+      }
+    }
+    for (const t of keep) {
+      const others = (out.others.get(t) ?? []).filter((o) => !drop.includes(o));
+      out.others.set(t, answer.same ? [...others, ...drop] : others);
     }
   }
   return out;
 }
 
+/** Not later, as far as is known: the day alone counts when a time is missing */
+function notAfter(a: BookTrade, b: BookTrade) {
+  if (dayOf(a) !== dayOf(b)) return dayOf(a) < dayOf(b);
+  return clock(a) === null || clock(b) === null || clock(a)! <= clock(b)!;
+}
+
 /**
- * The trades without the cancelled ones: each cancellation goes together with the latest trade it
- * undoes, and with the other source's copies of both. A cancellation whose trade isn't there stays,
- * since only the broker knows what it changed. Pure.
+ * The trades without the cancelled ones: each cancellation goes together with the trade it undoes, and
+ * with the other source's copies of both. That is the trade of the same number, or else the nearest
+ * earlier one, never a later one. A cancellation whose trade isn't there stays, since only the broker
+ * knows what it changed. Pure.
  */
-export function withoutCancelled<T extends BookTrade>(trades: T[]): T[] {
+export function withoutCancelled<T extends BookTrade>(trades: T[], answers: Answer[] = []): T[] {
   if (!trades.some(isCancel)) return trades;
-  const { copies, others } = matchSources(trades);
+  const { copies, others } = matchSources(trades, answers);
   const gone = new Set<T>();
   const drop = (t: T) => {
     gone.add(t);
     for (const other of others.get(t) ?? []) gone.add(other);
   };
+  const number = (t: T) => unmarked(t.id).replace(/:cancel$/, '');
   // The connection's first: a file's copy of one of its cancellations goes with it
   for (const cancel of trades.filter(isCancel).sort((a, b) => Number(copies.has(a)) - Number(copies.has(b)))) {
     if (gone.has(cancel)) continue;
-    const undone = trades
-      .filter(
-        (t) =>
-          !isCancel(t) && !gone.has(t) && !copies.has(t) && t.broker === cancel.broker && t.holding === cancel.holding && t.currency === cancel.currency &&
-          near(t.qty, -cancel.qty) && near(t.price, cancel.price) && t.at.slice(0, 10) <= cancel.at.slice(0, 10),
-      )
-      // From the same source when it can be
-      .sort((a, b) => Number(fromFile(b) === fromFile(cancel)) - Number(fromFile(a) === fromFile(cancel)) || b.at.localeCompare(a.at))[0];
+    const alike = trades.filter(
+      (t) => !isCancel(t) && !gone.has(t) && t.broker === cancel.broker && t.holding === cancel.holding && t.currency === cancel.currency && near(t.qty, -cancel.qty) && near(t.price, cancel.price),
+    );
+    const own = (t: T) => fromFile(t) === fromFile(cancel);
+    const agrees = (t: T) => t.realized !== null && cancel.realized !== null && Math.abs(t.realized + cancel.realized) <= 0.02;
+    const undone =
+      alike.find((t) => number(t) === number(cancel)) ??
+      alike
+        .filter((t) => (own(t) || !copies.has(t)) && notAfter(t, cancel))
+        // From the same source when it can be. Between two at the same time, the one with the same result.
+        .sort((a, b) => Number(own(b)) - Number(own(a)) || b.at.localeCompare(a.at) || Number(agrees(b)) - Number(agrees(a)))[0];
     if (!undone) continue;
     drop(undone);
     drop(cancel);

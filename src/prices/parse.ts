@@ -156,24 +156,24 @@ export function closeFrom(c: Chart, date: string, now: number): CloseAnswer {
   const shut = c.timezone === 'America/New_York' && !isTradingDay(date);
   const day = shut ? previousTradingDay(date) : date;
   const bar = c.bars.find((b) => b.date === day);
-  if (bar) {
-    const priceAt = c.priceTime === null ? null : inZone(c.priceTime, c.timezone);
-    const end = c.session ? inZone(c.session.end, c.timezone) : null;
-    // While the session is on, the day's "close" is only the price so far
-    const running = day === today && !(end && end.date === day && now / 1000 >= c.session!.end);
-    if (closed(bar) && !running) return { ok: true, value: { date: day, close: bar.close } };
-    // An empty close: the last price counts only when it is from that day, at or after the end
-    if (c.price !== null && priceAt?.date === day && end && priceAt.time >= end.time) {
-      return { ok: true, value: { date: day, close: c.price } };
-    }
-  }
+  const priceAt = c.priceTime === null ? null : inZone(c.priceTime, c.timezone);
+  const end = c.session ? inZone(c.session.end, c.timezone) : null;
+  // Without that day's own session times, the usual 16:00
+  const ends = end && end.date === day ? end.time : 16 * 3600;
+  const atClose = priceAt?.date === day && priceAt.time >= ends;
+
+  // The day's bar is only the price so far until the answer's own market time reaches the close
+  const final = priceAt === null ? day < today : priceAt.date > day || atClose;
+  if (closed(bar) && final) return { ok: true, value: { date: day, close: bar.close } };
+  // No close in the bar, or no bar: a market price from that day, at or after its close, is the close
+  if (!closed(bar) && atClose && c.price !== null) return { ok: true, value: { date: day, close: c.price } };
 
   const later = c.bars.filter((b) => b.date > date && closed(b)).length;
   const before = c.bars.filter((b) => b.date < date).filter(closed).at(-1);
   return later >= 2 && before ? { ...notYet, byHand: { date: before.date, close: before.close } } : notYet;
 }
 
-/* ---------- Facts, worked out as Tradeo does ---------- */
+/* ---------- Facts ---------- */
 
 const mean = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length;
 

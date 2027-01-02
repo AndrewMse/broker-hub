@@ -56,25 +56,34 @@ export function createPriceAlerts({ db, facts, now, enabled, notify }: Deps) {
      * Adds the alerts of sold options, never a second waiting one for a line. A waiting alert that ends sooner is made to
      * last longer, and an ended one starts again with the new date and expiry. Returns how many lines changed.
      */
-    addMany: (alerts: PriceAlert[]) => db.write(async (tx) => {
-      const all = await readFrom(tx);
-      let changed = 0;
-      for (const alert of alerts) {
-        if (covered(all, alert)) continue;
-        const same = all.filter((a) => sameLine(a, alert));
-        const waiting = same.find((a) => a.status.is === 'on');
-        // One that ran out before today's price, unchecked, has ended too and needs a new date
-        const ran = waiting?.until != null && waiting.until < alert.basis;
-        const old = waiting ?? same[0];
-        if (!old && all.length >= alertLimit) continue;
-        const next = waiting && !ran ? { ...waiting, until: alert.until } : { ...alert, id: old?.id ?? alert.id };
-        await insert(tx, [next]);
-        if (old) all[all.indexOf(old)] = next;
-        else all.push(next);
-        changed++;
+    async addMany(alerts: PriceAlert[]) {
+      // A waiting alert from before a split compares an old price, so it can't just last longer
+      const splits = new Map<string, string>();
+      const before = await db.read(readFrom);
+      for (const code of new Set(before.filter((a) => a.status.is === 'on' && alerts.some((b) => sameLine(a, b))).map((a) => a.code))) {
+        const found = await facts(code);
+        if (found.ok) for (const s of found.value.splits) if (s.ratio !== 1 && s.date > (splits.get(code) ?? '')) splits.set(code, s.date);
       }
-      return changed;
-    }),
+      return db.write(async (tx) => {
+        const all = await readFrom(tx);
+        let changed = 0;
+        for (const alert of alerts) {
+          const same = all.filter((a) => sameLine(a, alert));
+          const waiting = same.find((a) => a.status.is === 'on');
+          // One that ran out before today's price, unchecked, has ended too and needs a new date
+          const ran = !!waiting && ((waiting.until !== null && waiting.until < alert.basis) || (splits.get(alert.code) ?? '') > waiting.basis);
+          if (!ran && covered(all, alert)) continue;
+          const old = waiting ?? same[0];
+          if (!old && all.length >= alertLimit) continue;
+          const next = waiting && !ran ? { ...waiting, until: alert.until } : { ...alert, id: old?.id ?? alert.id };
+          await insert(tx, [next]);
+          if (old) all[all.indexOf(old)] = next;
+          else all.push(next);
+          changed++;
+        }
+        return changed;
+      });
+    },
 
     /**
      * Turns a reached alert on again, against a current price. Refused when it would go off at once or the same line is

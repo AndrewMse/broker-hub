@@ -45,14 +45,16 @@ test('dividends and other income count toward CASS', () => {
 test('carried losses: oldest first, 70% of the gain, over several years, gone after five', () => {
   const inputs = typed({ losses: [{ year: 2025, country: 'US', amount: 1000, leftAtStartOf: null }, { year: 2024, country: 'US', amount: 500, leftAtStartOf: 2025 }] });
   const trades = [sale({ at: '2025-03-02', realized: 1000 }), sale({ realized: 800 })];
-  const f = run({ trades, inputs });
+  const accounts = [account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] })];
+  const f = run({ accounts, trades, inputs });
   // 2025 gain 1000: 500 of the 2024 loss used then. 2026 gain 800: 560 of the 2025 loss, 440 left.
   assert.deepEqual(f.carried.map((l) => [l.lossYear, l.usedBefore, l.usedNow, l.left, l.lastYear]), [[2024, 500, 0, 0, 2029], [2025, 0, 560, 440, 2030]]);
   assert.deepEqual([country(f, 'US').carriedUsed, country(f, 'US').taxable, country(f, 'US').tax, country(f, 'US').lossLeft], [560, 240, 38, 440]);
   // Its CASS would differ only if a step were crossed
   assert.equal(gap(f, 'carriedAndCass'), undefined);
 
-  const in2027 = run({ year: 2027, today: '2027-06-01', trades: [...trades, sale({ at: '2027-02-01', realized: 100 })], inputs });
+  const longer = [account({ asOf: '2027-06-01', covered: [{ from: '2024-12-01', to: '2027-06-01' }] })];
+  const in2027 = run({ accounts: longer, year: 2027, today: '2027-06-01', trades: [...trades, sale({ at: '2027-02-01', realized: 100 })], inputs });
   assert.deepEqual(in2027.carried.map((l) => [l.lossYear, l.usedBefore, l.usedNow, l.left]), [[2024, 500, 0, 0], [2025, 560, 70, 370]]);
 
   const old = typed({ losses: [{ year: 2020, country: 'US', amount: 900, leftAtStartOf: 2026 }, { year: 2021, country: 'US', amount: 100, leftAtStartOf: 2026 }] });
@@ -61,10 +63,12 @@ test('carried losses: oldest first, 70% of the gain, over several years, gone af
 });
 
 test('carried losses only meet their own country, and the app says which years it could not check', () => {
-  const f = run({ trades: [sale({ realized: 1000 })], inputs: typed({ losses: [{ year: 2024, country: 'IE', amount: 900, leftAtStartOf: null }, { year: 2023, country: 'US', amount: 50, leftAtStartOf: null }] }) });
+  const accounts = [account({ covered: [{ from: '2023-12-01', to: '2026-12-30' }] })];
+  const f = run({ accounts, trades: [sale({ realized: 1000 })], inputs: typed({ losses: [{ year: 2024, country: 'IE', amount: 900, leftAtStartOf: null }, { year: 2023, country: 'US', amount: 50, leftAtStartOf: null }] }) });
   assert.equal(country(f, 'US').carriedUsed, 50);
   assert.deepEqual([country(f, 'IE').carriedUsed, country(f, 'IE').lossLeft], [0, 900]);
-  assert.deepEqual(gap(f, 'carriedUnchecked')!.years, [2024, 2025]);
+  // There are no rules for 2024 here, so its use of the loss can't be worked out
+  assert.deepEqual(gap(f, 'carriedUnchecked')!.years, [2024]);
 });
 
 test('both country rules', () => {
@@ -185,7 +189,7 @@ test('how much of the year the data covers', () => {
   assert.equal(of({ accounts: [account({ asOf: '2026-12-31' })], today: '2027-01-01' }).status, 'whole');
   assert.equal(of({ year: 2025, today: '2026-12-15' }).status, 'part'); // 365 days back from 30 December 2026
   assert.equal(of({ accounts: [account({ source: 'typed' })] }).status, 'none');
-  const statements = [{ from: '2025-01-01', to: '2025-12-31', trades: 0 }];
+  const statements = [{ from: '2024-12-01', to: '2025-12-31', trades: 0 }];
   const old = of({ year: 2025, inputs: typed({ statements }) });
   assert.deepEqual([old.status, old.statement], ['whole', true]);
   // Its trades were removed with the account: it no longer covers anything
@@ -261,7 +265,7 @@ test('what can’t be decided between a file and the connection is shown to chec
   ]) {
     const f = run({ trades });
     assert.equal(f.results.length, 1);
-    assert.deepEqual(gap(f, 'tradesToCheck')?.items, [{ broker: 'ibkr', holding: 'ibkr:1', on: '2026-03-02' }]);
+    assert.deepEqual(gap(f, 'tradesToCheck')?.items.map((i) => [i.broker, i.holding, i.on, i.rows.length]), [['ibkr', 'ibkr:1', '2026-03-02', 2]]);
     assert.equal(f.cass.certainty, 'unknown');
   }
 });
@@ -280,7 +284,7 @@ test('only the dates an answer really covers count as covered', () => {
   assert.deepEqual([of([december]).status, of([december]).from], ['part', '2026-12-01']);
   assert.equal(run({ accounts: [december], today: '2027-01-02' }).cass.certainty, 'unknown');
   // Earlier answers still count, when they join up
-  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-02', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
+  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2025-12-31', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
   assert.equal(of([joined]).status, 'whole');
   const holed = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-01', to: '2026-06-01' }, { from: '2026-06-05', to: '2026-12-31' }] });
   assert.equal(of([holed]).status, 'part');
@@ -300,12 +304,13 @@ test('a carried loss is not known when an earlier year’s gain can’t be worke
   const earlier = sale({ at: '2025-03-02', currency: 'USD', realized: 10000 });
   const now = sale({ currency: 'RON', realized: 10000 });
   const rate = (currency: string) => (currency === 'RON' ? 1 : 4);
-  assert.equal(run({ trades: [earlier, now], inputs, rate }).totals.gainsTax, 1600);
+  const accounts = [account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] })];
+  assert.equal(run({ accounts, trades: [earlier, now], inputs, rate }).totals.gainsTax, 1600);
   for (const [why, trades, rates] of [
     ['no rate', [earlier, now], (_: string, year: number) => (year === 2025 ? null : 4)],
     ['unknown result', [{ ...earlier, realized: null }, now], rate],
   ] as const) {
-    const f = run({ trades: [...trades], inputs, rate: rates });
+    const f = run({ accounts, trades: [...trades], inputs, rate: rates });
     assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown, country(f, 'US').carryUnknown], [1600, true, true], why);
     assert.deepEqual(gap(f, 'carriedUnknown'), { code: 'carriedUnknown', years: [2025], countries: ['US'] }, why);
   }
@@ -331,4 +336,80 @@ test('a mismatch in an earlier year matters only when this year’s figure is wo
   const old = [sell('a', -4, 100, 40, '2025-05-04T10:00:00'), sell('csv:a:1', -10, 106, 100, '2025-05-04T10:00:00')];
   const f = run({ accounts: [account({ source: 'typed' })], trades: [...old, sale({ at: '2026-03-02T10:00:00' })] });
   assert.equal(gap(f, 'tradesToCheck'), undefined);
+});
+
+const loss2024 = typed({ losses: [{ year: 2024, country: 'US', amount: 10000, leftAtStartOf: null }] });
+
+test('a carried loss needs every earlier year it passes through covered whole', () => {
+  const dec = account({ asOf: '2026-12-15', covered: [{ from: '2025-12-01', to: '2026-12-15' }] });
+  const trades = [sale({ at: '2025-12-03T10:00:00', realized: 1 }), sale({ realized: 10000 })];
+  const f = run({ accounts: [dec], trades, inputs: loss2024 });
+  assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown, country(f, 'US').carryUnknown], [1600, true, true]);
+  assert.deepEqual(gap(f, 'carriedUnknown'), { code: 'carriedUnknown', years: [2025], countries: ['US'], uncovered: [2025] });
+  // That year's statement settles it, and so does typing what was left later
+  const statements = [{ from: '2024-12-01', to: '2025-12-31', trades: 0 }];
+  assert.equal(run({ accounts: [dec], trades, inputs: { ...loss2024, statements } }).carried[0].unknown, undefined);
+  const left = typed({ losses: [{ year: 2024, country: 'US', amount: 3000, leftAtStartOf: 2026 }] });
+  const g = run({ accounts: [dec], trades, inputs: left });
+  assert.deepEqual([g.carried[0].usedNow, gap(g, 'carriedUnknown')], [3000, undefined]);
+  // A plain connection with the whole year and no old loss says nothing new
+  const plain = run({ accounts: [account({ asOf: '2026-12-31' })], today: '2027-01-02', trades: [sale()] });
+  assert.deepEqual([gap(plain, 'carriedUnknown'), gap(plain, 'carriedUnchecked'), gap(plain, 'tradesToCheck'), gap(plain, 'dividendsToCheck'), plain.answered], [undefined, undefined, undefined, undefined, []]);
+});
+
+const twice = (id: string, realized: number, at = '2026-03-02T10:00:00', more = {}) => sale({ id, qty: -10, price: 100, realized, at, ...more });
+
+test('a mismatch in an earlier year that a carried loss rests on is shown, and the loss is not known', () => {
+  const trades = [twice('o', 10000, '2025-03-03T10:00:00'), twice('csv:o:1', 2000, '2025-03-03T10:00:00'), sale({ realized: 10000 })];
+  const both = account({ asOf: '2026-12-15', covered: [{ from: '2024-12-01', to: '2026-12-15' }] });
+  const f = run({ accounts: [both], trades, inputs: loss2024 });
+  assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown], [1600, true]);
+  assert.equal(gap(f, 'tradesToCheck')?.items[0].on, '2025-03-03');
+  assert.deepEqual(gap(f, 'carriedUnknown')?.years, [2025]);
+});
+
+test('dividends from a file match the connection one to one, by country', () => {
+  const loose = (code: string) => dividend({ id: `div:csv-${code}:2026-05-01:USD`, holding: `ibkr:csv-${code}`, paidOn: '2026-05-01', gross: 7, country: 'DK', name: code });
+  const other = dividend({ paidOn: '2026-05-01', gross: 7, name: 'AAA' });
+  assert.equal(run({ dividends: [loose('NOVOb'), loose('ORSTEDa'), other] }).totals.dividendsGross, 21);
+  // The same country: one of the two is the connection's, and that is said
+  const dk = dividend({ paidOn: '2026-05-01', gross: 7, country: 'DK', name: 'A COMPANY' });
+  const f = run({ dividends: [loose('NOVOb'), loose('ORSTEDa'), dk] });
+  assert.deepEqual([f.totals.dividendsGross, gap(f, 'dividendsToCheck')?.items.length], [14, 1]);
+  const same = run({ dividends: [loose('NOVOb'), { ...dk, name: 'NOVOb' }] });
+  assert.deepEqual([same.totals.dividendsGross, gap(same, 'dividendsToCheck')], [7, undefined]);
+});
+
+test('the same trade on two neighbouring days, whole hours apart, is counted once and shown to check', () => {
+  const f = run({ trades: [twice('a', 10, '2026-03-03T01:00:00'), twice('csv:a:1', 10, '2026-03-02T20:00:00')] });
+  assert.deepEqual([f.results.length, gap(f, 'tradesToCheck')?.items.length], [1, 1]);
+  const apart = run({ trades: [twice('a', 10, '2026-03-03T01:10:00'), twice('csv:a:1', 10, '2026-03-02T20:00:00')] });
+  assert.deepEqual([apart.results.length, gap(apart, 'tradesToCheck')], [2, undefined]);
+});
+
+test('a flagged pair can be settled either way, until one of the two changes', () => {
+  const trades = [twice('a', 1199), twice('csv:a:1', 1150)];
+  const first = run({ trades });
+  const key = gap(first, 'tradesToCheck')!.items[0].key;
+  assert.deepEqual([first.results.length, first.answered], [1, []]);
+  const settled = (same: boolean, list = trades) => run({ trades: list, inputs: typed({ answers: [{ key, same }] }) });
+  assert.deepEqual([settled(true).results.length, gap(settled(true), 'tradesToCheck'), settled(true).answered[0].same], [1, undefined, true]);
+  assert.deepEqual([settled(false).results.length, gap(settled(false), 'tradesToCheck'), settled(false).answered[0].same], [2, undefined, false]);
+  assert.equal(countedTrades(trades, [{ key, same: false }]).length, 2);
+  assert.equal(resultsOf(trades, [account()], 'issuer', typed({ answers: [{ key, same: false }] })).length, 2);
+  // One of the two changed, or went: the answer no longer applies
+  assert.equal(gap(settled(false, [twice('a', 1200), trades[1]]), 'tradesToCheck')?.items.length, 1);
+  assert.deepEqual(settled(false, [trades[0]]).answered, []);
+});
+
+test('a flagged dividend can be settled either way', () => {
+  const dividends = [
+    dividend({ id: 'div:csv-AAA:2026-05-01:USD', holding: 'ibkr:csv-AAA', paidOn: '2026-05-01', gross: 7, name: 'AAA' }),
+    dividend({ paidOn: '2026-05-01', gross: 7, name: 'A COMPANY' }),
+  ];
+  const key = gap(run({ dividends }), 'dividendsToCheck')!.items[0].key;
+  for (const [same, gross] of [[true, 7], [false, 14]] as const) {
+    const f = run({ dividends, inputs: typed({ answers: [{ key, same }] }) });
+    assert.deepEqual([f.totals.dividendsGross, gap(f, 'dividendsToCheck'), f.answered.map((a) => [a.what, a.same])], [gross, undefined, [['dividend', same]]]);
+  }
 });

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { Panel } from '@/components/Section';
 import { Text } from '@/components/Text';
+import { oldShares } from '@/book/splits';
 import type { BookAccount, BookHolding } from '@/book/types';
 import { brokerInfo } from '@/brokers/info';
 import { estimate, roll, sharesPerContract, supports, usable } from '@/find/calculations';
@@ -10,6 +11,7 @@ import { useFindFacts } from '@/find/queries';
 import { dataDate, shortDate } from '@/lib/format';
 import { expiryMoment } from '@/logic/options';
 import type { Right } from '@/logic/options';
+import type { StockFacts } from '@/prices/types';
 import { Choice, Choices, dollars, Events, Expiry, Field, nextToNothing, noHistory, nothing, NumberField, stack, unsupported, useNumberField } from './Controls';
 import { StockPicker } from './StockPicker';
 
@@ -20,6 +22,7 @@ export function Roll({ initial, accounts, pending, failed, now, today }: {
   const sold = accounts.flatMap((a) => a.holdings).filter((h) => h.form === 'option' && h.qty < 0);
   const keyOf = (h: BookHolding) => `${h.broker}:${h.id}`;
   const holding = sold.find((h) => keyOf(h) === selected);
+  const account = holding && accounts.find((a) => a.holdings.includes(holding));
   const option = holding?.option;
   return (
     <View style={stack}>
@@ -38,7 +41,8 @@ export function Roll({ initial, accounts, pending, failed, now, today }: {
           : !openDate(option.expiry, now) ? <Text>This option has already expired or its expiry is unknown.</Text>
           : <RollNumbers key={keyOf(holding)} code={holding.code} now={now} today={today}
               right={option.kind} oldExpiry={option.expiry} oldStrike={option.strike} contracts={-holding.qty}
-              firstPrice={originalPrice(holding)} />}
+              firstPrice={originalPrice(holding)}
+              splitSince={(facts) => !!account && !!holding.code && oldShares(account, holding, new Map([[holding.code, facts]])) !== 1} />}
     </View>
   );
 }
@@ -85,8 +89,10 @@ function TypedRoll({ initial, accounts, now, today }: { initial: string; account
   );
 }
 
-function RollNumbers({ code, right, oldExpiry, oldStrike, contracts, firstPrice, now, today }: {
+function RollNumbers({ code, right, oldExpiry, oldStrike, contracts, firstPrice, splitSince, now, today }: {
   code: string; right: Right; oldExpiry: string; oldStrike: number; contracts: number; firstPrice: number | null;
+  /** The stock has split since the saved option was last updated, so its agreed price is an old one */
+  splitSince?: (facts: StockFacts) => boolean;
   now: Date; today: string;
 }) {
   const [query] = useFindFacts([code]);
@@ -98,7 +104,8 @@ function RollNumbers({ code, right, oldExpiry, oldStrike, contracts, firstPrice,
   const back = useNumberField();
   const next = useNumberField();
   const facts = query.data;
-  const eligible = facts && supports(facts.listing);
+  const split = !!facts && !!splitSince?.(facts);
+  const eligible = facts && !split && supports(facts.listing);
   const oldValue = eligible ? estimate(facts, right, oldStrike, oldExpiry, now) : null;
   const newValue = eligible && strike.value !== null ? estimate(facts, right, strike.value, expiry, now) : null;
   const oldEstimate = usable(oldValue);
@@ -112,7 +119,8 @@ function RollNumbers({ code, right, oldExpiry, oldStrike, contracts, firstPrice,
       <Text>Current agreed price {dollars(oldStrike)} · expires {shortDate(oldExpiry, true)}</Text>
       {query.isPending && <Text>Loading price history…</Text>}
       {query.isError && <><Text>{query.error.message}</Text><Choice onPress={() => void query.refetch()}>Retry {code}</Choice></>}
-      {facts && !eligible && <Text>{unsupported}</Text>}
+      {split && <Text>{code} has split since this option was last updated, so its agreed price and number of contracts are out of date. Update the account first, or type in the option as your broker shows it now.</Text>}
+      {facts && !split && !eligible && <Text>{unsupported}</Text>}
       {eligible && <>
         <Text>Latest share price · {dollars(facts.price)} · {dataDate(facts.at)}</Text>
         {!facts.volatility1y && <Text>{noHistory} You can enter prices from your broker.</Text>}
