@@ -24,7 +24,11 @@ export function readNews(value: unknown, code: string, now: number): Result<Stor
   if (!Array.isArray(rows) || rows.length > 20) return { ok: false, problem: 'unreadable' };
   // Videos and the like are left out; only a story that can't be read counts against the answer
   const wanted = rows.filter((row) => !row || typeof row !== 'object' || row.type === 'STORY' || typeof row.type !== 'string');
-  const stories = wanted.flatMap((row): Story[] => {
+  // A search also finds stories about others. Without any stocks named it can't be told, so those stay.
+  const elsewhere = (row: any) => Array.isArray(row?.relatedTickers) && row.relatedTickers.length > 0 &&
+    !row.relatedTickers.some((t: unknown) => typeof t === 'string' && t.toUpperCase() === code.toUpperCase());
+  const about = wanted.filter((row) => !elsewhere(row));
+  const stories = about.flatMap((row): Story[] => {
     if (!row || typeof row !== 'object' || row.type !== 'STORY') return [];
     const id = text(row.uuid, 100);
     const title = text(row.title, 500);
@@ -35,5 +39,5 @@ export function readNews(value: unknown, code: string, now: number): Result<Stor
         time < 946684800 || time * 1000 > now + 300_000) return [];
     return [{ id, code, title, source, url, at: new Date(time * 1000).toISOString() }];
   });
-  return stories.length || !wanted.length ? { ok: true, value: stories } : { ok: false, problem: 'unreadable' };
+  return stories.length || !about.length ? { ok: true, value: stories } : { ok: false, problem: 'unreadable' };
 }

@@ -6,7 +6,7 @@ import type { Market } from './market.ts';
 import { instrumentOf, portfolioOf, valueAccounts } from './portfolio.ts';
 import { oldShares, splitsIn } from './splits.ts';
 import type { BookAccount, BookHolding } from './types.ts';
-import { convert, type Valued } from './value.ts';
+import { convert, halfSplit, type Valued } from './value.ts';
 
 /**
  * The real Exposure answer. Company sectors come from exact listings. Country and fund contents are unknown. Pure.
@@ -27,8 +27,10 @@ function optionEffect(account: BookAccount, h: BookHolding, market: Market, now:
   const facts = h.code ? market.facts.get(h.code) : undefined;
   const years = (closing(o.expiry) - now.getTime()) / yearMs;
   if (!facts || facts.listing.currency !== h.currency || !facts.volatility1y || !(facts.price > 0) || !(o.strike > 0) || !(years > 0)) return null;
+  const splits = splitsIn(market);
+  if (halfSplit(market.quotes.get(h.code!) ?? facts, splits.get(h.code!))) return null;
   // The agreed price may still be from before a split
-  const spot = facts.price * oldShares(account, h, splitsIn(market));
+  const spot = facts.price * oldShares(account, h, splits);
   return optionDelta(o.kind, spot, o.strike, years, facts.volatility1y) * h.qty * o.multiplier * spot;
 }
 
@@ -102,7 +104,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
       const gross = s.shares + s.cfd;
       const total = s.options === null || unsure.has(id) ? null : gross + s.options;
       const knownSectors = new Set(s.parts.flatMap(({ holding }) => {
-        const sector = holding.code && holding.form === 'share' ? sectors.get(holding.code) : undefined;
+        const sector = holding.code && (holding.form === 'share' || holding.form === 'cfd') ? sectors.get(holding.code) : undefined;
         return sector ? [sector] : [];
       }));
       return {

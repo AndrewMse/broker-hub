@@ -12,9 +12,10 @@ export const exposureAnswers = (book: Book): Partial<Api> => ({
     const accounts = await book.accounts();
     const market = await loadMarket(accounts, currency, prices);
     const codes = new Set(accounts.flatMap((account) => account.holdings.flatMap((holding) => {
-      if (!holding.code || holding.form !== 'share') return [];
+      if (!holding.code || (holding.form !== 'share' && holding.form !== 'cfd')) return [];
       const type = market.quotes.get(holding.code)?.listing.type;
-      return !type || type === 'stock' ? [holding.code] : [];
+      // A CFD can be on anything
+      return type === 'stock' || (!type && holding.form === 'share') ? [holding.code] : [];
     })));
     const sectors = new Map<string, string>();
     await Promise.all([...codes].map(async (code) => {
