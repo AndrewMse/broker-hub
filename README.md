@@ -55,7 +55,9 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 - eToro needs every day of the year covered, weekends included, because coins trade then too.
 - When a gain isn't sure, CASS and what is left of older losses show as not known if it could change them.
 - A short sale opened at several prices uses the broker's result and is marked as not final when the average price gives another one.
-- A closed CFD uses the broker's own result and counts as final.
+- A closed CFD uses the broker's own result and counts as final. eToro gives that result in dollars, so a CFD priced in another currency is listed as left out for now.
+- CASS counts dividends after the tax already withheld.
+- Losses from before 2024 can be used for 7 years and later ones for 5, together up to 70% of a year's gain.
 - An old loss that passes through a year missing from the rules table, such as 2024, shows as not known if that year had a gain, until you type in what was left.
 - Real shares and coins closed at eToro are always marked as not final, because its history lists closed positions and not every purchase.
 - Adding a statement again fills in details that were missing from trades already saved.
@@ -63,7 +65,7 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 - If a file and the connection list a trade that might be the same one, the app asks you: same trade, or two.
 - An old loss is carried forward only when every year in between is covered in full, or when you type in what was left.
 - Anything the app can't work out is listed as left out, never counted as 0.
-- Rates and CASS steps are in a table by year in `src/tax/rules.ts`. They come from news articles and not from the law itself, and a year missing from the table shows as not known yet.
+- Rates and CASS steps are in a table by year in `src/tax/rules.ts`. Most come from news articles; how long losses last and how dividends count for CASS come from the tax code. A year missing from the table shows as not known yet.
 
 ## Features
 
