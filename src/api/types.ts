@@ -747,9 +747,12 @@ export type TaxGap =
   /**
    * Sales taken from the broker's first-in-first-out figure because the full history isn't there. Of
    * them, `assigned`: an option behind the shares can't be tied to them. `order`: bought and sold on one
-   * day, with no times to say which came first.
+   * day, with no times to say which came first. `differs`: the broker's results don't follow from the
+   * trades, as after a split.
    */
-  | { code: 'brokerFigures'; count: number; assigned?: number; order?: number }
+  | { code: 'brokerFigures'; count: number; assigned?: number; order?: number; differs?: number }
+  /** Cancellations that could be about more than one trade, or about none that is here */
+  | { code: 'cancelUnclear'; items: { broker: BrokerId; holding: string; on: string; qty: number; price: number; currency: string }[] }
   /** Assigned options whose shares aren't in the history: nothing counts their premium */
   | { code: 'assignedAlone'; count: number }
   /** An option's premium counts with its shares, which isn't settled, and the other reading changes the year */

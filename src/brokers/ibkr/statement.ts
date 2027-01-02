@@ -254,6 +254,7 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
       realized: realized === null ? null : realized / units,
       country: countryOf(isin),
       name: factsOf(attrs)?.name ?? text(attrs, 'description', 'symbol') ?? undefined,
+      ...(realized === 0 && /\bC\b/.test(attrs.openCloseIndicator ?? '') && { closes: true as const }),
       ...optionExtras(attrs, currency, units),
     }];
   });

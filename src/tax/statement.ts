@@ -225,6 +225,7 @@ export function readActivityStatement(text: string): ImportedStatement {
       name: listing.name,
       ...(option && { option }),
       ...(how && { how }),
+      ...(realized === 0 && codes.includes('C') && { closes: true as const }),
     });
     if (!seenHoldings.has(holding)) {
       seenHoldings.add(holding);
