@@ -25,6 +25,7 @@ import { useStockCode } from '@/components/stock/use-stock-code';
 import { SwitchTabs } from '@/components/SwitchTabs';
 import { TaxCard } from '@/components/tax/TaxCard';
 import { Text } from '@/components/Text';
+import { WorthALook } from '@/components/worth/WorthALook';
 import { missingValue, dataDate, money, moneyOrUnknown, optionLabel, percent, quantity } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
 import { buildOverview, leftOutText, type LeftOutItem, type OverviewBrokerCard, type OverviewTaxSection } from '@/logic/overview';
@@ -271,6 +272,8 @@ export default function Overview() {
               ))}
             </View>
           )}
+
+          {mode === 'real' && <WorthALook />}
 
           {refreshFailures.length > 0 && (
             <View

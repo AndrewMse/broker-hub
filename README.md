@@ -42,7 +42,7 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 - eToro's closed trades are read up to 10,000 back. With more than that, or if eToro stops answering, the app says that trades are missing.
 - A copy of your data is saved on the phone every day, without keys. You can also save one elsewhere, or restore one, in Settings.
 
-The market list, the calendar, the trade preview and income still work only with the sample data, and say so.
+The market list, the calendar and the trade preview still work only with the sample data, and say so.
 
 ## Tax
 
@@ -74,7 +74,10 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 | **Portfolio** | Total value across brokers, a bar-field price chart you can scrub, the broker split, and merged positions. |
 | **Exposure** | Delta-adjusted stock exposure. ETFs and index CFDs are looked through to their constituents and beta-weighted to the S&P 500. Concentration limits (15% per stock, 50% per sector) flag when you're over. |
 | **Options** | Covered calls and cash-secured puts are paired with the shares or cash backing them. Includes Black-Scholes Greeks and assignment-risk flags (ITM near expiry, earnings or ex-dividend before expiry). |
-| **Income & wheel** | Twelve months of premium income net of buybacks and commissions, and wheel cycles rebuilt from trade history (put → assigned → covered call → called away). |
+| **Income & wheel** | For your own accounts: what closed options made by month and by stock, what your shares cost after that income, and each stock's story from sold put to shares to sold call. Read from Interactive Brokers trades; a month the history doesn't reach shows as unknown. The sample shows twelve months of premium income net of buybacks and commissions, and wheel cycles rebuilt from trade history (put → assigned → covered call → called away). |
+| **Find** | Compares the prices you could agree on when selling a put or a call, what each pays, and what happens at each share price, including moving a sold option to a later date. Option prices are estimates from how much the stock moves, not quotes: you can type in your broker's price. |
+| **What if** | What everything, or one stock, would be worth after a fall or a rise, and which sold options would then be past their price. |
+| **Worth a look** | On Overview: options close to their price or about to expire, old data, and tax dates. It never says what to buy or sell. |
 | **Markets** | Indexes, stocks, ETFs, crypto, forex, commodities and bonds, each showing the forms every broker offers it in. |
 | **Trade preview** | Buy/sell sheet that compares every route (broker × form) by fee and spread, preselects the cheapest usable one, and explains why the others can't be quoted. |
 | **Calendar** | Earnings and ex-dividend dates for what you hold, the short options still open on each date, and projected dividends net of withholding. |
@@ -170,6 +173,8 @@ src/
   watchlist/              Stocks you follow, and the stock page's data
   news/                   Headlines for what you hold and follow
   price-alerts/           Saved alerts and the check that settles them
+  find/, income/          Comparing options to sell, and what closed ones made
+  whatif/, worth/         A fall or rise in prices, and what deserves a look
   tax/                    Tax rules by year, results, older statements, closing a loss
   mock-server/            Sample data
     brokers/etoro.ts      Raw eToro-shaped payloads + adapter
@@ -199,7 +204,6 @@ src/
 
 - [ ] More brokers: Trading 212, Revolut
 - [ ] Real IBKR Greeks via a market data subscription (the mock uses Black-Scholes)
-- [ ] Options chain in the trade preview and a roll helper for calls near assignment
 - [ ] Tax: XTB accounts, and official BNR rates
 - [ ] Editable concentration limits
 - [ ] Dark mode (colors are already tokens)
