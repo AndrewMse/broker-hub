@@ -82,19 +82,20 @@ const worthSaying = 5;
 function sharePrices(valued: ReturnType<typeof valueAccounts>, market: Market) {
   const splits = splitsIn(market);
   const shares = valued.flatMap(({ account, values }) =>
-    values.filter((v) => !v.holding.option && v.price !== null && v.price > 0).map((v) => ({ holding: v.holding, price: v.price! / oldShares(account, v.holding, splits) })),
+    values.filter((v) => !v.holding.option && v.price !== null && v.price > 0).map((v) => ({ holding: v.holding, now: v.price!, unsettled: v.unsettled, price: v.price! / oldShares(account, v.holding, splits) })),
   );
   return (h: BookHolding): number | null => {
-    const old = oldShares(valued.find(({ account }) => account.broker === h.broker)!.account, h, splits);
+    const account = valued.find((v) => v.account.broker === h.broker)!.account;
+    const old = oldShares(account, h, splits);
     const same = shares.filter(({ holding: s }) => s.currency === h.currency &&
       ((h.code !== null && s.code === h.code) || (h.isin !== null && s.isin === h.isin)));
     const held = same.find((v) => v.holding.broker === h.broker) ?? same[0];
-    if (held) return held.price * old;
+    // One answer of a connected broker counts a split for both or for neither
+    if (held?.holding.broker === h.broker && account.source !== 'typed') return held.now;
+    if (held) return held.unsettled ? null : held.price * old;
     if (!h.code) return null;
-    const quote = market.quotes.get(h.code);
-    if (quote && halfSplit(quote, splits.get(h.code)?.splits ?? [])) return null;
-    const found = [quote, market.facts.get(h.code)].find((f) => f && f.listing.currency === h.currency && f.price > 0);
-    return found ? found.price * old : null;
+    const found = [market.quotes.get(h.code), market.facts.get(h.code)].find((f) => f && f.listing.currency === h.currency && f.price > 0);
+    return found && !halfSplit(found, splits.get(h.code)) ? found.price * old : null;
   };
 }
 

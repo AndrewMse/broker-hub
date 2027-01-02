@@ -54,3 +54,25 @@ test('oversized responses are refused before JSON parsing', async () => {
   }) });
   assert.deepEqual(await prices.news(['AAPL']), { ok: false, problem: 'unreadable' });
 });
+
+test('a story only about other stocks isn’t this stock’s news', () => {
+  const [story] = JSON.parse(fixture).news.filter((row: { type: string }) => row.type === 'STORY');
+  const read = (relatedTickers: unknown) => readNews({ news: [{ ...story, relatedTickers }] }, 'AAPL', now);
+  const count = (relatedTickers: unknown) => { const r = read(relatedTickers); return r.ok ? r.value.length : r.problem; };
+  assert.deepEqual([['MSFT', 'AAPL'], ['aapl'], undefined, []].map(count), [1, 1, 1, 1]);
+  assert.equal(count(['OTHER']), 0);
+});
+
+test('an answer that can’t be read isn’t kept, so trying again asks again', async () => {
+  let asked = 0;
+  const prices = createPrices({ now: () => now, fetch: async () => {
+    asked += 1;
+    return { status: 200, text: async () => (asked === 1 ? '{"news":"?"}' : fixture), json: async () => ({}) };
+  } });
+  assert.equal((await prices.news(['AAPL'])).ok, false);
+  assert.equal((await prices.news(['AAPL'])).ok, true);
+  asked = 0;
+  await prices.quote('AAPL');
+  await prices.quote('AAPL');
+  assert.equal(asked, 2);
+});

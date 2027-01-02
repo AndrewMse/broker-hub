@@ -48,10 +48,8 @@ const when = (days: number) => (days === 0 ? 'today' : days === 1 ? 'tomorrow' :
 function spotOf(account: BookAccount, h: BookHolding, market: Market) {
   if (!h.code || !splitsKnown(account, h.code, market)) return null;
   const splits = splitsIn(market);
-  const quote = market.quotes.get(h.code);
-  if (quote && halfSplit(quote, splits.get(h.code)?.splits ?? [])) return null;
-  const found = quote ?? market.facts.get(h.code);
-  return found && found.listing.currency === h.currency && found.price > 0 ? found.price * oldShares(account, h, splits) : null;
+  const found = market.quotes.get(h.code) ?? market.facts.get(h.code);
+  return found && !halfSplit(found, splits.get(h.code)) && found.listing.currency === h.currency && found.price > 0 ? found.price * oldShares(account, h, splits) : null;
 }
 
 export function worthALook({ accounts, market, now, declaration, lossDay, money, date }: WorthInput): WorthItem[] {

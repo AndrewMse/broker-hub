@@ -24,7 +24,8 @@ export function Button({
       onPress={onPress}
       style={({ pressed }) => [
         {
-          height: 54,
+          minHeight: 54,
+          paddingVertical: 10,
           borderRadius: radius.round,
           alignItems: 'center',
           justifyContent: 'center',
