@@ -32,7 +32,8 @@ const tiny = 1e-6;
 const dayOf = (t: TaxTrade) => t.at.slice(0, 10);
 const keyOf = (t: TaxTrade) => `${t.broker}|${t.holding}`;
 const isOption = (t: TaxTrade) => t.form === 'option' || !!t.option;
-const delivered = (t: TaxTrade) => t.how === 'assigned' || t.how === 'exercised';
+/** Whether the trade comes from an assigned or exercised option */
+export const delivered = (t: TaxTrade) => t.how === 'assigned' || t.how === 'exercised';
 /** Bought and sold on one day with nothing to tell which came first */
 export const sameMoment = (a: TaxTrade, b: TaxTrade) => dayOf(a) === dayOf(b) && (a.at === b.at || a.at.length === 10 || b.at.length === 10);
 
