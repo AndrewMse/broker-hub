@@ -112,15 +112,21 @@ export function describeGap(gap: TaxGap): string {
       return `${broker}: history covers ${what}, ${span}.${lost}`;
     }
     case 'brokerFigures': {
-      const { count, assigned = 0, order = 0 } = gap;
+      const { count, assigned = 0, order = 0, differs = 0 } = gap;
+      const rest = count - assigned - order - differs;
       const because = (n: number) => `${sales(n)} ${n === 1 ? 'uses' : 'use'} the broker’s own gain or loss, because`;
       return [
-        ...(count > assigned + order ? [`${because(count - assigned - order)} the full purchase history is missing.`] : []),
+        ...(rest > 0 ? [`${because(rest)} the full purchase history is missing.`] : []),
         ...(assigned ? [`${because(assigned)} the shares came from an option that can’t be matched to them.`] : []),
         ...(order ? [`${because(order)} it isn’t known whether you bought or sold first that day.`] : []),
+        ...(differs ? [`${because(differs)} it doesn’t follow from your trades alone. A share split can do that.`] : []),
         'The tax office counts the average price paid.',
       ].join(' ');
     }
+    case 'cancelUnclear':
+      return `Your broker cancelled ${gap.items.length === 1 ? 'a trade' : `${gap.items.length} trades`}, but it isn’t clear which: ${gap.items
+        .map((c) => `${figure(Math.abs(c.qty))} at ${figure(c.price)} ${c.currency}, cancelled ${longDate(c.on)}`)
+        .join('; ')}. Compare this year’s result with your broker’s.`;
     case 'assignedAlone':
       return `${gap.count === 1 ? 'An option' : `${gap.count} options`} ended in buying or selling shares, but those shares aren’t in the history. The money from ${gap.count === 1 ? 'it' : 'them'} isn’t counted. Add a statement for that year.`;
     case 'assignedPremium':
@@ -191,7 +197,7 @@ export function splitGaps(year: KnownYear) {
 export function taxStatus(year: KnownYear): 'estimate' | 'atLeast' | 'check' | 'unknown' {
   if (year.cass.certainty === 'unknown') return 'unknown';
   const codes = new Set(splitGaps(year).toCheck.map((gap) => gap.code));
-  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck', 'dividendsToCheck', 'coverage', 'assignedAlone', 'dividendsUnclear'] as const;
+  const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck', 'dividendsToCheck', 'coverage', 'assignedAlone', 'dividendsUnclear', 'cancelUnclear'] as const;
   if (either.some((code) => codes.has(code))) return 'check';
   return codes.has('etoroNoDividends') || year.leftOut.length ? 'atLeast' : 'estimate';
 }
