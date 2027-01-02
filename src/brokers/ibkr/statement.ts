@@ -1,5 +1,5 @@
 import { isoMoment } from '../../book/moment.ts';
-import type { BookAccount, BookDividend, BookHolding, BookTrade, Lot } from '../../book/types.ts';
+import type { BookAccount, BookDividend, BookHolding, BookTrade, Lot, PaymentRow } from '../../book/types.ts';
 import { majorCurrency, unitsPerMajor } from '../../prices/parse.ts';
 import type { XmlElement } from '../xml.ts';
 import { yahooFromIbkr } from '../yahooCodes.ts';
@@ -196,6 +196,34 @@ function cashOf(statement: XmlElement): BookAccount['cash'] {
   return [...total].flatMap(([currency, amount]) => (amount ? [{ currency, amount }] : []));
 }
 
+/**
+ * What an option trade was on, and how the broker booked it ("notes": A, Ex, Ep). Extra: when a field
+ * is missing or unreadable it is left out, and the statement is still complete.
+ */
+function optionExtras(attrs: Row, currency: string, units: number): Pick<BookTrade, 'option' | 'how'> {
+  const codes = (attrs.notes ?? '').split(';');
+  const how = codes.includes('A') ? 'assigned' : codes.includes('Ex') ? 'exercised' : codes.includes('Ep') ? 'expired' : null;
+  const strike = Number(attrs.strike) / units;
+  const multiplier = Number(attrs.multiplier);
+  const expiry = readDate(attrs.expiry)?.date;
+  const right = attrs.putCall === 'P' ? 'put' : attrs.putCall === 'C' ? 'call' : null;
+  const isOption = attrs.assetCategory === 'OPT' || attrs.assetCategory === 'FOP';
+  return {
+    ...(how && { how }),
+    ...(isOption && right && expiry && strike > 0 && Number.isFinite(multiplier) && multiplier > 0 && {
+      option: {
+        underlying: attrs.underlyingConid ? `ibkr:${attrs.underlyingConid}` : null,
+        code: yahooFromIbkr(text(attrs, 'underlyingSymbol'), text(attrs, 'underlyingListingExchange', 'listingExchange'), currency),
+        symbol: text(attrs, 'underlyingSymbol'),
+        kind: right,
+        strike,
+        expiry,
+        multiplier,
+      },
+    }),
+  };
+}
+
 function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): BookTrade[] {
   const rows = required(statement, 'Trades').children;
   const executions = rows.filter((r) => r.name === 'Trade' && r.attrs.levelOfDetail === 'EXECUTION');
@@ -226,19 +254,22 @@ function tradesOf(statement: XmlElement, factsOf: (row: Row) => Facts | null): B
       realized: realized === null ? null : realized / units,
       country: countryOf(isin),
       name: factsOf(attrs)?.name ?? text(attrs, 'description', 'symbol') ?? undefined,
+      ...optionExtras(attrs, currency, units),
     }];
   });
 }
+
+const cents = (x: number) => Math.round(x * 1e8) / 1e8;
 
 /**
  * Dividends and the tax taken from them, one line per stock, day and currency, across all the
  * accounts in the report: lines of their own would need the account number to tell them apart.
  */
-function dividendsOf(statements: { statement: XmlElement; factsOf: (row: Row) => Facts | null }[]): BookDividend[] {
-  const found = new Map<string, BookDividend>();
+function dividendsOf(statements: { statement: XmlElement; factsOf: (row: Row) => Facts | null; dates: { from: string; to: string } }[]): BookDividend[] {
+  const found = new Map<string, BookDividend & { rows: PaymentRow[] }>();
   const taxedBy = new Map<BookDividend, string>();
-  const rows = statements.flatMap(({ statement, factsOf }) => required(statement, 'CashTransactions').children.map(({ attrs }) => ({ attrs, factsOf })));
-  for (const { attrs, factsOf } of rows) {
+  const rows = statements.flatMap(({ statement, ...of }) => required(statement, 'CashTransactions').children.map(({ attrs }) => ({ attrs, ...of })));
+  for (const { attrs, factsOf, dates } of rows) {
     const type = need(attrs, 'type');
     const isTax = type === 'Withholding Tax';
     if (!isTax && type !== 'Dividends' && type !== 'Payment In Lieu Of Dividends') continue;
@@ -262,7 +293,11 @@ function dividendsOf(statements: { statement: XmlElement; factsOf: (row: Row) =>
       country: countryOf(text(attrs, 'isin') ?? factsOf(attrs)?.isin ?? null),
       // The line's own description is about the payment
       name: factsOf(attrs)?.name ?? text(attrs, 'symbol') ?? undefined,
+      rows: [],
     };
+    // A correction keeps the day of the payment, and is booked later
+    const on = readDate(attrs.reportDate)?.date;
+    line.rows.push({ gross: isTax ? 0 : cents(amount), withheld: isTax ? cents(0 - amount) : 0, ...dates, ...(on && { on }) });
     if (isTax) {
       line.withheld -= amount;
       // A foreign company's US listing is taxed at home
@@ -271,7 +306,6 @@ function dividendsOf(statements: { statement: XmlElement; factsOf: (row: Row) =>
     } else line.gross += amount;
     found.set(id, line);
   }
-  const cents = (x: number) => Math.round(x * 1e8) / 1e8;
   return [...found.values()].map((d) => ({ ...d, gross: cents(d.gross), withheld: cents(d.withheld), country: taxedBy.get(d) ?? d.country }));
 }
 
@@ -303,7 +337,7 @@ export function readStatement(root: XmlElement): Statement | null {
         else account.cash.push(line);
       }
       trades.push(...tradesOf(statement, facts));
-      paying.push({ statement, factsOf: facts });
+      paying.push({ statement, factsOf: facts, dates: { from: start ?? '', to: on } });
     }
     // Two accounts holding the same stock: one holding
     account.holdings = [...account.holdings.reduce((all, h) => {
