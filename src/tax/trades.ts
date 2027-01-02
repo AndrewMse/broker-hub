@@ -3,7 +3,7 @@ import { fromFile, isCancel, matchSources, settleCancelled, withoutCancelled, ty
 import type { BookAccount, BookHolding, BookTrade } from '../book/types.ts';
 import { coveredSpans, joinedSpans, type Span } from './covered.ts';
 import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
-import { premiumsOf, sameMoment, type Premiums } from './premiums.ts';
+import { optionDelivers, premiumsOf, sameMoment, type Premiums } from './premiums.ts';
 
 /** The book's trades into results, one per sale, in the trade's own currency. Pure. */
 
@@ -269,7 +269,7 @@ export const resultsOf = (trades: TaxTrade[], accounts: BookAccount[], rule: Cou
  */
 function brokeEven(group: TaxTrade[], account: BookAccount | undefined) {
   const out = new Set<TaxTrade>();
-  const into = (t: TaxTrade) => (t.form === 'option' || !!t.option) && (t.how ? t.how !== 'expired' : t.price === 0);
+  const into = (t: TaxTrade) => (t.form === 'option' || !!t.option) && optionDelivers(t);
   const ordered = group.filter((t) => !isCancel(t)).sort((a, b) => a.at.localeCompare(b.at) || Number(into(a)) - Number(into(b)));
   // Counted back from what is held now, since the first purchases may be missing. Fewer shares than were
   // bought can also be a split, not something sold short.

@@ -287,6 +287,7 @@ export function readActivityStatement(text: string): ImportedStatement {
 
 export interface StatementPreview {
   statement: ImportedStatement;
+  /** Trades to save, including rows that add a missing close mark to a saved trade */
   newTrades: TaxTrade[];
   /** Already saved, from the connection or an earlier statement */
   tradesAlreadyThere: number;
@@ -328,8 +329,12 @@ export function previewImport(statement: ImportedStatement, trades: TaxTrade[], 
     const asNew = asked.has(t) || isMarked(t) ? markedId(t.id) : t.id;
     // Saved before under this number, marked or not
     const old = isSaved(t) ? saved.get(t.id) : own.find((o) => o.id === markedId(t.id));
-    if (old) standing.push(old.id);
-    else if (copies.has(t) && !doubtful.has(t)) standing.push(...(others.get(t) ?? []).map((o) => o.id.replace(/^saved:/, '')));
+    if (old) {
+      if (t.closes && !old.closes && old.realized === 0) {
+        newTrades.push({ ...old, closes: true, ...(!old.how && t.how && { how: t.how }) });
+      }
+      standing.push(old.id);
+    } else if (copies.has(t) && !doubtful.has(t)) standing.push(...(others.get(t) ?? []).map((o) => o.id.replace(/^saved:/, '')));
     else {
       newTrades.push({ ...t, id: asNew });
       standing.push(asNew);

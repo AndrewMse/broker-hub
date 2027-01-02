@@ -31,6 +31,8 @@ const dayOf = (t: TaxTrade) => t.at.slice(0, 10);
 const keyOf = (t: TaxTrade) => `${t.broker}|${t.holding}`;
 const isOption = (t: TaxTrade) => t.form === 'option' || !!t.option;
 const delivered = (t: TaxTrade) => t.how === 'assigned' || t.how === 'exercised';
+/** Older rows may have only the zero-price, zero-result signature of a delivery. */
+export const optionDelivers = (t: TaxTrade) => delivered(t) || (!t.how && !t.closes && t.price === 0 && t.realized === 0);
 /** Bought and sold on one day with nothing to tell which came first */
 export const sameMoment = (a: TaxTrade, b: TaxTrade) => dayOf(a) === dayOf(b) && (a.at === b.at || a.at.length === 10 || b.at.length === 10);
 
@@ -58,9 +60,7 @@ function eventsOf(group: TaxTrade[], whole: boolean): Event[] {
       open[0].qty -= Math.sign(open[0].qty) * part;
       if (Math.abs(open[0].qty) <= tiny) open.shift();
     }
-    // Trades saved before the code was kept: a worthless end without a result is an assignment too
-    const booked = delivered(t) || (!t.how && t.price === 0 && t.realized === 0);
-    if (booked) {
+    if (optionDelivers(t)) {
       // With a result of its own, the premium is counted there
       if (t.realized) continue;
       const known = whole && !unclear && left <= tiny && t.fee !== null && t.realized === 0 && closed.every((c) => c.each !== null);
