@@ -89,3 +89,21 @@ test('Close a loss says "At least" while eToro dividends are unanswered', () => 
   // Other income touches CASS alone
   assert.deepEqual(of({ dividends: none, otherIncome: [] }), ['160 lei', '80 lei', 80]);
 });
+
+test('an open eToro CFD on gold or a currency is known by its number, and can be closed for its loss', () => {
+  const gold = holding({ id: 'etoro:3:cfd', broker: 'etoro', form: 'other', isin: null, qty: 1, lots: [{ qty: 1, price: 2000, boughtOn: '2026-03-05' }], stated: { price: 1900, on: '2026-12-14' } });
+  const market = { quotes: new Map(), rates: new Map(), facts: new Map(), unreached: false } as Parameters<typeof closeLoss>[1];
+  const of = (id: string) => {
+    const data = yearData({
+      accounts: [account({ broker: 'etoro', holdings: [{ ...gold, id }] })],
+      trades: [sale({ broker: 'etoro', holding: 'etoro:1:cfd', form: 'cfd', realized: 1000 })],
+      inputs: typed({ dividends: [{ year: 2026, country: 'US', currency: 'USD', gross: 0, withheld: 0 }] }),
+    });
+    return closeLoss(data, market, new Date('2026-12-15T14:00:00Z'), { [`etoro:${id}`]: 1 })!;
+  };
+  for (const id of ['etoro:3:cfd', 'etoro:3:cfd:short']) {
+    const f = of(id);
+    assert.deepEqual([f.positions.map((p) => [p.kind, p.country]), f.before.taxDue, f.after.taxDue], [[['cfd', 'CY']], 160, 144]);
+  }
+  assert.equal(of('etoro:3').excluded[0].reason, 'unknownKind');
+});
