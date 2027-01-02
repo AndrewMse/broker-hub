@@ -141,7 +141,8 @@ export interface Close {
  */
 export type CloseAnswer = Result<Close> | { ok: false; problem: 'notYet'; byHand: Close };
 
-const closed = (b: Bar | undefined): b is Bar & Close => b !== undefined && b.close !== null;
+/** A close of 0 is a hole in the data, not a price */
+const closed = (b: Bar | undefined): b is Bar & Close => !!b?.close && b.close > 0;
 
 /**
  * The close of `date`, or of the session before it when the exchange's calendar says it was shut.
@@ -166,7 +167,7 @@ export function closeFrom(c: Chart, date: string, now: number): CloseAnswer {
   const final = priceAt === null ? day < today : priceAt.date > day || atClose;
   if (closed(bar) && final) return { ok: true, value: { date: day, close: bar.close } };
   // No close in the bar, or no bar: a market price from that day, at or after its close, is the close
-  if (!closed(bar) && atClose && c.price !== null) return { ok: true, value: { date: day, close: c.price } };
+  if (!closed(bar) && atClose && c.price) return { ok: true, value: { date: day, close: c.price } };
 
   const later = c.bars.filter((b) => b.date > date && closed(b)).length;
   const before = c.bars.filter((b) => b.date < date).filter(closed).at(-1);
