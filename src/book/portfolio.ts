@@ -26,7 +26,7 @@ export function instrumentOf(key: string, list: Valued[]): HeldInstrument {
     currency: h.currency,
     price,
     // Only when the price shown is Yahoo's can its day be compared
-    change1D: price !== null && previous && main.quote && price === main.quote.price ? price / previous - 1 : null,
+    change1D: price !== null && previous && main.quote && (main.live || price === main.quote.price) ? main.quote.price / previous - 1 : null,
   };
 }
 
