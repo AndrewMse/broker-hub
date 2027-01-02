@@ -104,7 +104,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
       const gross = s.shares + s.cfd;
       const total = s.options === null || unsure.has(id) ? null : gross + s.options;
       const knownSectors = new Set(s.parts.flatMap(({ holding }) => {
-        const sector = holding.code && holding.form === 'share' ? sectors.get(holding.code) : undefined;
+        const sector = holding.code && (holding.form === 'share' || holding.form === 'cfd') ? sectors.get(holding.code) : undefined;
         return sector ? [sector] : [];
       }));
       return {
