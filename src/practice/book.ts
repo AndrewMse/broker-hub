@@ -14,6 +14,9 @@ const flat = 1e-9;
 export const noise = 1e-6;
 
 export const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+/** What an option gives per share when it ends at this share price. After a split a strike can have more decimals than a booked price: a put is never worth more than its strike. */
+export const endWorth = (i: Instrument & { kind: 'option' }, spot: number) =>
+  i.right === 'call' ? round4(Math.max(0, spot - i.strike)) : Math.min(i.strike, round4(Math.max(0, i.strike - spot)));
 export const withSlippage = (price: number, side: Side) => round4(price * (side === 'buy' ? 1 + slippage : 1 - slippage));
 
 /** New quantity, average price and what the closed part made, per share. */

@@ -166,3 +166,69 @@ test('the confirmations show the price that is booked', () => {
   assert.match(text, /\$0\.0142/);
   assert.match(text, /\$0\.42, \$0\.0042 a share/);
 });
+
+test('a worthless stock with a put whose strike rounds up can be closed, and settles', async () => {
+  const start = async () => {
+    const d = desk();
+    await d.limitsOff();
+    await d.filled(share('AAPL'), 'buy', 10);
+    await d.filled(put(200, '2026-06-19'), 'buy', 1);
+    d.world.stock('AAPL', 66, { splits: [{ date: '2026-03-09', ratio: 3 }] });
+    await look(d, '2026-03-09T15:00:00Z');
+    d.world.stock('AAPL', 0.00003);
+    return d;
+  };
+  const d = await start();
+  const [stock] = stoppedStocks(await look(d, '2026-03-10T15:00:00Z'));
+  assert.deepEqual(await d.practice.closeStopped('AAPL', stock.last), { ok: true });
+  await restores(d);
+  const later = await start();
+  later.world.close('AAPL', '2026-06-19', 0.00003);
+  await look(later, '2026-06-22T15:00:00Z');
+  assert.ok((await later.state()).positions.every((p) => p.instrument.kind === 'share'));
+  await restores(later);
+});
+
+test('a stock answered with a price of 0 has a way out at the last price seen', async () => {
+  const d = desk();
+  await d.filled(share('AAPL'), 'buy', 10);
+  d.world.stock('AAPL', 0);
+  assert.equal((await look(d, '2026-03-20T15:00:00Z')).positions[0].stopped, null);
+  const [held] = (await look(d, '2026-04-06T15:00:00Z')).positions;
+  assert.equal(held.stopped!.price, 200);
+  assert.deepEqual(await d.practice.closeStopped('AAPL', held.stopped!), { ok: true });
+  await restores(d);
+});
+
+test('closing by hand says what a sold put costs', () => {
+  const last = { date: '2026-03-04', price: 0, worthless: true as const };
+  const positions = [{ name: 'DUST put', instrument: put(25), qty: -1, stopped: last }, { name: 'DUST call', instrument: { ...put(25), right: 'call' }, qty: -1, stopped: last }] as never;
+  const text = closeStoppedText({ symbol: 'DUST', last, positions }, '4 Mar');
+  assert.match(text, /DUST put: you pay \$2,500\.00, \$25\.00 a share\./);
+  assert.match(text, /DUST call for nothing\./);
+});
+
+test('a price kept while the phone’s clock was ahead isn’t used once it is right again', async () => {
+  let now = Date.parse('2026-04-12T15:00:00Z');
+  let asked = 0;
+  const prices = createPrices({ fetch: async () => (asked++, { status: 200, json: async () => body(['2026-03-03']) }), now: () => now });
+  await prices.quote('AAPL');
+  await prices.quote('AAPL');
+  assert.equal(asked, 1);
+  now = Date.parse('2026-03-03T15:00:00Z');
+  await prices.quote('AAPL');
+  assert.equal(asked, 2);
+});
+
+test('a daily close of 0 is no close: the last real one is offered by hand', async () => {
+  const closes: Record<string, number> = { '2026-03-18': 101, '2026-03-19': 100, '2026-03-20': 0, '2026-03-23': 99, '2026-03-24': 98 };
+  const answer = (skip: string, zero: string) => {
+    const days = Object.keys(closes).filter((d) => d !== skip);
+    const json = body(days);
+    json.chart.result[0].indicators.quote[0].close = days.map((d) => (d === zero ? 0 : closes[d] || 97));
+    return answering(200, async () => json).prices.closeOn('AAPL', '2026-03-20');
+  };
+  const byHand = async (a: ReturnType<typeof answer>) => { const r = await a; return 'byHand' in r ? r.byHand : r; };
+  assert.deepEqual(await byHand(answer('', '2026-03-20')), { date: '2026-03-19', close: 100 });
+  assert.deepEqual(await byHand(answer('2026-03-20', '2026-03-19')), { date: '2026-03-18', close: 101 });
+});
