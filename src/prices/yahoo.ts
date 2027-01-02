@@ -19,6 +19,7 @@ type Fetch = (url: string, init: { headers: Record<string, string>; signal: Abor
 const fail = (problem: Problem) => ({ ok: false, problem }) as const;
 
 export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }): Prices {
+  const charts = new WeakMap<object, Result<Chart>>();
   const kept = new Map<string, { until: number; answer: Promise<Result<unknown>> }>();
 
   async function request(url: string): Promise<Result<unknown>> {
@@ -62,7 +63,13 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
   async function chart(code: string, query: string): Promise<Result<Chart>> {
     if (!codes.test(code)) return fail('notFound');
     const answer = await get(`${base}/v8/finance/chart/${encodeURIComponent(code)}?${query}`);
-    return answer.ok ? readChart(answer.value) : answer;
+    if (!answer.ok) return answer;
+    // The same answer is asked about many times while it is kept, and a year of days takes time to read
+    const known = charts.get(answer);
+    if (known) return known;
+    const read = readChart(answer.value);
+    charts.set(answer, read);
+    return read;
   }
 
   const seconds = (ms: number) => Math.floor(ms / 1000);
@@ -88,7 +95,7 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
     },
 
     async quote(code) {
-      const c = await chart(code, 'range=1mo&interval=1d');
+      const c = await chart(code, 'range=1mo&interval=1d&events=splits');
       return c.ok ? quoteOf(c.value) : c;
     },
 

@@ -4,11 +4,11 @@ import { loadMarket, type Market } from './market.ts';
 import { portfolioOf, valueAccounts } from './portfolio.ts';
 import type { BookAccount } from './types.ts';
 
-/** Something with a known amount can't be turned into the total's currency, or may have split unnoticed. */
+/** Something with a known amount can't be turned into the total's currency, may have split unnoticed, or its price is in the middle of a split. */
 const partial = (accounts: BookAccount[], market: Market) =>
   accounts.some((a) => a.cash.some((c) => c.amount !== 0 && !market.rates.has(c.currency))) ||
   valueAccounts(accounts, market).some(({ account, values }) =>
-    values.some((v) => (v.value !== null && !market.rates.has(v.holding.currency)) || (account.source === 'typed' && v.quote !== null && !market.facts.has(v.holding.code!))),
+    values.some((v) => (v.value !== null && !market.rates.has(v.holding.currency)) || v.unsettled || (account.source === 'typed' && v.quote !== null && !market.facts.has(v.holding.code!))),
   );
 
 /**
