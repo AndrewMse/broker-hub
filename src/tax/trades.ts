@@ -39,8 +39,9 @@ export const tradesToCheck = (trades: TaxTrade[], answers: Answer[] = []) => {
 const kindOfForm: Record<BookHolding['form'], TaxKind | null> = { share: 'share', etf: 'fund', cfd: 'cfd', option: 'option', crypto: 'crypto', bond: null, other: null };
 
 export function kindOf(t: TaxTrade, accounts: BookAccount[], inputs: TaxInputs): TaxKind | null {
-  // A borrowed position can have the same number as the thing itself, whatever that was typed as
-  if (t.form === 'cfd') return 'cfd';
+  // A borrowed position can have the same number as the thing itself, whatever that was typed as,
+  // and eToro's on gold or a currency have another form, but say what they are in their number
+  if (t.form === 'cfd' || /^etoro:.*:cfd(:|$)/.test(t.holding)) return 'cfd';
   const typed = inputs.instruments.find((i) => i.holding === t.holding)?.kind;
   if (typed) return typed;
   if (t.form) return kindOfForm[t.form];

@@ -190,12 +190,11 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
           </View>
           <Text variant="secondary">{health.income}</Text>
           <Text variant="secondary">{health.next}</Text>
-          {year.gaps.map((gap) => gap.code === 'cassDividends' && <Text key={gap.code} variant="secondary">{describeGap(gap)}</Text>)}
           {cass.steps.map((step, index) => (
             <Line key={step.from} label={`From ${lei(step.from)} of income`} value={lei(step.contribution)} strong={index === cass.reached} />
           ))}
           <Line label="Of the income: gains" value={lei(cass.parts.gains)} />
-          <Line label="Dividends" value={lei(cass.parts.dividends)} />
+          <Line label="Dividends after tax withheld" value={lei(cass.parts.dividends)} />
           <Line label="Crypto" value={lei(cass.parts.crypto)} />
           <Line label="Other income" value={cass.parts.other === null ? 'Not answered' : cass.parts.other === 0 ? 'None' : lei(cass.parts.other)} />
           {edit && <TaxAction label="Change other income" onPress={() => edit('other')} />}
@@ -234,7 +233,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
             {countryName(loss.country)}, loss from {loss.lossYear}:{' '}
             {loss.unknown
               ? `how much is left isn’t known. Usable through ${loss.lastYear}.`
-              : `${lei(loss.usedBefore)} used before ${year.year}, ${lei(loss.usedNow)} used in ${year.year}, ${lei(loss.left)} left, usable through ${loss.lastYear}.`}
+              : `${lei(loss.usedBefore)} used before ${year.year}, ${lei(loss.usedNow)} used in ${year.year}, ${loss.leftUnsure ? 'at least ' : ''}${lei(loss.left)} left, usable through ${loss.lastYear}.${loss.leftUnsure ? ' More could be left, because the older loss goes first.' : ''}`}
           </Text>
         ))}
         {crypto.sales > 0 && (

@@ -4,6 +4,7 @@ import { Panel, Section } from '@/components/Section';
 import { Text } from '@/components/Text';
 import { number, shortDate } from '@/lib/format';
 import type { CloseLoss, Excluded, LosingPosition, Outcome } from '@/tax/close-loss';
+import { closeTax } from '@/components/tax/presentation';
 import { color, radius, space, type } from '@/theme/tokens';
 
 export const lei = (amount: number) => `${number(amount)} lei`;
@@ -111,9 +112,9 @@ export function Comparison({ result, status }: { result: CloseLoss; status?: Rea
     <Section title={`${result.year} tax estimate`}>
       <View style={styles.detail} accessibilityLiveRegion="polite">
         <Text variant="title">Tax</Text>
-        <Text>Before: {before.certainty === 'unknown' ? 'Unknown' : lei(before.taxDue)}</Text>
+        <Text>Before: {closeTax(before)}</Text>
         {status ?? <>
-          <Text>After: {after.certainty === 'unknown' ? 'Unknown' : lei(after.taxDue)}</Text>
+          <Text>After: {closeTax(after)}</Text>
           <Text weight="semibold">
             {taxSavingsKnown && saved.tax < 0 ? `Tax added this year: ${lei(-saved.tax)}` : `Tax saved this year: ${taxSavingsKnown ? lei(saved.tax) : 'Unknown'}`}
           </Text>
