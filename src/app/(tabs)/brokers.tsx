@@ -583,7 +583,7 @@ function BrokerAccountCard({
         {a.currency !== displayCurrency && a.valueBase !== null && (
           <Text variant="secondary" tone="inkMuted">
             About {money(a.valueBase, displayCurrency)}
-            {(a.baseLeftOut?.holdings ?? 0) > a.leftOut || (a.baseLeftOut?.cash ?? 0) > (a.cashLeftOut ?? 0) ? ', without what has no exchange rate' : ''}
+            {(a.baseLeftOut?.holdings ?? 0) + (a.baseLeftOut?.cash ?? 0) > 0 ? ', without what has no known value in it' : ''}
           </Text>
         )}
         {a.leftOut > 0 && (

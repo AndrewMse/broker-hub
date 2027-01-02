@@ -145,3 +145,15 @@ test('from the New York close on the expiry day an option is expired, not assign
   assert.deepEqual(closed.past.map((p) => [p.key, p.held]), [['ibkr:b', 100]]);
   assert.deepEqual(closed.still, [{ name: 'Acme call', why: 'expired' }]);
 });
+
+test('an option isn’t compared across a split its broker hasn’t counted yet', () => {
+  const split = { ...market, facts: new Map([['ACME', { ...facts, price: 50, splits: [{ date: '2026-12-30', ratio: 4 }] } as unknown as StockFacts]]) };
+  const put = option('p', 'put', 190, -1, { stated: { price: 5, on: '2026-12-29' } });
+  const got = stressOf([account([put], 10_000)], 'USD', split, now, 0, null);
+  assert.deepEqual([got.totalNow, got.past, got.outOfDate], [9500, [], []]);
+  // With shares: the old number of them at the old price
+  const shares = holding({ id: 's', form: 'share', qty: 100, stated: { price: 200, on: '2026-12-29' } });
+  const quote = { price: 50, at: '2026-12-30T16:00:00Z', previousClose: null, listing: { code: 'ACME', currency: 'USD' } } as Quote;
+  const both = stressOf([account([shares, put], 10_000)], 'USD', { ...split, quotes: new Map([['ACME', quote]]) }, now, 0, null);
+  assert.deepEqual([both.totalNow, both.past], [29_500, []]);
+});

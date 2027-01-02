@@ -36,7 +36,8 @@ export function Notes({ lines, warn }: { lines: (string | false | null)[]; warn?
 
 export const inStock = (value: number | null, currency: string) => (value === null ? unknown : price(value, currency));
 /** The plus is added by hand: the iPhone ignores the option that asks for it */
-export const signed = (value: number, currency: string, decimals?: number) => `${value > 0 ? '+' : ''}${money(value, currency, { decimals })}`;
+// The joiner keeps the sign and the amount on one line
+export const signed = (value: number, currency: string, decimals?: number) => `${value > 0 ? '+\u2060' : ''}${money(value, currency, { decimals }).replace('-', '-\u2060')}`;
 export const total = (value: number | null, currency: string, sign = true) => (value === null ? unknown : sign ? signed(value, currency) : money(value, currency));
 
 /** What the shares cost once option income is taken off. */

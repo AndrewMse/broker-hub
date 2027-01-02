@@ -2,7 +2,7 @@ import type { BrokerId, Currency } from '../api/types.ts';
 import { openOptions } from '../book/answers/options.ts';
 import { groupKeys } from '../book/groups.ts';
 import type { Market } from '../book/market.ts';
-import { splitsAfter } from '../book/splits.ts';
+import { oldShares } from '../book/splits.ts';
 import { portfolioOf, valueAccounts } from '../book/portfolio.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { convert, type Valued } from '../book/value.ts';
@@ -76,21 +76,22 @@ const worthSaying = 5;
 
 /**
  * One share price for the shares and the options on them: the one the total counts the shares at
- * (at the option's broker if held there), otherwise the market's. Only in the option's currency.
+ * (at the option's broker if held there), otherwise the market's. Only in the option's currency, and
+ * in the shares its agreed price was made for: a split its broker hasn't counted yet is undone.
  */
 function sharePrices(valued: ReturnType<typeof valueAccounts>, market: Market) {
-  // Shares still counted the old way, with a split to confirm, are no guide to today's price
   const shares = valued.flatMap(({ account, values }) =>
-    values.filter((v) => !v.holding.option && v.price !== null && v.price > 0 && !splitsAfter(account, v.holding, market.facts).length),
+    values.filter((v) => !v.holding.option && v.price !== null && v.price > 0).map((v) => ({ holding: v.holding, price: v.price! / oldShares(account, v.holding, market.facts) })),
   );
   return (h: BookHolding): number | null => {
+    const old = oldShares(valued.find(({ account }) => account.broker === h.broker)!.account, h, market.facts);
     const same = shares.filter(({ holding: s }) => s.currency === h.currency &&
       ((h.code !== null && s.code === h.code) || (h.isin !== null && s.isin === h.isin)));
     const held = same.find((v) => v.holding.broker === h.broker) ?? same[0];
-    if (held) return held.price;
+    if (held) return held.price * old;
     if (!h.code) return null;
     const found = [market.quotes.get(h.code), market.facts.get(h.code)].find((f) => f && f.listing.currency === h.currency && f.price > 0);
-    return found?.price ?? null;
+    return found ? found.price * old : null;
   };
 }
 
