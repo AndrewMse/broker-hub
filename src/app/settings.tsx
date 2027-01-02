@@ -9,6 +9,8 @@ import { CopiesSection } from '@/components/settings/CopiesSection';
 import { StandInSwitch } from '@/components/StandInSwitch';
 import { Text } from '@/components/Text';
 import { ensurePermission, sendTest } from '@/lib/alerts';
+import { setAlertsEnabled } from '@/price-alerts/store';
+import { useAlerts } from '@/price-alerts/use-alerts';
 import { useSettings, type AlertPrefs } from '@/state/settings';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -29,6 +31,7 @@ export default function SettingsSheet() {
   const insets = useSafeAreaInsets();
   const { currency, setCurrency, countryRule, setCountryRule, alerts, setAlerts } = useSettings();
   const mode = useDataMode();
+  const priceAlerts = useAlerts();
   const [denied, setDenied] = useState(false);
 
   const toggleAlerts = async (on: boolean) => {
@@ -86,6 +89,10 @@ export default function SettingsSheet() {
             Send a test notification
           </Text>
         </Pressable>
+      </Group>
+
+      <Group title="Price alerts" detail="Prices you choose on a stock’s page. Checked only when you open the app and while it’s open.">
+        <Toggle first label="Check price alerts" value={priceAlerts.enabled} onChange={setAlertsEnabled} />
       </Group>
 
       {__DEV__ && <StandInSwitch />}

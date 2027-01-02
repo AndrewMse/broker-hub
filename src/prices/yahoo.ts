@@ -1,3 +1,5 @@
+import { maxNewsSize, readNews } from './news.ts';
+import { askYahoo } from './pace.ts';
 import { closeFrom, factsOf, majorCurrency, quoteOf, readChart, readSearch, inZone, unitsPerMajor, type Chart } from './parse.ts';
 import type { Prices, Problem, Result } from './types.ts';
 
@@ -14,6 +16,8 @@ const dates = /^\d{4}-\d{2}-\d{2}$/;
 type Fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal; credentials: 'omit' }) => Promise<{
   status: number;
   json(): Promise<unknown>;
+  text?(): Promise<string>;
+  headers?: { get(name: string): string | null };
 }>;
 
 const fail = (problem: Problem) => ({ ok: false, problem }) as const;
@@ -22,7 +26,7 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
   const charts = new WeakMap<object, Result<Chart>>();
   const kept = new Map<string, { until: number; answer: Promise<Result<unknown>> }>();
 
-  async function request(url: string): Promise<Result<unknown>> {
+  async function request(url: string, bounded = false): Promise<Result<unknown>> {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), limitMs);
     try {
@@ -36,6 +40,12 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
       if (response.status === 429 || response.status >= 500) return fail('busy');
       if (response.status !== 200) return fail('unreadable');
       try {
+        if (bounded) {
+          if (!response.text || Number(response.headers?.get('content-length')) > maxNewsSize) return fail('unreadable');
+          const body = await response.text();
+          if (body.length > maxNewsSize) return fail('unreadable');
+          return { ok: true, value: JSON.parse(body) as unknown };
+        }
         return { ok: true, value: await response.json() };
       } catch {
         return fail(stop.signal.aborted ? 'offline' : 'unreadable');
@@ -46,11 +56,11 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
   }
 
   /** Good answers are kept for five minutes, and a request already on its way is shared. */
-  function get(url: string): Promise<Result<unknown>> {
+  function get(url: string, news = false): Promise<Result<unknown>> {
     const hit = kept.get(url);
     if (hit && hit.until > now()) return hit.answer;
     if (kept.size > 200) kept.clear();
-    const entry = { until: Infinity, answer: request(url) };
+    const entry = { until: Infinity, answer: news ? askYahoo(() => request(url, true)) : request(url) };
     kept.set(url, entry);
     entry.answer.then((result) => {
       if (kept.get(url) !== entry) return;
@@ -62,13 +72,16 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
 
   async function chart(code: string, query: string): Promise<Result<Chart>> {
     if (!codes.test(code)) return fail('notFound');
-    const answer = await get(`${base}/v8/finance/chart/${encodeURIComponent(code)}?${query}`);
+    const url = `${base}/v8/finance/chart/${encodeURIComponent(code)}?${query}`;
+    const answer = await get(url);
     if (!answer.ok) return answer;
     // The same answer is asked about many times while it is kept, and a year of days takes time to read
     const known = charts.get(answer);
     if (known) return known;
     const read = readChart(answer.value);
     charts.set(answer, read);
+    // Trying again must ask again
+    if (!read.ok && read.problem === 'unreadable') kept.delete(url);
     return read;
   }
 
@@ -140,9 +153,21 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
       };
     },
 
-    // Stories come with the news stage
-    async news() {
-      return { ok: true, value: [] };
+    async news(requested) {
+      const codesAsked = [...new Set(requested)];
+      const answers = await Promise.all(codesAsked.map(async (code) => {
+        if (!codes.test(code)) return fail('notFound');
+        const url = `${base}/v1/finance/search?q=${encodeURIComponent(code)}&quotesCount=0&newsCount=6`;
+        const answer = await get(url, true);
+        if (!answer.ok) return answer;
+        const read = readNews(answer.value, code, now());
+        if (!read.ok) kept.delete(url);
+        return read;
+      }));
+      const failed = codesAsked.filter((_, i) => !answers[i].ok);
+      const failure = answers.find((answer) => !answer.ok);
+      if (failure && failed.length === codesAsked.length) return failure;
+      return { ok: true, value: { stories: answers.flatMap((answer) => (answer.ok ? answer.value : [])), failed } };
     },
   };
 }

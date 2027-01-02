@@ -42,7 +42,7 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 - eToro's closed trades are read up to 10,000 back. With more than that, or if eToro stops answering, the app says that trades are missing.
 - A copy of your data is saved on the phone every day, without keys. You can also save one elsewhere, or restore one, in Settings.
 
-Markets, the calendar, the trade preview and income still work only with the sample data, and say so.
+The market list, the calendar, the trade preview and income still work only with the sample data, and say so.
 
 ## Tax
 
@@ -78,9 +78,13 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 | **Markets** | Indexes, stocks, ETFs, crypto, forex, commodities and bonds, each showing the forms every broker offers it in. |
 | **Trade preview** | Buy/sell sheet that compares every route (broker × form) by fee and spread, preselects the cheapest usable one, and explains why the others can't be quoted. |
 | **Calendar** | Earnings and ex-dividend dates for what you hold, the short options still open on each date, and projected dividends net of withholding. |
+| **Watchlist** | Stocks you follow, in the Markets tab, with the latest price. Search by name or code. |
+| **Stock page** | Price, chart, the year's highest and lowest, how much it swings, dividends, what you hold of it, its news and your alerts. |
+| **News** | Headlines for the stocks you hold and follow, from Yahoo. A story opens in the browser. |
+| **Price alerts** | Told once when a stock reaches your price, or the strike of an option you sold. Prices are checked only while the app is open. A split cancels the alert, since the old price no longer compares. |
 | **Tax (Romania)** | An estimate per year and country: gains, losses carried forward, dividend tax after what was withheld abroad, and how close you are to each CASS step. A helper lists the figures for the yearly declaration (Declarația Unică). See [Tax](#tax). |
 | **Close a loss** | What selling a losing holding before the year ends would do to this year's tax. Only sales that lower your tax or CASS are listed. Nothing is sold. |
-| **Alerts** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
+| **Reminders** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
 
 ## Screenshots
 
@@ -144,8 +148,9 @@ The sample's "today" is fixed at 2026-09-25 so days-to-expiry stay stable, and p
 ```
 src/
   app/                    Expo Router routes
-    (tabs)/               Overview (index), Exposure, Options, Markets, Brokers
-    instrument/[id].tsx   Instrument detail
+    (tabs)/               Overview (index), Exposure, Options, Markets, News, Brokers
+    instrument/[id].tsx   Instrument detail (sample data)
+    stock/[code].tsx      Stock page
     calendar.tsx          Earnings, ex-dividend and projected dividends
     tax.tsx               Tax for a year
     tax/                  Declaration helper, typed-in figures, older statements
@@ -162,6 +167,9 @@ src/
   brokers/                Read-only connections
   prices/                 Yahoo prices and exchange rates
   copies/                 Saving and restoring copies
+  watchlist/              Stocks you follow, and the stock page's data
+  news/                   Headlines for what you hold and follow
+  price-alerts/           Saved alerts and the check that settles them
   tax/                    Tax rules by year, results, older statements, closing a loss
   mock-server/            Sample data
     brokers/etoro.ts      Raw eToro-shaped payloads + adapter

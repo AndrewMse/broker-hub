@@ -9,6 +9,7 @@ import { BrokerDisc } from './BrokerDisc';
 import { HoldingLine } from './HoldingLine';
 import { Icon } from './Icon';
 import { FormPill } from './Pill';
+import { useStockCode } from './stock/use-stock-code';
 import { Text } from './Text';
 
 interface Props {
@@ -29,6 +30,7 @@ export function PositionGroupRow({ group, brokers, currency, hideSingleBrokerDis
   const stacked = fontScale >= 1.35;
 
   const { instrument, holdings } = group;
+  const code = useStockCode(holdings);
   const brokerIds = [...new Set(holdings.map((h) => h.brokerId))];
   const multi = holdings.length > 1;
   const single = holdings[0];
@@ -53,7 +55,7 @@ export function PositionGroupRow({ group, brokers, currency, hideSingleBrokerDis
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${instrument.name}, ${value}, return ${returnText}`}
-          onPress={() => router.push({ pathname: '/instrument/[id]', params: { id: instrument.id } })}
+          onPress={() => router.push(code ? { pathname: '/stock/[code]', params: { code } } : { pathname: '/instrument/[id]', params: { id: instrument.id } })}
           style={({ pressed }) => ({
             flex: 1,
             minHeight: 56,

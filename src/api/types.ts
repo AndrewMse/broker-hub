@@ -315,6 +315,8 @@ export type OptionsBook = SampleOptionsBook | RealOptionsBook;
 
 export interface StockExposure {
   instrument: HeldInstrument;
+  /** For the stock page. Only for real accounts. */
+  code?: string | null;
   /** "Unknown" when it isn't known */
   sector: string;
   country: string;
