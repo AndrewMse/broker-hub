@@ -61,8 +61,8 @@ function effectOf(account: BookAccount, h: BookHolding, known: Known | undefined
     const later = !newer({ at: known.at, listing: { timezone: known.timezone } as Quote['listing'] }, h.stated.on);
     if (!later || Math.abs(price / h.stated.price - 1) > 0.5) return 'mismatch';
     const on = h.stated.on.length === 10 ? h.stated.on : inZone(Date.parse(h.stated.on) / 1000, known.timezone).date;
-    // A broker's price from just after that day, before the exchange opens again, still belongs to it
-    if (on === day || (h.stated.on.length > 10 && Date.parse(h.stated.on) - Date.parse(known.at) < 86_400_000)) price = h.stated.price;
+    // A broker's price from after that day, before the exchange opens again, still belongs to it, over a long weekend too
+    if (on === day || (h.stated.on.length > 10 && Date.parse(h.stated.on) - Date.parse(known.at) < 4 * 86_400_000)) price = h.stated.price;
   }
 
   const since = known.previousDay ?? dayBefore(day);

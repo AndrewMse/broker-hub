@@ -253,5 +253,5 @@ test('a price the total rejects as something else is never counted, by the same 
 
 test('a broker price from after hours keeps counting past midnight at the exchange', () => {
   const at = (on: string) => one([account([holding({ stated: { price: 93, on } })])], prices({ price: 101 }), new Map([['USD', 1]])).days[0];
-  assert.deepEqual(['2027-01-09T04:00:00Z', '2027-01-09T06:00:00Z'].map((on) => [at(on).day, at(on).total]), [['2027-01-08', -70], ['2027-01-08', -70]]);
+  assert.deepEqual(['2027-01-09T04:00:00Z', '2027-01-09T06:00:00Z', '2027-01-11T08:00:00Z'].map((on) => [at(on).day, at(on).total]), Array(3).fill(['2027-01-08', -70]));
 });
