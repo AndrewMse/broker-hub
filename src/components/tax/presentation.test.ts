@@ -61,7 +61,7 @@ test('the declaration list names countries, and says what is left to do', () => 
   const year = known({ accounts: [typed], trades: [sale({ realized: 1000 })], inputs: full });
   const text = declarationText(year);
   assert.match(text, /declare by 25 May 2027/);
-  assert.match(text, /United States\nGains: 1,000 lei/);
+  assert.match(text, /United States\nGains, not final: 1,000 lei/);
   assert.match(text, /XTB isn’t included/);
   assert.ok(byHand(year).some((line) => line.includes('XTB')));
 });
@@ -101,7 +101,7 @@ test('the declaration list says "Unknown" for what isn’t fully known, never 0 
   const text = declarationText(year);
   assert.match(text, /Canada\nGains: Unknown\nLosses: Unknown\nNet: Unknown/);
   assert.match(text, /Tax on gains: Unknown/);
-  assert.match(text, /United States\nGains: 400 lei/);
+  assert.match(text, /United States\nGains, not final: 400 lei/);
   assert.match(text, /Tax: Unknown/);
   assert.match(text, /CASS: Unknown/);
 
@@ -112,7 +112,7 @@ test('the declaration list says "Unknown" for what isn’t fully known, never 0 
   // Dividends that weren't given leave the gains whole
   const etoro = declarationText(known({ accounts: [account({ broker: 'etoro' })], trades: [sale({ broker: 'etoro', holding: 'etoro:1' })] }));
   assert.match(etoro, /Dividends before tax: Unknown/);
-  assert.match(etoro, /Gains: 100 lei/);
+  assert.match(etoro, /Gains, not final: 100 lei/);
   assert.doesNotMatch(etoro, /Tax: Unknown/);
   assert.match(etoro, /CASS: At least/);
 });

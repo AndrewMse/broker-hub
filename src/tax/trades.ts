@@ -1,5 +1,5 @@
 import type { BrokerId, CountryRule, RealTaxResult, TaxInputs, TaxKind } from '../api/types.ts';
-import { fromFile, isCancel, matchSources, settleCancelled, withoutCancelled, type Answer } from '../book/cancelled.ts';
+import { fromFile, isCancel, matchSources, settleCancelled, type Answer } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade } from '../book/types.ts';
 import { coveredSpans, joinedSpans, type Span } from './covered.ts';
 import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
@@ -15,6 +15,8 @@ export type Result = Omit<RealTaxResult, 'lei'> & {
   feeUnknown: boolean;
   /** Why it is the broker's own figure */
   why?: Why;
+  /** With `short`: what it is on the average instead */
+  other?: number;
 };
 
 export const brokerCountry: Record<BrokerId, string> = { ibkr: 'IE', etoro: 'CY', xtb: 'RO' };
@@ -28,8 +30,10 @@ export function countedTrades<T extends BookTrade>(trades: T[], answers: Answer[
 
 /** The pairs that can't be squared, and those the owner settled */
 export const tradesToCheck = (trades: TaxTrade[], answers: Answer[] = []) => {
-  const { unsure, answered } = matchSources(withoutCancelled(trades, answers), answers);
-  return { unsure, answered };
+  const settled = settleCancelled(trades, answers);
+  const found = matchSources(settled.standing, answers);
+  const add = <P extends { key: string }>(list: P[], more: P[]) => [...list, ...more.filter((p) => !list.some((l) => l.key === p.key))];
+  return { unsure: add(found.unsure, settled.asked), answered: add(found.answered, settled.answered) };
 };
 
 const kindOfForm: Record<BookHolding['form'], TaxKind | null> = { share: 'share', etf: 'fund', cfd: 'cfd', option: 'option', crypto: 'crypto', bond: null, other: null };
@@ -51,9 +55,12 @@ export function countryOf(holding: { broker: BrokerId; id: string; kind: TaxKind
 }
 
 /** Why the broker's own figure stands in for the average price */
-export type Why = 'history' | 'assigned' | 'order' | 'differs';
+/** `short`: sold short at several prices, where the average and the broker's oldest-first differ and no rule is known */
+export type Why = 'history' | 'assigned' | 'order' | 'differs' | 'short';
 type Average = {
   results: Map<TaxTrade, number>;
+  /** Those of them where the broker's own result has to stand in */
+  short: Set<TaxTrade>;
   price: number;
   currency: string;
   /** Whether the broker's cost of what is still held is explained by the trades. Null when it gives none. */
@@ -72,36 +79,36 @@ const sum = <T>(list: T[], of: (x: T) => number) => list.reduce((s, x) => s + of
 /** How far rounding can put a trade's money off: a file rounds the price of a summed row */
 const slack = (t: TaxTrade) => 0.011 + Math.abs(t.qty * t.price) * (fromFile(t) ? 5e-5 : 1e-6);
 
-/** A file's row can add up purchases at prices a little apart: how far a part of it can be off */
+/** A file's row can add up fills at prices a little apart: how far a part of it can be off */
 const spread = (t: TaxTrade) => (fromFile(t) ? Math.abs(t.qty * t.price) * 0.002 + Math.abs(t.fee ?? 0) : 0);
 
-/** Units bought, what each cost, and how far the cost of only some of them can be off */
-interface Bought {
+/** Opening cost or proceeds per unit, and how far the amount for part of the lot can be off */
+interface OpeningLot {
   qty: number;
   each: number;
   spread: number;
 }
 
 /**
- * The broker's own way of counting, oldest purchases first, to see whether its results follow from the
+ * The broker's own way of counting, oldest opening trades first, to see whether its results follow from the
  * trades. They don't when a split, or anything else the trades don't show, changed what was held.
- * Purchases with nothing to tell which came first can go in any order, which leaves a range.
+ * Opening trades with nothing to tell which came first can go in any order, which leaves a range.
  */
 function oldestFirst() {
-  const steps: Bought[][] = [];
-  let sold = 0;
+  const steps: OpeningLot[][] = [];
+  let closed = 0;
   let given = 0;
   let off = 0.05;
   let fits: boolean | null = true;
-  /** The least and the most that the first `sold` units can have cost */
+  /** The range of opening costs or proceeds for the units already closed */
   const range = () => {
-    let left = sold;
+    let left = closed;
     let [low, high] = [0, 0];
     for (const step of steps) {
       if (left <= tiny) break;
       const all = sum(step, (l) => l.qty);
       const loose = left < all - tiny ? sum(step, (l) => l.spread) : 0;
-      const take = (list: Bought[]) => {
+      const take = (list: OpeningLot[]) => {
         let need = Math.min(left, all);
         return sum(list, (l) => {
           const part = Math.min(need, l.qty);
@@ -118,26 +125,26 @@ function oldestFirst() {
   };
   const within = (amount: number, { low, high }: { low: number; high: number }) => amount >= low - off && amount <= high + off;
   return {
-    /** `result`: what the broker says the purchases themselves made. Nothing, unless something was sold short. */
-    buy(lots: Bought[], slack: number, result: number) {
+    /** Opening trades have no result of their own. */
+    open(lots: OpeningLot[], slack: number, hasResult: boolean) {
       if (!lots.length) return;
       steps.push(lots);
       off += slack;
-      if (result > 0.02) fits = false;
+      if (hasResult) fits = false;
     },
-    /** `cost`: what the sold units cost, as the broker's result has it. Null when it gives none. */
-    sell(qty: number, cost: number | null, slack: number) {
+    /** The opening cost or proceeds implied by the broker's result. */
+    close(qty: number, basis: number | null, slack: number) {
       if (qty <= tiny) return;
-      sold += qty;
+      closed += qty;
       off += slack;
-      if (cost === null) fits &&= null;
+      if (basis === null) fits &&= null;
       else if (fits) {
-        given += cost;
+        given += basis;
         fits = within(given, range());
       }
     },
     fits: () => fits,
-    /** Whether what is still held can have cost `amount` */
+    /** Whether the remaining position can have an opening basis of `amount` */
     leaves(amount: number) {
       const total = sum(steps, (step) => sum(step, (l) => l.qty * l.each));
       return within(total - amount, range());
@@ -146,11 +153,14 @@ function oldestFirst() {
 }
 
 /**
- * Sale results on the average price paid, fees included, as Romania counts them. Only when the history
- * is provably complete: a connected account whose trades add up to exactly what it holds now, never
- * short, every fee known, and every day covered since the first purchase. Trades can add up by chance
+ * Closing results on the average opening price, fees included. Only when the history
+ * is provably complete: a connected account whose trades add up to exactly what it holds now, every
+ * fee known, and every day covered since the first opening trade. Trades can add up by chance
  * with a year missing, or with two splits that undo each other, so the broker's own results must follow
  * from the trades too. Otherwise the reason why not, and the broker's own figures are used.
+ *
+ * The average is the rule for what was bought. For what was sold short none is known, so there the average
+ * stands only where the broker's results are the same. `short`: where they aren't, with the average.
  */
 function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookAccount | undefined, { spans, premiums, either }: History): Average | Why {
   // Options and CFDs have a multiplier or funding the trades don't carry
@@ -168,54 +178,108 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
   const held = holdings.reduce((s, h) => s + h.qty, 0);
   const added = (t: TaxTrade) => premiums.added.get(t) ?? 0;
   let qty = 0;
-  let cost = 0;
+  let basis = 0;
   let clear = true;
-  const check = oldestFirst();
+  const long = oldestFirst();
+  const short = oldestFirst();
+  const unit = (t: TaxTrade) => t.price + (t.fee! - added(t)) / t.qty;
+  const lot = (t: TaxTrade, qty = Math.abs(t.qty)): OpeningLot => ({ qty, each: unit(t), spread: spread(t) });
+  const hasResult = (t: TaxTrade) => Math.abs(t.realized ?? 0) > 0.02;
+  const markedClose = (t: TaxTrade) => !!t.closes || hasResult(t);
   const out = new Map<TaxTrade, number>();
+  const covers: TaxTrade[] = [];
+  let shortOff = 0.02;
+  // The prices, after fees, of what is still sold short
+  let shortAt: number[] = [];
   for (let i = 0; i < ordered.length; ) {
     // Trades with nothing to tell which came first
     const group = [ordered[i++]];
     while (i < ordered.length && group.some((t) => sameMoment(t, ordered[i]))) group.push(ordered[i++]);
     const buys = group.filter((t) => t.qty > 0);
     const sales = group.filter((t) => t.qty < 0);
-    const unit = (t: TaxTrade) => t.price + (t.fee! - added(t)) / t.qty;
+    let side = Math.sign(qty);
+    if (!side) {
+      // From flat, a reported close can identify which direction opened first.
+      const shortRoundTrip = buys.length === 1 && sales.length === 1 && markedClose(buys[0]) && sales[0].realized === 0 && !sales[0].closes;
+      const firstShort = !buys.length || shortRoundTrip;
+      side = firstShort ? -1 : 1;
+    }
+    const [opens, closes, check, other] = side > 0 ? [buys, sales, long, short] as const : [sales, buys, short, long] as const;
+    let size = Math.abs(qty);
     if (buys.length && sales.length) {
-      const sold = -sales.reduce((s, t) => s + t.qty, 0);
-      const costs = [...buys.map(unit), ...(qty > tiny ? [cost / qty] : [])];
-      // More sold than was held: bought first, or sold short first. Buying back has a result, unless it is
-      // at the very price of the sale.
-      const even = (b: TaxTrade) => qty > tiny && sales.some((s) => Math.abs(unit(b) - s.price + (s.fee! - added(s)) / -s.qty) * b.qty <= 0.02);
-      const crossing = sold > qty + tiny;
-      if (crossing && buys.some((b) => b.realized !== 0 || even(b))) clear = false;
-      const bought = buys.length === 1 && sales.length === 1 && crossing;
-      if (!bought && (Math.max(...costs) - Math.min(...costs)) * sold > 0.005) clear = false;
+      const closed = sum(closes, (t) => Math.abs(t.qty));
+      const prices = [...opens.map(unit), ...(size > tiny ? [basis / size] : [])];
+      // If it could have crossed through zero, a trade on the opening side must have opened only.
+      const even = (t: TaxTrade) => closes.some((c) => Math.abs(unit(t) - unit(c)) * Math.abs(t.qty) <= 0.02);
+      const crossing = closed > size + tiny;
+      const mayCloseEven = size > tiny || !closes.some(markedClose);
+      if (crossing && opens.some((t) => t.realized !== 0 || t.closes || (mayCloseEven && even(t)))) clear = false;
+      const openingFirst = opens.length === 1 && closes.length === 1 && crossing;
+      if (!openingFirst && (Math.max(...prices) - Math.min(...prices)) * closed > 0.005) clear = false;
     }
-    for (const t of buys) {
-      qty += t.qty;
-      cost += t.qty * unit(t);
+    if (side < 0) {
+      shortAt.push(...opens.map(unit));
+      shortOff += sum(group, slack);
     }
-    check.buy(buys.map((t) => ({ qty: t.qty, each: unit(t), spread: spread(t) })), sum(buys, slack), sum(buys, (t) => Math.abs(t.realized ?? 0)));
-    for (const t of sales) {
-      const sold = -t.qty;
-      if (sold > qty + tiny) return 'history';
-      const part = (cost * sold) / qty;
-      out.set(t, sold * t.price - t.fee! + added(t) - part);
-      qty -= sold;
-      cost -= part;
+    for (const t of opens) {
+      size += Math.abs(t.qty);
+      basis += Math.abs(t.qty) * unit(t);
     }
-    check.sell(-sum(sales, (t) => t.qty), sales.some((t) => t.realized === null) ? null : sum(sales, (t) => -t.qty * t.price - t.fee! + added(t) - t.realized!), sum(sales, slack));
+    check.open(opens.map((t) => lot(t)), sum(opens, slack), opens.some(hasResult));
+    const flipped: OpeningLot[] = [];
+    let closed = 0;
+    let implied: number | null = 0;
+    let flippedResult = false;
+    for (const t of closes) {
+      const units = Math.abs(t.qty);
+      const part = Math.min(size, units);
+      if (part > tiny) {
+        const used = (basis * part) / size;
+        // If the trade reverses the position, split its fee between the closing and opening units.
+        const value = part === units ? units * t.price - side * (t.fee! - added(t)) : part * unit(t);
+        out.set(t, side > 0 ? value - used : used - value);
+        if (side < 0) covers.push(t);
+        size -= part;
+        basis -= used;
+        closed += part;
+        implied = implied === null || t.realized === null ? null : implied + value - side * t.realized;
+      }
+      if (units - part > tiny) {
+        flipped.push(lot(t, units - part));
+        if (part <= tiny && hasResult(t)) flippedResult = true;
+      }
+    }
+    check.close(closed, implied, sum(closes, slack));
+    other.open(flipped, sum(closes, slack), flippedResult);
+    if (flipped.length || size <= tiny) shortAt = [];
+    if (flipped.length) {
+      if (side > 0) {
+        shortAt = flipped.map((l) => l.each);
+        shortOff += sum(closes, slack);
+      }
+      qty = -side * sum(flipped, (l) => l.qty);
+      basis = sum(flipped, (l) => l.qty * l.each);
+    } else {
+      qty = size > tiny ? side * size : 0;
+      if (!qty) basis = 0;
+    }
   }
   if (Math.abs(qty - held) > tiny) return 'history';
   if (assigned) return 'assigned';
   if (!clear) return 'order';
   if (either.has(`${first.broker}|${first.holding}`)) return 'differs';
   const lots = holdings.flatMap((h) => h.lots);
-  const costFits = qty > tiny && Math.abs(sum(lots, (l) => l.qty) - qty) <= tiny ? check.leaves(sum(lots, (l) => l.qty * l.price)) : null;
-  const fits = check.fits();
-  // Without the broker's results, what it says the rest has cost must do
-  if (fits === false || (fits === null && !costFits)) return fits === null && costFits === null ? 'history' : 'differs';
-  // `price`: the average paid per unit of what is still held
-  return { results: out, price: qty > tiny ? cost / qty : 0, currency: first.currency, costFits };
+  const [remaining, opposite] = qty < 0 ? [short, long] : [long, short];
+  const costFits = qty && Math.abs(sum(lots, (l) => l.qty) - qty) <= tiny ? remaining.leaves(sum(lots, (l) => Math.abs(l.qty) * l.price)) : null;
+  const [remainingFits, oppositeFits] = [remaining.fits(), opposite.fits()];
+  // Missing results can be checked against the remaining lots on the same side.
+  if (remainingFits === false || oppositeFits === false) return 'differs';
+  if (oppositeFits === null || (remainingFits === null && costFits === null)) return 'history';
+  if (remainingFits === null && !costFits) return 'differs';
+  const agree = covers.every((t) => t.realized !== null && Math.abs(out.get(t)! - t.realized) <= shortOff);
+  // Nor is there one cost for what was sold short at several prices
+  const several = qty < 0 && (Math.max(...shortAt) - Math.min(...shortAt)) * -qty > shortOff;
+  return { results: out, short: new Set(agree ? [] : covers), price: qty && !several ? basis / Math.abs(qty) : 0, currency: first.currency, costFits };
 }
 
 /** One kind for the thing, from whichever of its trades says */
@@ -227,7 +291,7 @@ const groupKind = (group: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs
  */
 function grouped(trades: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs) {
   const settled = settleCancelled(trades.filter((t) => t.broker !== 'xtb'), inputs.answers);
-  const { standing, unclear, either } = settled;
+  const { standing, unclear, either, asked } = settled;
   const { copies, unsure } = matchSources(standing, inputs.answers);
   const counted = standing.filter((t) => !copies.has(t));
   const groups = new Map<string, TaxTrade[]>();
@@ -242,14 +306,14 @@ function grouped(trades: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs)
     const until = accounts.find((a) => a.broker === broker)?.asOf.slice(0, 10);
     return !!until && joinedSpans(spans.get(broker) ?? []).some((s) => s.from <= from && s.to >= until);
   };
-  const premiums = premiumsOf(counted, whole, new Set([...unsure.map((u) => u.holding), ...unclear.map((u) => u.cancel.holding)]));
+  const premiums = premiumsOf(counted, whole, new Set([...[...unsure, ...asked].map((u) => u.holding), ...unclear.map((u) => u.cancel.holding)]));
   const historyOf = (broker: BrokerId): History => ({ spans: spans.get(broker) ?? [], premiums, either });
   return { groups, premiums, historyOf, unclear };
 }
 
 /**
- * What the tax year would take as the cost of one unit of a holding sold now, fees included. Null when
- * the history isn't provably whole, and the broker's own purchases then stand in.
+ * The average cost or short-sale proceeds per unit of the current position, fees included.
+ * Null when the history doesn't prove the average.
  */
 export function averagePrice(trades: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs, of: { broker: BrokerId; id: string; currency: string }) {
   const { groups, historyOf } = grouped(trades, accounts, inputs);
@@ -267,9 +331,9 @@ export const resultsOf = (trades: TaxTrade[], accounts: BookAccount[], rule: Cou
  * Trades the broker gives a result of nought that did close something, and so came out even. The others
  * opened a position, or are options that ended in shares, whose money is in the result of those.
  */
-function brokeEven(group: TaxTrade[], account: BookAccount | undefined) {
+function brokeEven(group: TaxTrade[], account: BookAccount | undefined, nothingLeft: Set<TaxTrade>) {
   const out = new Set<TaxTrade>();
-  const into = (t: TaxTrade) => (t.form === 'option' || !!t.option) && (t.how ? t.how !== 'expired' : t.price === 0);
+  const into = (t: TaxTrade) => (t.form === 'option' || !!t.option) && (t.how ? t.how !== 'expired' : t.price === 0 && !nothingLeft.has(t));
   const ordered = group.filter((t) => !isCancel(t)).sort((a, b) => a.at.localeCompare(b.at) || Number(into(a)) - Number(into(b)));
   // Counted back from what is held now, since the first purchases may be missing. Fewer shares than were
   // bought can also be a split, not something sold short.
@@ -291,13 +355,17 @@ export function workedOut(trades: TaxTrade[], accounts: BookAccount[], rule: Cou
     const kind = groupKind(group, accounts, inputs);
     const average = averageResults(group, kind, accounts.find((a) => a.broker === group[0].broker), historyOf(group[0].broker));
     const country = group.find((t) => t.country)?.country ?? null;
-    const even = brokeEven(group, accounts.find((a) => a.broker === group[0].broker));
+    const even = brokeEven(group, accounts.find((a) => a.broker === group[0].broker), premiums.even);
     return group.flatMap((t): Result[] => {
       let amount: number | null;
+      let why: Why | undefined;
+      let other: number | undefined;
       if (typeof average !== 'string') {
         if (!average.results.has(t)) return [];
         amount = average.results.get(t)!;
+        if (average.short.has(t)) [why, other, amount] = ['short', amount, t.realized];
       } else {
+        why = average;
         // Nought is mostly an opening trade: there is no result yet
         if (t.realized === 0 && !even.has(t)) return [];
         amount = t.realized;
@@ -316,8 +384,9 @@ export function workedOut(trades: TaxTrade[], accounts: BookAccount[], rule: Cou
           country: countryOf({ broker: t.broker, id: t.holding, kind, country }, rule, inputs),
           currency: t.currency,
           amount,
-          basis: typeof average === 'string' ? 'broker' : 'average',
-          ...(typeof average === 'string' && { why: average }),
+          basis: why ? 'broker' : 'average',
+          ...(why && { why }),
+          ...(other !== undefined && { other }),
           feeUnknown: t.fee === null,
         },
       ];
