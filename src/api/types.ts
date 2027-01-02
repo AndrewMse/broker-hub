@@ -352,6 +352,7 @@ export interface ConcentrationAlert {
 
 export interface Exposure {
   currency: Currency;
+  /** Null when something is missing from it */
   netLiquidation: number | null;
   /** All equity exposure, delta-adjusted */
   equity: number | null;
