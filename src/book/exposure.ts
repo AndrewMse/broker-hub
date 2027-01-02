@@ -4,7 +4,7 @@ import { optionDelta } from './greeks.ts';
 import { groupKeys } from './groups.ts';
 import type { Market } from './market.ts';
 import { instrumentOf, portfolioOf, valueAccounts } from './portfolio.ts';
-import { oldShares } from './splits.ts';
+import { oldShares, splitsIn } from './splits.ts';
 import type { BookAccount, BookHolding } from './types.ts';
 import { convert, type Valued } from './value.ts';
 
@@ -29,7 +29,7 @@ function optionEffect(account: BookAccount, h: BookHolding, market: Market, now:
   const years = (closing(o.expiry) - now.getTime()) / yearMs;
   if (!facts || facts.listing.currency !== h.currency || !facts.volatility1y || !(facts.price > 0) || !(o.strike > 0) || !(years > 0)) return null;
   // The agreed price may still be from before a split
-  const spot = facts.price * oldShares(account, h, market.facts);
+  const spot = facts.price * oldShares(account, h, splitsIn(market));
   return optionDelta(o.kind, spot, o.strike, years, facts.volatility1y) * h.qty * o.multiplier * spot;
 }
 
