@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
-import { Pressable, ScrollView, Switch, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDataMode } from '@/api/mode';
 import { displayCurrencies, type CountryRule } from '@/api/types';
@@ -9,6 +9,9 @@ import { CopiesSection } from '@/components/settings/CopiesSection';
 import { StandInSwitch } from '@/components/StandInSwitch';
 import { Text } from '@/components/Text';
 import { ensurePermission, sendTest } from '@/lib/alerts';
+import { askPhone, verify } from '@/lock/phone';
+import { saveLock, useLock } from '@/lock/store';
+import { switchLabel, type CheckResult } from '@/lock/words';
 import { setAlertsEnabled } from '@/price-alerts/store';
 import { useAlerts } from '@/price-alerts/use-alerts';
 import { useSettings, type AlertPrefs } from '@/state/settings';
@@ -57,6 +60,8 @@ export default function SettingsSheet() {
         ))}
       </Group>
 
+      {Platform.OS !== 'web' && <LockSection />}
+
       <CopiesSection />
 
       <Group
@@ -97,6 +102,53 @@ export default function SettingsSheet() {
 
       {__DEV__ && <StandInSwitch />}
     </ScrollView>
+  );
+}
+
+const notChanged: Record<Exclude<CheckResult, 'ok'>, string> = {
+  'no-passcode': 'This phone has no passcode. Set one in iPhone Settings first.',
+  cancelled: 'Not changed. The check was cancelled.',
+  failed: 'Not changed. The check didn’t succeed.',
+  unavailable: 'Not changed. Broker Hub couldn’t ask this phone to check.',
+};
+
+function LockSection() {
+  const { on, app } = useLock();
+  const [phone, setPhone] = useState<Awaited<ReturnType<typeof askPhone>>>();
+  const [problem, setProblem] = useState<string>();
+  const active = app === 'active';
+
+  // Asked again on coming back, as a passcode may have been set meanwhile
+  useEffect(() => {
+    if (active) void askPhone().then(setPhone);
+  }, [active]);
+
+  const change = async (next: boolean) => {
+    setProblem(undefined);
+    const answer = await verify(next ? 'Turn the lock on' : 'Turn the lock off');
+    if (answer !== 'ok') setProblem(notChanged[answer]);
+    else if (!saveLock(next)) setProblem('Not changed. The choice couldn’t be saved on this phone.');
+  };
+
+  const status =
+    problem ??
+    (phone === null ? 'Broker Hub couldn’t ask this phone what it offers.' : phone && !phone.hasPasscode ? notChanged['no-passcode'] : undefined);
+
+  return (
+    <Group title="Lock" detail="Keeps your figures from anyone else holding this phone. It also locks after more than a minute away. On iPhone only, the app switcher shows a blank screen, with the lock on or off.">
+      <Toggle
+        first
+        label={phone === undefined ? 'Checking this phone…' : switchLabel(phone?.method ?? 'passcode')}
+        value={on}
+        disabled={!on && !phone?.hasPasscode}
+        onChange={(next) => void change(next)}
+      />
+      {status && (
+        <Text variant="small" weight="regular" tone="loss" accessibilityLiveRegion="polite" style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
+          {status}
+        </Text>
+      )}
+    </Group>
   );
 }
 

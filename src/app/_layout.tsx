@@ -14,6 +14,7 @@ import { dataSwitch } from '@/api/client';
 import { NotAvailableError } from '@/api/errors';
 import { configureNotifications } from '@/lib/alerts';
 import { useRunner } from '@/lib/use-runner';
+import { LockGate } from '@/lock/LockGate';
 import { SettingsProvider } from '@/state/settings';
 import '@/watchlist/store';
 import { color, font } from '@/theme/tokens';
@@ -56,48 +57,50 @@ export default function RootLayout() {
       <QueryClientProvider client={client}>
         <SettingsProvider>
           <StatusBar style="dark" />
-          <Stack
-            screenOptions={{
-              contentStyle: { backgroundColor: color.canvas },
-              headerStyle: { backgroundColor: color.canvas },
-              headerShadowVisible: false,
-              headerTintColor: color.ink,
-              headerTitleStyle: { fontFamily: font.semibold, fontSize: 17 },
-              headerBackButtonDisplayMode: 'minimal',
-            }}
-          >
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="instrument/[id]" options={{ title: '' }} />
-            <Stack.Screen name="stock/[code]" options={{ title: 'Stock' }} />
-            <Stack.Screen name="practice/index" options={{ title: 'Practice trading' }} />
-            <Stack.Screen name="calendar" options={{ title: 'Calendar' }} />
-            <Stack.Screen name="tax" options={{ title: 'Tax' }} />
-            <Stack.Screen name="connect/ibkr" options={{ title: 'Interactive Brokers' }} />
-            <Stack.Screen name="connect/etoro" options={{ title: 'eToro' }} />
-            <Stack.Screen name="account/[broker]" options={{ title: 'Type in an account' }} />
-            <Stack.Screen
-              name="trade"
-              options={{
-                presentation: 'formSheet',
-                headerShown: false,
-                sheetAllowedDetents: [0.94],
-                sheetGrabberVisible: true,
-                sheetCornerRadius: 28,
+          <LockGate>
+            <Stack
+              screenOptions={{
                 contentStyle: { backgroundColor: color.canvas },
+                headerStyle: { backgroundColor: color.canvas },
+                headerShadowVisible: false,
+                headerTintColor: color.ink,
+                headerTitleStyle: { fontFamily: font.semibold, fontSize: 17 },
+                headerBackButtonDisplayMode: 'minimal',
               }}
-            />
-            <Stack.Screen
-              name="settings"
-              options={{
-                presentation: 'formSheet',
-                headerShown: false,
-                sheetAllowedDetents: [0.94],
-                sheetGrabberVisible: true,
-                sheetCornerRadius: 28,
-                contentStyle: { backgroundColor: color.canvas },
-              }}
-            />
-          </Stack>
+            >
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="instrument/[id]" options={{ title: '' }} />
+              <Stack.Screen name="stock/[code]" options={{ title: 'Stock' }} />
+              <Stack.Screen name="practice/index" options={{ title: 'Practice trading' }} />
+              <Stack.Screen name="calendar" options={{ title: 'Calendar' }} />
+              <Stack.Screen name="tax" options={{ title: 'Tax' }} />
+              <Stack.Screen name="connect/ibkr" options={{ title: 'Interactive Brokers' }} />
+              <Stack.Screen name="connect/etoro" options={{ title: 'eToro' }} />
+              <Stack.Screen name="account/[broker]" options={{ title: 'Type in an account' }} />
+              <Stack.Screen
+                name="trade"
+                options={{
+                  presentation: 'formSheet',
+                  headerShown: false,
+                  sheetAllowedDetents: [0.94],
+                  sheetGrabberVisible: true,
+                  sheetCornerRadius: 28,
+                  contentStyle: { backgroundColor: color.canvas },
+                }}
+              />
+              <Stack.Screen
+                name="settings"
+                options={{
+                  presentation: 'formSheet',
+                  headerShown: false,
+                  sheetAllowedDetents: [0.94],
+                  sheetGrabberVisible: true,
+                  sheetCornerRadius: 28,
+                  contentStyle: { backgroundColor: color.canvas },
+                }}
+              />
+            </Stack>
+          </LockGate>
         </SettingsProvider>
       </QueryClientProvider>
     </SafeAreaProvider>
