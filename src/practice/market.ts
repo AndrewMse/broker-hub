@@ -82,20 +82,35 @@ export function termsFactor(state: PracticeState, data: StockData, symbol: strin
   return data.splits.reduce((all, s) => (s.date > through && s.date <= day && s.ratio > 0 ? all * s.ratio : all), 1);
 }
 
-export function sharePrice(state: PracticeState, market: Market, symbol: string, now: Date): number | null {
+/** The price in the state's terms, rounded as it is booked: 0 for one too small to book. */
+function spotOf(state: PracticeState, market: Market, symbol: string, now: Date): number | null {
   const data = dataFor(market, symbol);
   return data && data.price !== null ? round4(data.price * termsFactor(state, data, symbol, now)) : null;
 }
 
+/** The share price to trade at and remember; a price that rounds to 0 is neither. */
+export const sharePrice = (state: PracticeState, market: Market, symbol: string, now: Date) => spotOf(state, market, symbol, now) || null;
+
+/** Quoted just now at less than can be booked: as good as nothing. */
+export const worthless = (state: PracticeState, market: Market, symbol: string, now: Date) =>
+  spotOf(state, market, symbol, now) === 0 && !fromFuture(dataFor(market, symbol)!, now);
+
+/** What one share or contract unit counts as in totals and limits: unlike `priceOf`, known for a worthless stock. */
+export function worthOf(state: PracticeState, market: Market, i: Instrument, now: Date): number | null {
+  if (!worthless(state, market, i.symbol, now)) return priceOf(state, market, i, now);
+  return i.kind === 'option' && i.right === 'put' ? i.strike : 0;
+}
+
 /**
  * The last share price of a stock that has had no newer one for `days`: it stopped trading. Only
- * ever from an answer just given, so being offline never counts. `day` is when the price is from.
+ * ever from an answer given in the last few minutes, so being offline never counts. `day` is when the
+ * price is from.
  */
 export function stoppedSince(state: PracticeState, market: Market, symbol: string, now: Date, days: number) {
   const raw = market.stocks.get(symbol);
   // No longer listed: what was seen last is all there is
   const last = raw === 'unknown' ? state.stocks.find((s) => s.symbol === symbol)?.last : undefined;
-  const price = raw === 'unknown' ? (last?.price ?? null) : sharePrice(state, market, symbol, now);
+  const price = raw === 'unknown' ? (last?.price ?? null) : spotOf(state, market, symbol, now);
   const at = raw === 'unknown' ? last?.at : dataFor(market, symbol)?.at;
   if (price === null || at === undefined) return null;
   const day = newYorkDay(at);

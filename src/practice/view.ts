@@ -1,7 +1,7 @@
 /** Everything the practice screens show, from the saved account and the prices. Pure. */
 import { freeShares, held, totalsOf, waitingQty } from './book.ts';
 import { daysBetween, instrumentName, keyOf, multiplierOf, today } from './instruments.ts';
-import { dataFor, oldSince, priceOf, sharePrice, type Market } from './market.ts';
+import { dataFor, oldSince, priceOf, sharePrice, type Market, worthless, worthOf } from './market.ts';
 import { reopened, type Reopened } from './replay.ts';
 import { accountOf, awaitingClose, isExpired, lossToday, valuesOf } from './rules.ts';
 import { byHandFor, nextToSettle, stoppedStock } from './state.ts';
@@ -32,7 +32,7 @@ export interface PositionView {
   /** Set when it waits and can be settled by hand instead */
   byHand: ByHand | null;
   /** Set when the stock has stopped trading and all of it can be closed by hand: the last price */
-  stopped: { date: string; price: number } | null;
+  stopped: { date: string; price: number; worthless?: true } | null;
   reopened: Reopened | null;
 }
 
@@ -137,8 +137,8 @@ export function viewOf(state: PracticeState, market: Market, now: Date): Practic
       const key = keyOf(i);
       // Expired: today's share price says nothing about how it ended
       const waitingForClose = i.kind === 'option' && isExpired(i.expiry, now);
-      const price = waitingForClose ? null : priceOf(state, market, i, now);
-      const spot = sharePrice(state, market, i.symbol, now);
+      const price = waitingForClose ? null : worthOf(state, market, i, now);
+      const spot = worthless(state, market, i.symbol, now) ? 0 : sharePrice(state, market, i.symbol, now);
       const multiplier = multiplierOf(i);
       return {
         key,

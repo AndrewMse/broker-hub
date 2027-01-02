@@ -95,7 +95,7 @@ export function useActions() {
 
   const askCloseStopped = (stock: StoppedStock) =>
     setDialog({
-      title: `Close ${stock.symbol} at its last known price?`,
+      title: stock.last.worthless ? `Close ${stock.symbol} at nothing?` : `Close ${stock.symbol} at its last known price?`,
       message: closeStoppedText(stock, dataDate(stock.last.date)),
       cancelLabel: 'Not now',
       choices: [

@@ -20,7 +20,7 @@ import {
   type Proposed,
 } from './book.ts';
 import { amountText, dayName, instrumentName, isWeekend, keyOf, moneyText, multiplierOf, quantityText, today, validInstrument } from './instruments.ts';
-import { dataFor, fromFuture, oldSince, priceOf, sharePrice, type Market, type StockData } from './market.ts';
+import { dataFor, fromFuture, oldSince, priceOf, sharePrice, worthless, worthOf, type Market, type StockData } from './market.ts';
 import type { Code, OrderInput, PracticeState, Problem } from './types.ts';
 
 export const problem = (code: Code, message: string): Problem => ({ code, message });
@@ -123,7 +123,7 @@ export function lossToday(state: PracticeState, now: Date) {
 export function valuesOf(state: PracticeState, market: Market, now: Date) {
   const values = new Map<string, number>();
   for (const p of state.positions) {
-    const price = priceOf(state, market, p.instrument, now);
+    const price = worthOf(state, market, p.instrument, now);
     if (price === null) return null;
     values.set(keyOf(p.instrument), p.qty * price * multiplierOf(p.instrument));
   }
@@ -285,6 +285,9 @@ export function evaluate(state: PracticeState, market: Market, input: OrderInput
   }
   if (unsettled(state, i.symbol, now)) {
     return stop(problem('waitingForExpiry', `An ${i.symbol} option has expired and its closing price isn’t known yet. Try again once it is settled.`));
+  }
+  if (worthless(state, market, i.symbol, now)) {
+    return stop(problem('noPrices', `${i.symbol} is priced below $0.0001 a share, too little to trade. Nothing was placed.`));
   }
   result.sharePrice = sharePrice(state, market, i.symbol, now);
   result.price = priceOf(state, market, i, now);
