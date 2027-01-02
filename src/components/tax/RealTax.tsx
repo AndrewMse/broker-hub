@@ -152,7 +152,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
               <Text variant="secondary">{describeGap(gap)}</Text>
               {gap.code === 'tradesToCheck' && <TradePairs items={gap.items} held={held} ready={!!edit} />}
               {gap.code === 'dividendsToCheck' && <DividendPairs items={gap.items} held={held} ready={!!edit} />}
-              {edit && gap.code === 'carriedUnknown' && gap.uncovered && (
+              {edit && gap.code === 'carriedUnknown' && gap.uncovered && !gap.etoroOnly && (
                 <TaxAction label="Add a statement" onPress={() => router.push('/tax/statement')} />
               )}
               {edit && gap.code === 'unknownKind' &&

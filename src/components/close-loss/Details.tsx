@@ -74,6 +74,7 @@ export function Position({ position, entry, error, onChange }: {
       <Text variant="secondary" tone="inkMuted">
         {position.basis === 'average'
           ? position.qty < 0 ? 'Worked out on what you sold it for.' : 'Worked out on the average price you paid, as tax does.'
+          : position.kind === 'option' || position.kind === 'cfd' ? 'Worked out on what you opened first, as your broker does.'
           : position.qty < 0 ? 'Worked out on what you sold first, as your broker does. It isn’t settled whether tax counts the average instead, so the real figure can differ.'
           : 'Worked out on your oldest purchases first, as your broker does, because the average price can’t be worked out from what’s here. Tax counts the average price, so the real figure can differ.'}
       </Text>

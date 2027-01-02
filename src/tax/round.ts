@@ -5,7 +5,7 @@
 function roundTo(x: number, digits: number) {
   const scale = 10 ** digits;
   const size = Math.abs(x) * scale;
-  const rounded = Math.round(size + 1e-7 + size * 1e-14) / scale;
+  const rounded = Math.round(size + Math.min(0.01, 1e-7 + size * 1e-14)) / scale;
   return x < 0 && rounded ? -rounded : rounded;
 }
 

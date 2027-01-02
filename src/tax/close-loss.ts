@@ -126,7 +126,7 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
     if (r.kind === 'crypto') continue;
     if (r.lei === null) blocked.add(r.country === '?' ? '*' : r.country);
     // It could be crypto, whose gain a share loss can't reduce
-    if (r.kind === null && r.broker === 'etoro') blocked.add(r.country);
+    if (r.kind === null) blocked.add(r.country);
   }
   for (const c of base.countries) if (c.carryUnknown) blocked.add(c.country);
   if (base.gaps.some((g) => g.code === 'coverage' && (g.status === 'part' || g.status === 'none'))) blocked.add('*');
@@ -208,8 +208,8 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
       else if (blocked.has('*') || blocked.has(country) || unsure.has(h.id)) skip('unknownFigures');
       else {
         const lei = (n: number) => round2(result(n) * rate);
-        // On the broker's cost, tax can count another one. An option's own result is whole at the broker.
-        const byBroker = average === null && kind !== 'option';
+        // On the broker's cost, tax can count another one. A contract's own result is the broker's.
+        const byBroker = average === null && kind !== 'option' && kind !== 'cfd';
         const extra = (n: number) => ({ country, lei: lei(n), ...(byBroker ? { most: h.qty > 0 ? round2(n * price * multiplier * rate) : Infinity } : !settled(n) && { most: lei(n) }) });
         // The same year worked out with the sale and without it
         if (!lowers(computeYear({ ...data, extra: [extra(units)] })!)) {
