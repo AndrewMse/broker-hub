@@ -153,7 +153,7 @@ export function incomeOf(book: OptionBook, currency: Currency, rates: ReadonlyMa
     const known = sum(list.map((m) => counts.get(m.month)!.known));
     const missing = sum(list.map((m) => counts.get(m.month)!.missing));
     const total = !list.length || (missing && !known) ? null : sum(list.map((m) => m.calls + m.puts + m.other));
-    return { total, partial: missing > 0 && known > 0 };
+    return { total, partial: (missing > 0 && known > 0) || (total !== null && list.some((m) => m.partial)) };
   };
   for (const m of months) {
     Object.assign(m, period([m]));
