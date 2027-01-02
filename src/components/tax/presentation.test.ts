@@ -112,7 +112,7 @@ test('the declaration list says "Unknown" for what isn’t fully known, never 0 
   // Dividends that weren't given leave the gains whole
   const etoro = declarationText(known({ accounts: [account({ broker: 'etoro' })], trades: [sale({ broker: 'etoro', holding: 'etoro:1' })] }));
   assert.match(etoro, /Dividends before tax: Unknown/);
-  assert.match(etoro, /Gains: 100 lei/);
+  assert.match(etoro, /Gains, not final: 100 lei/);
   assert.doesNotMatch(etoro, /Tax: Unknown/);
   assert.match(etoro, /CASS: At least/);
 });
