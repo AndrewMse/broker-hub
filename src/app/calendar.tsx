@@ -5,6 +5,7 @@ import { useDataMode } from '@/api/mode';
 import { useCalendar, useDividendProjection, useOptionsBook } from '@/api/queries';
 import type { CalendarEvent, DividendProjection } from '@/api/types';
 import { InstrumentAvatar } from '@/components/Avatar';
+import { DividendsLink } from '@/components/dividends/DividendsLink';
 import { EventRow } from '@/components/EventRow';
 import { SampleLabel } from '@/components/SampleLabel';
 import { Section } from '@/components/Section';
@@ -53,6 +54,7 @@ export default function Calendar() {
       {mode === 'real' && (filter === 'all' || filter === 'earnings') && (
         <Text variant="secondary" tone="inkMuted">Earnings dates aren’t available for your accounts yet.</Text>
       )}
+      {filter === 'exDividend' && <DividendsLink />}
       {mode === 'real' && (filter === 'all' || filter === 'exDividend') && (
         <Text variant="secondary" tone="inkMuted">Dividend dates are estimates based on past payments, where those are available.</Text>
       )}

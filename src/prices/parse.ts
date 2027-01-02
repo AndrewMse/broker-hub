@@ -210,12 +210,39 @@ function biggestDay(points: StockFacts['points']): StockFacts['biggestDay'] {
 const toDay = (date: string) => Date.parse(`${date}T00:00:00Z`) / dayMs;
 const fromDay = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
 
+/** The days between two payments that is most usual */
+function usualGap(dates: string[]) {
+  const gaps = dates.slice(1).map((d, i) => toDay(d) - toDay(dates[i])).sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
+
+/**
+ * The payments of one year. One about a year after another takes its place, one for one and the nearest
+ * in size first: its day can have moved by weeks, but never so far that it could be the next one, and
+ * its amount can have been cut or raised. One of a quite different size is a one-off and replaces nothing.
+ */
+function oneYear(payments: Chart['dividends'], today: string) {
+  const inYear = payments.filter((d) => d.amount > 0 && toDay(d.date) >= toDay(today) - 366);
+  const dates = [...new Set(inYear.map((d) => d.date))];
+  const moves = dates.length < 2 ? 0 : Math.min(45, usualGap(dates) / 2);
+  const pairs = inYear
+    .flatMap((old) => inYear.filter((d) => toDay(d.date) - toDay(old.date) >= 365 - moves).map((later) => ({ old, later, apart: Math.abs(Math.log(later.amount / old.amount)) })))
+    .filter((p) => p.apart < Math.log(4.01))
+    .sort((x, y) => x.apart - y.apart);
+  const done = new Set<object>();
+  const replaced = new Set<object>();
+  for (const { old, later } of pairs) {
+    if (done.has(later) || replaced.has(old)) continue;
+    done.add(later);
+    replaced.add(old);
+  }
+  return inYear.filter((d) => !replaced.has(d));
+}
+
 function nextDividend(dates: string[], today: string): string | null {
   if (dates.length < 2) return null;
-  const days = dates.map(toDay);
-  const gaps = days.slice(1).map((d, i) => d - days[i]).sort((a, b) => a - b);
-  const gap = gaps[Math.floor(gaps.length / 2)];
-  let guess = days[days.length - 1];
+  const gap = usualGap(dates);
+  let guess = toDay(dates[dates.length - 1]);
   if (gap < 20 || toDay(today) - guess > 2 * gap) return null;
   while (guess < toDay(today)) guess += gap;
   return fromDay(guess);
@@ -228,8 +255,7 @@ export function factsOf(c: Chart, now: number): Result<StockFacts> {
   const { closes: _month, ...latest } = quote.value;
   const closes = points.map((p) => p.close);
   const today = inZone(now / 1000, c.timezone).date;
-  const yearAgo = fromDay(toDay(today) - 365);
-  const paid = c.dividends.filter((d) => d.date > yearAgo);
+  const paid = oneYear(c.dividends, today);
   const average = (n: number) => (closes.length >= n ? mean(closes.slice(-n)) : null);
   return {
     ok: true,

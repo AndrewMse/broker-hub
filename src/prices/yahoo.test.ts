@@ -115,6 +115,56 @@ test('the saved Apple answer: today is empty after the close, so the last price 
   assert.equal(facts.value.average200d, null);
 });
 
+test('a payment a year before the latest one isn’t counted with it', () => {
+  const now = at('2027-03-10T17:00:00Z');
+  const yearOf = (...days: string[]) => {
+    const dividends = days.map((date) => ({ date, amount: 1 }));
+    const facts = factsOf({ ...chart(week()), dividends, bars: [], price: 10, priceTime: now / 1000 }, now);
+    assert.ok(facts.ok);
+    return facts.value.dividendYear;
+  };
+  assert.equal(yearOf('2026-03-11', '2026-06-10', '2026-09-09', '2026-12-09', '2027-03-10'), 4);
+  assert.equal(yearOf('2026-03-16', '2027-03-10'), 1);
+  assert.equal(yearOf('2026-03-11', '2027-03-08'), 1);
+  assert.equal(yearOf('2026-03-20'), 1);
+  assert.equal(yearOf('2026-04-10', '2027-03-10'), 1);
+  assert.equal(yearOf('2026-05-20', '2027-03-10'), 2);
+  // The day can move by more than a week
+  assert.equal(yearOf('2026-03-20', '2027-03-08'), 1);
+  assert.equal(yearOf('2026-03-15', '2026-08-15', '2027-03-04'), 2);
+  // Every month, and every week: 12 or 13 and 52 payments stay one year's
+  assert.equal(yearOf(...[...Array(13)].map((_, i) => new Date(Date.UTC(2026, 2 + i, 10)).toISOString().slice(0, 10))), 12);
+  assert.equal(yearOf(...[...Array(53)].map((_, i) => new Date(Date.UTC(2026, 2, 11 + i * 7)).toISOString().slice(0, 10))), 52);
+});
+
+test('a one-off doesn’t replace a payment of a year before, and a leap year loses none', () => {
+  const yearOf = (day: string, ...payments: [string, number][]) => {
+    const now = at(`${day}T17:00:00Z`);
+    const facts = factsOf({ ...chart(week()), dividends: payments.map(([date, amount]) => ({ date, amount })), bars: [], price: 10, priceTime: now / 1000 }, now);
+    assert.ok(facts.ok);
+    return facts.value.dividendYear;
+  };
+  assert.equal(yearOf('2027-03-10', ['2026-03-15', 4], ['2027-03-10', 0.5]), 4.5);
+  assert.equal(yearOf('2027-03-10', ['2026-03-15', 1], ['2026-06-15', 1], ['2026-09-15', 1], ['2026-12-15', 1], ['2027-03-10', 5]), 9);
+  assert.equal(yearOf('2028-05-14', ['2027-05-15', 4]), 4);
+  assert.equal(yearOf('2028-05-14', ['2027-05-15', 0.7], ['2027-11-15', 0.3]), 1);
+  assert.equal(yearOf('2028-05-15', ['2027-05-15', 4]), 4);
+  // Cut, raised, and paid more often
+  const near = (got: number | null, want: number) => assert.ok(got !== null && Math.abs(got - want) < 1e-9, `${got} should be ${want}`);
+  near(yearOf('2027-03-10', ['2026-03-10', 1], ['2026-06-10', 1], ['2026-09-10', 0.4], ['2026-12-10', 0.4], ['2027-03-09', 0.4]), 2.2);
+  near(yearOf('2027-03-10', ['2026-03-10', 4], ['2027-03-10', 2]), 2);
+  near(yearOf('2027-03-10', ['2026-03-10', 0.5], ['2026-06-10', 0.5], ['2026-09-10', 1], ['2026-12-10', 1], ['2027-03-09', 1]), 3.5);
+  const monthly = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02'].map((m): [string, number] => [`${m}-15`, 0.1]);
+  near(yearOf('2027-03-15', ['2026-03-15', 0.3], ['2026-06-15', 0.3], ...monthly, ['2027-03-10', 0.1]), 1.2);
+  // Weeks earlier than last year's
+  near(yearOf('2027-04-28', ['2026-05-25', 2], ['2027-04-28', 2.1]), 2.1);
+  near(yearOf('2027-02-20', ['2026-03-17', 1], ['2026-09-17', 1], ['2027-02-20', 1]), 2);
+  near(yearOf('2027-02-18', ['2026-03-15', 1], ['2026-06-15', 1], ['2026-09-15', 1], ['2026-12-15', 1], ['2027-02-18', 1]), 4);
+  // A regular payment and a one-off on the same day
+  near(yearOf('2027-03-10', ['2026-03-15', 1], ['2026-03-15', 5], ['2027-03-10', 1], ['2027-03-10', 5]), 6);
+  near(yearOf('2027-03-10', ['2026-03-15', 1.5], ['2026-03-15', 1], ['2027-03-10', 1]), 2.5);
+});
+
 test('pence are turned into pounds', () => {
   const quote = quoteOf(chart(saved('vod')));
   assert.ok(quote.ok);
