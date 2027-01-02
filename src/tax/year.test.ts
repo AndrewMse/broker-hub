@@ -103,7 +103,7 @@ test('31 December and 1 January: shares count when paid, funds and options on th
 });
 
 test('the average price paid, fees in it, when the whole history is there', () => {
-  const t = (qty: number, price: number, at: string) => sale({ qty, price, at, fee: 1, realized: qty < 0 ? 799 : 0 });
+  const t = (qty: number, price: number, at: string) => sale({ qty, price, at, fee: 1, realized: qty < 0 ? 798 : 0 });
   const trades = [t(10, 100, '2026-01-02'), t(10, 200, '2026-01-03'), t(-10, 180, '2026-02-02')];
   const accounts = [account({ holdings: [holding({ qty: 10 })] })];
   const [result] = resultsOf(trades, accounts, 'issuer', emptyInputs());
@@ -115,7 +115,7 @@ test('the average price paid, fees in it, when the whole history is there', () =
     ['typed account', resultsOf(trades, [account({ source: 'typed' })], 'issuer', emptyInputs())],
     ['fee unknown', resultsOf([...trades.slice(0, 2), { ...trades[2], fee: null }], accounts, 'issuer', emptyInputs())],
   ] as const) {
-    assert.deepEqual([other[0].basis, other[0].amount], ['broker', 799], why);
+    assert.deepEqual([other[0].basis, other[0].amount], ['broker', 798], why);
   }
   assert.deepEqual(gap(run({ trades, accounts: [account()] }), 'brokerFigures'), { code: 'brokerFigures', count: 1 });
 });
@@ -186,7 +186,11 @@ test('what CASS is certain of: XTB or untyped income make it "at least", missing
 test('how much of the year the data covers', () => {
   const of = (more: Partial<YearData>) => gap(run(more), 'coverage')!;
   assert.deepEqual([of({}).status, of({}).from, of({}).to], ['soFar', '2026-01-01', '2026-12-30']);
-  assert.equal(of({ accounts: [account({ asOf: '2026-12-31' })], today: '2027-01-01' }).status, 'whole');
+  const covered = (from: string) => [account({ asOf: '2026-12-31', covered: [{ from, to: '2026-12-31' }] })];
+  assert.equal(of({ accounts: covered('2025-12-30'), today: '2027-01-01' }).status, 'whole');
+  // A European sale of 30 December is paid for in January, whatever currencies are in sight
+  const short = of({ accounts: covered('2025-12-31'), today: '2027-01-01' });
+  assert.deepEqual([short.status, short.late], ['part', { from: '2025-12-30', to: '2025-12-30' }]);
   assert.equal(of({ year: 2025, today: '2026-12-15' }).status, 'part'); // 365 days back from 30 December 2026
   assert.equal(of({ accounts: [account({ source: 'typed' })] }).status, 'none');
   const statements = [{ from: '2024-12-01', to: '2025-12-31', trades: 0 }];
@@ -284,7 +288,7 @@ test('only the dates an answer really covers count as covered', () => {
   assert.deepEqual([of([december]).status, of([december]).from], ['part', '2026-12-01']);
   assert.equal(run({ accounts: [december], today: '2027-01-02' }).cass.certainty, 'unknown');
   // Earlier answers still count, when they join up
-  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2025-12-31', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
+  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2025-12-30', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
   assert.equal(of([joined]).status, 'whole');
   const holed = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-01', to: '2026-06-01' }, { from: '2026-06-05', to: '2026-12-31' }] });
   assert.equal(of([holed]).status, 'part');

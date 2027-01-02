@@ -143,6 +143,45 @@ function acrossDays<T extends BookTrade>(row: T, rows: T[]): T[] | null {
   return null;
 }
 
+const daysApart = (a: BookTrade, b: BookTrade) => Math.abs(Date.parse(dayOf(a)) - Date.parse(dayOf(b))) / 86_400_000;
+
+/**
+ * Rows of both sides that follow each other and add up to the same, with no single row that holds the
+ * others: 44 and 3 here, 40 and 7 there. The two clocks are whole hours apart, give or take a minute, and
+ * put at least one row on another day, unless `anyDay`. Without times, neighbouring days are all there is to go by.
+ */
+function sameRun<T extends BookTrade>(one: T[], two: T[], anyDay = false): [T[], T[]] | null {
+  const dayNumber = (t: T) => Date.parse(dayOf(t)) / 86_400_000;
+  // Only rows with one of the other side within a day
+  const inOrder = (rows: T[], others: T[]) => {
+    const days = new Set(others.map(dayNumber).flatMap((d) => [d - 1, d, d + 1]));
+    return rows.filter((t) => days.has(dayNumber(t))).sort((a, b) => a.at.localeCompare(b.at));
+  };
+  const [a, b] = [inOrder(one, two), inOrder(two, one)];
+  for (let i = 0; i < a.length; i++) {
+    for (let j = 0; j < b.length; j++) {
+      const apart = between(a[i], b[j]);
+      const shift = apart === null ? null : Math.round(apart / hour) * hour;
+      if (apart === null ? daysApart(a[i], b[j]) > 1 : Math.abs(apart - shift!) > 60 || Math.abs(shift!) > 24 * hour) continue;
+      const near = (t: T, from: T) => (shift === null ? daysApart(t, from) <= 1 : clock(t) !== null && Math.abs(between(from, t)!) <= hour);
+      const [left, right] = [[a[i]], [b[j]]];
+      for (;;) {
+        if (sameTotals(left, right)) {
+          // The last rows belong together as the first ones do
+          const ends = shift === null ? 0 : between(left.at(-1)!, right.at(-1)!)! - shift;
+          const days = (rows: T[]) => [...new Set(rows.map(dayOf))].join();
+          if (Math.abs(ends) <= 60 && (anyDay || days(left) !== days(right))) return [left, right];
+        }
+        const short = Math.abs(size(left)) <= Math.abs(size(right)) ? left : right;
+        const next = short === left ? a[i + left.length] : b[j + right.length];
+        if (!next || !near(next, short[0])) break;
+        short.push(next);
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * A statement and the connection can both list a trade, and a row of either can add up several of the
  * other's. Rows are matched by holding, direction, currency, day, time where known, quantity and
@@ -247,6 +286,11 @@ export function matchSources<T extends BookTrade>(trades: T[], answers: Answer[]
       if (fromFile(row)) take(found, [row], true);
       else take([row], found, true);
     }
+    for (;;) {
+      const run = sameRun(list.filter((t) => free(t) && fromFile(t)), list.filter((t) => free(t) && !fromFile(t)));
+      if (!run) break;
+      take(run[1], run[0], true);
+    }
   }
 
   for (const [group, left] of waitingFor) {
@@ -279,6 +323,12 @@ export function matchSources<T extends BookTrade>(trades: T[], answers: Answer[]
       if (parts) take(parts, [row], true);
       return !parts;
     });
+    for (;;) {
+      const run = again.length ? sameRun(again, kinOf.get(kin(again[0]))!.filter((t) => !isMarked(t) && !out.copies.has(t)), true) : null;
+      if (!run) break;
+      take(run[1], run[0], true);
+      again = again.filter((t) => !run[0].includes(t));
+    }
     const near = rest.filter((t) => again.some((row) => close(row, t)));
     if (near.length) leftOver(again, near);
   }
@@ -317,38 +367,92 @@ function notAfter(a: BookTrade, b: BookTrade) {
   return clock(a) === null || clock(b) === null || clock(a)! <= clock(b)!;
 }
 
+/** A cancellation that can't be tied to one trade, with the trades it may be about */
+export interface UnclearCancel<T = BookTrade> {
+  cancel: T;
+  maybe: T[];
+}
+
 /**
  * The trades without the cancelled ones: each cancellation goes together with the trade it undoes, and
- * with the other source's copies of both. That is the trade of the same number, or else the nearest
- * earlier one, never a later one. A cancellation whose trade isn't there stays, since only the broker
- * knows what it changed. Pure.
+ * with the other source's copies of both. Those with a trade of the same number come first, so that no
+ * other cancellation takes that trade. The rest go by all they say: an earlier trade of the same size and
+ * price, with the opposite result and fee, at the same time. `unclear`: more than one trade is left and
+ * it matters for the results which, or none fits. Such a cancellation stays, since only the broker knows what it
+ * changed. `either`: things, as `broker|holding`, where one of several like trades went, which an average
+ * price can still depend on. Pure.
  */
-export function withoutCancelled<T extends BookTrade>(trades: T[], answers: Answer[] = []): T[] {
-  if (!trades.some(isCancel)) return trades;
+export function settleCancelled<T extends BookTrade>(trades: T[], answers: Answer[] = []): { standing: T[]; unclear: UnclearCancel<T>[]; either: Set<string> } {
+  if (!trades.some(isCancel)) return { standing: trades, unclear: [], either: new Set() };
   const { copies, others } = matchSources(trades, answers);
   const gone = new Set<T>();
+  const either = new Set<string>();
   const drop = (t: T) => {
     gone.add(t);
     for (const other of others.get(t) ?? []) gone.add(other);
   };
   const number = (t: T) => unmarked(t.id).replace(/:cancel$/, '');
-  // The connection's first: a file's copy of one of its cancellations goes with it
-  for (const cancel of trades.filter(isCancel).sort((a, b) => Number(copies.has(a)) - Number(copies.has(b)))) {
-    if (gone.has(cancel)) continue;
-    const alike = trades.filter(
+  const alike = (cancel: T) =>
+    trades.filter(
       (t) => !isCancel(t) && !gone.has(t) && t.broker === cancel.broker && t.holding === cancel.holding && t.currency === cancel.currency && near(t.qty, -cancel.qty) && near(t.price, cancel.price),
     );
-    const own = (t: T) => fromFile(t) === fromFile(cancel);
-    const agrees = (t: T) => t.realized !== null && cancel.realized !== null && Math.abs(t.realized + cancel.realized) <= 0.02;
-    const undone =
-      alike.find((t) => number(t) === number(cancel)) ??
-      alike
-        .filter((t) => (own(t) || !copies.has(t)) && notAfter(t, cancel))
-        // From the same source when it can be. Between two at the same time, the one with the same result.
-        .sort((a, b) => Number(own(b)) - Number(own(a)) || b.at.localeCompare(a.at) || Number(agrees(b)) - Number(agrees(a)))[0];
+  // The connection's first: a file's copy of one of its cancellations goes with it
+  const cancels = trades.filter(isCancel).sort((a, b) => Number(copies.has(a)) - Number(copies.has(b)));
+  for (const cancel of cancels) {
+    const undone = gone.has(cancel) ? undefined : alike(cancel).find((t) => number(t) === number(cancel));
     if (!undone) continue;
     drop(undone);
     drop(cancel);
   }
-  return gone.size ? trades.filter((t) => !gone.has(t)) : trades;
+
+  const says = (x: number | null): x is number => x !== null && Math.abs(x) > 0.005;
+  /** The trades it may be about, the nearest first */
+  const choices = (cancel: T) => {
+    const own = (t: T) => fromFile(t) === fromFile(cancel);
+    let left = alike(cancel).filter((t) => (own(t) || !copies.has(t)) && notAfter(t, cancel));
+    if (says(cancel.realized)) left = left.filter((t) => t.realized === null || Math.abs(t.realized + cancel.realized!) <= 0.02);
+    // What only some of them have in common with it tells them apart
+    for (const fits of [
+      (t: T) => says(cancel.realized) && t.realized !== null,
+      (t: T) => says(cancel.fee) && t.fee !== null && Math.abs(t.fee + cancel.fee) <= 0.005,
+      (t: T) => clock(t) !== null && t.at === cancel.at,
+      own,
+    ]) {
+      const some = left.filter(fits);
+      if (some.length) left = some;
+    }
+    return left.sort((a, b) => b.at.localeCompare(a.at));
+  };
+  /** Whichever of them goes, the broker's own results stay the same */
+  const equal = (list: T[]) => {
+    const [first] = list;
+    const same = (a: number | null, b: number | null) => a === b || (a !== null && b !== null && Math.abs(a - b) <= 0.005);
+    // Sales of the last days of a year can count in the next one
+    const time = (t: T) => (t.at.slice(5, 7) === '12' ? dayOf(t) : t.at.slice(0, 4));
+    return list.every((t) => same(t.realized, first.realized) && same(t.fee, first.fee) && time(t) === time(first));
+  };
+  // One that is settled can leave a single choice for another
+  let waiting = cancels.filter((c) => !gone.has(c));
+  for (let before = -1; waiting.length && waiting.length !== before; ) {
+    before = waiting.length;
+    for (const cancel of waiting) {
+      if (gone.has(cancel)) continue;
+      const left = choices(cancel);
+      // As many cancellations as trades: all of them go
+      const rivals = waiting.filter((c) => !gone.has(c) && !copies.has(c) && near(c.qty, cancel.qty) && near(c.price, cancel.price) && c.holding === cancel.holding);
+      const sets = rivals.length === left.length && rivals.every((c) => { const list = choices(c); return list.length === left.length && list.every((t) => left.includes(t)); });
+      if (!left.length || !(sets || equal(left))) continue;
+      if (!sets && left.some((t) => t.at !== left[0].at)) either.add(`${cancel.broker}|${cancel.holding}`);
+      drop(left[0]);
+      drop(cancel);
+    }
+    waiting = waiting.filter((c) => !gone.has(c));
+  }
+  return {
+    standing: gone.size ? trades.filter((t) => !gone.has(t)) : trades,
+    unclear: waiting.filter((c) => !copies.has(c)).map((cancel) => ({ cancel, maybe: alike(cancel).filter((t) => notAfter(t, cancel)) })),
+    either,
+  };
 }
+
+export const withoutCancelled = <T extends BookTrade>(trades: T[], answers: Answer[] = []): T[] => settleCancelled(trades, answers).standing;
