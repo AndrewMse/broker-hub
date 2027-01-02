@@ -108,10 +108,11 @@ export function worthOf(state: PracticeState, market: Market, i: Instrument, now
  */
 export function stoppedSince(state: PracticeState, market: Market, symbol: string, now: Date, days: number) {
   const raw = market.stocks.get(symbol);
-  // No longer listed: what was seen last is all there is
-  const last = raw === 'unknown' ? state.stocks.find((s) => s.symbol === symbol)?.last : undefined;
-  const price = raw === 'unknown' ? (last?.price ?? null) : spotOf(state, market, symbol, now);
-  const at = raw === 'unknown' ? last?.at : dataFor(market, symbol)?.at;
+  // No longer listed, or answered without a usable price: what was seen last is all there is
+  const gone = raw === 'unknown' || (!!raw && raw.price === null);
+  const last = gone ? state.stocks.find((s) => s.symbol === symbol)?.last : undefined;
+  const price = gone ? (last?.price ?? null) : spotOf(state, market, symbol, now);
+  const at = gone ? last?.at : dataFor(market, symbol)?.at;
   if (price === null || at === undefined) return null;
   const day = newYorkDay(at);
   return daysBetween(day, today(now)) >= days ? { date: day, price } : null;

@@ -138,6 +138,6 @@ test('a stopped stock is closed as a whole, and the confirmation dates the price
   assert.deepEqual(frozenStocks({ positions }), []);
   assert.equal(
     closeStoppedText(stock, '10 Mar'),
-    'Sells 10 shares of AAPL. Buys back 2 contracts of AAPL put. AAPL is closed at its last known price, $150.00 a share, from 10 Mar. Options are closed at what that price makes them worth, with nothing for time left. There is no fee. Waiting orders on AAPL are cancelled. This can’t be undone.',
+    'Sells 10 shares of AAPL. Buys back 2 contracts of AAPL put: you pay $6,500.00, $32.50 a share. AAPL is closed at its last known price, $150.00 a share, from 10 Mar. Options are closed at what that price makes them worth, with nothing for time left. There is no fee. Waiting orders on AAPL are cancelled. This can’t be undone.',
   );
 });
