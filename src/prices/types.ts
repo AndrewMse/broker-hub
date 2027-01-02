@@ -23,6 +23,10 @@ export interface Quote {
   at: string;
   previousClose: number | null;
   listing: Listing;
+  /** Splits since the first of `closes` */
+  splits?: { date: string; ratio: number }[];
+  /** The last month's daily closes, oldest first, adjusted for splits */
+  closes?: { date: string; close: number }[];
 }
 
 export interface StockFacts {
