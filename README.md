@@ -44,6 +44,29 @@ Brokers don't offer the same things. eToro gives you fractional shares and CFDs,
 
 Markets, the calendar, the trade preview and income still work only with the sample data, and say so.
 
+## Tax
+
+Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania. **XTB isn't included**, in the tax or in CASS, and the screens say so.
+
+- Results are worked out from your trades and dividends, in lei at the year's average rate. You can type in a rate, old losses, other income, and any dividend the broker didn't report.
+- Interactive Brokers reports reach back a year. Older statements can be added from a file, so that the price you first paid is known. Only the dates a report or file really holds count as covered. A file counts only while the trades it brought are still saved.
+- A year counts as covered only with the last days of the December before it (from about the 30th), because those sales can settle in January. A statement for a year without trades can be added too.
+- The average price is used only when every day since the first purchase is covered and the broker's own results follow from the trades. Otherwise, for example after some splits, the broker's result is used, and the screen says so.
+- eToro needs every day of the year covered, weekends included, because coins trade then too.
+- When a gain isn't sure, CASS and what is left of older losses show as not known if it could change them.
+- A short sale opened at several prices uses the broker's result and is marked as not final when the average price gives another one.
+- A closed CFD uses the broker's own result and counts as final. eToro gives that result in dollars, so a CFD priced in another currency is listed as left out for now.
+- CASS counts dividends after the tax already withheld.
+- Losses from before 2024 can be used for 7 years and later ones for 5, together up to 70% of a year's gain.
+- An old loss that passes through a year missing from the rules table, such as 2024, shows as not known if that year had a gain, until you type in what was left.
+- Real shares and coins closed at eToro are always marked as not final, because its history lists closed positions and not every purchase.
+- Adding a statement again fills in details that were missing from trades already saved.
+- The money from an assigned option counts with its shares. A later correction of dividend tax changes the saved dividend.
+- If a file and the connection list a trade that might be the same one, the app asks you: same trade, or two.
+- An old loss is carried forward only when every year in between is covered in full, or when you type in what was left.
+- Anything the app can't work out is listed as left out, never counted as 0.
+- Rates and CASS steps are in a table by year in `src/tax/rules.ts`. Most come from news articles; how long losses last and how dividends count for CASS come from the tax code. A year missing from the table shows as not known yet.
+
 ## Features
 
 | | |
@@ -55,7 +78,8 @@ Markets, the calendar, the trade preview and income still work only with the sam
 | **Markets** | Indexes, stocks, ETFs, crypto, forex, commodities and bonds, each showing the forms every broker offers it in. |
 | **Trade preview** | Buy/sell sheet that compares every route (broker × form) by fee and spread, preselects the cheapest usable one, and explains why the others can't be quoted. |
 | **Calendar** | Earnings and ex-dividend dates for what you hold, the short options still open on each date, and projected dividends net of withholding. |
-| **Tax (Romania)** | Per-year, per-source-country results: losses carried forward, dividend tax after foreign-withholding credit, and a CASS threshold meter. |
+| **Tax (Romania)** | An estimate per year and country: gains, losses carried forward, dividend tax after what was withheld abroad, and how close you are to each CASS step. A helper lists the figures for the yearly declaration (Declarația Unică). See [Tax](#tax). |
+| **Close a loss** | What selling a losing holding before the year ends would do to this year's tax. Only sales that lower your tax or CASS are listed. Nothing is sold. |
 | **Alerts** | Local notifications for assignment risk, expiries, and earnings or ex-dividend dates on open options. No server needed. |
 
 ## Screenshots
@@ -123,7 +147,9 @@ src/
     (tabs)/               Overview (index), Exposure, Options, Markets, Brokers
     instrument/[id].tsx   Instrument detail
     calendar.tsx          Earnings, ex-dividend and projected dividends
-    tax.tsx               Tax view
+    tax.tsx               Tax for a year
+    tax/                  Declaration helper, typed-in figures, older statements
+    close-loss.tsx        What closing a loss would change
     trade.tsx             Buy/sell preview sheet
     settings.tsx          Display currency, tax country rule, alerts, copies
     connect/              Connecting Interactive Brokers and eToro
@@ -136,6 +162,7 @@ src/
   brokers/                Read-only connections
   prices/                 Yahoo prices and exchange rates
   copies/                 Saving and restoring copies
+  tax/                    Tax rules by year, results, older statements, closing a loss
   mock-server/            Sample data
     brokers/etoro.ts      Raw eToro-shaped payloads + adapter
     brokers/ibkr.ts       Raw IBKR-shaped payloads + adapter
@@ -165,11 +192,11 @@ src/
 - [ ] More brokers: Trading 212, Revolut
 - [ ] Real IBKR Greeks via a market data subscription (the mock uses Black-Scholes)
 - [ ] Options chain in the trade preview and a roll helper for calls near assignment
-- [ ] Tax: RON conversion at BNR daily rates, export for the Declarația Unică
+- [ ] Tax: XTB accounts, and official BNR rates
 - [ ] Editable concentration limits
 - [ ] Dark mode (colors are already tokens)
 
 Design notes, decisions and status are in [PLANNING.md](PLANNING.md).
 
 > [!IMPORTANT]
-> Not financial or tax advice. Tax rates in `market.ts` are unverified and need checking every year.
+> Not financial or tax advice. Tax rates are unverified and need checking every year. Ask an accountant before you declare.

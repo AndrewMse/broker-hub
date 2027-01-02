@@ -1,4 +1,4 @@
-import type { CountryRule, Currency, DividendPayment, PremiumTrade, StockTrade, TaxCountry, TaxYear } from '@/api/types';
+import type { CountryRule, Currency, DividendPayment, PremiumTrade, StockTrade, TaxCountry, SampleTaxYear } from '@/api/types';
 import type { NormalizedOptionTrade } from './adapter';
 import { issuerCountry, taxCountry } from './country';
 import { getDividends } from './dividends';
@@ -32,7 +32,7 @@ function realizedDate(t: NormalizedOptionTrade, all: NormalizedOptionTrade[]) {
  * country and carried forward, dividend tax net of foreign withholding, and the CASS thresholds.
  * Figures are in the display currency; the form itself needs RON at the BNR rate of each date.
  */
-export async function getTaxYear(base: Currency, year: number, rule: CountryRule): Promise<TaxYear> {
+export async function getTaxYear(base: Currency, year: number, rule: CountryRule): Promise<SampleTaxYear> {
   const [{ stock, option }, allDividends] = await Promise.all([loadHistory(), getDividends(base)]);
   const brokers = new Map(adapters.map((a) => [a.broker.id, a.broker]));
   const yr = (d: string) => Number(d.slice(0, 4));
@@ -92,7 +92,8 @@ export async function getTaxYear(base: Currency, year: number, rule: CountryRule
     .sort((a, b) => b.date.localeCompare(a.date));
 
   const dividends: DividendPayment[] = allDividends.filter((d) => yr(d.payDate) === year);
-  const dividendRate = roTax.dividends[year] ?? roTax.dividends[Math.max(...Object.keys(roTax.dividends).map(Number))];
+  const dividendRate = roTax.dividends[year];
+  const gainsRate = roTax.capitalGains[year];
 
   const carried = new Map<string, number>();
   if (year > firstYear) {
@@ -142,10 +143,10 @@ export async function getTaxYear(base: Currency, year: number, rule: CountryRule
   const list = [...countries.values()]
     .map((c) => {
       c.net = c.gains - c.losses;
-      const remaining = c.net - c.carriedIn;
-      c.taxable = Math.max(0, remaining);
-      c.carriedOut = Math.max(0, -remaining);
-      c.tax = c.taxable * roTax.capitalGains;
+      const used = Math.min(c.carriedIn, Math.max(0, c.net) * roTax.lossCarryShare);
+      c.taxable = Math.max(0, c.net - used);
+      c.carriedOut = c.carriedIn - used + Math.max(0, -c.net);
+      c.tax = c.taxable * gainsRate;
       return c;
     })
     .sort((a, b) => Math.abs(b.net) + b.dividends.gross - (Math.abs(a.net) + a.dividends.gross));
@@ -162,9 +163,9 @@ export async function getTaxYear(base: Currency, year: number, rule: CountryRule
     { net: 0, taxable: 0, tax: 0, dividendsGross: 0, dividendTaxDue: 0, carriedOut: 0 },
   );
 
-  const wageRon = roTax.minimumWageRon[year] ?? roTax.minimumWageRon[Math.max(...Object.keys(roTax.minimumWageRon).map(Number))];
+  const wageRon = roTax.minimumWageRon[year];
   const minimumWage = convert(wageRon, 'RON', base);
-  const income = totals.taxable + totals.dividendsGross;
+  const income = list.reduce((s, c) => s + Math.max(0, c.net) + c.dividends.gross - c.dividends.withheld, 0);
   const tiers = roTax.cassMultiples.map((multiple) => ({ multiple, threshold: multiple * minimumWage, contribution: multiple * minimumWage * roTax.cass }));
   const reached = tiers.reduce((r, t, i) => (income >= t.threshold ? i : r), -1);
 
@@ -176,13 +177,13 @@ export async function getTaxYear(base: Currency, year: number, rule: CountryRule
     countries: list,
     totals,
     cass: { income, minimumWage, tiers, reached },
-    rates: { capitalGains: roTax.capitalGains, dividends: dividendRate, cass: roTax.cass },
+    rates: { capitalGains: gainsRate, dividends: dividendRate, cass: roTax.cass },
     trades,
     optionTrades,
     dividends,
     notes: [
       `Amounts are in ${base}. The declaration wants RON at the BNR rate on each transaction date.`,
-      'Losses offset gains only within the same country; what is left carries forward for up to 7 years.',
+      'Losses offset gains only within the same country; what is left carries forward for 5 years (7 for losses from before 2024) and covers at most 70% of a later year\u2019s gain.',
       rule === 'issuer'
         ? "Country follows the company or fund. CFDs are contracts with the broker, so they sit under the broker's country."
         : 'Country follows the broker: IBKR Ireland, eToro Cyprus. Dividends always follow the issuer, since that is where the withholding happened.',

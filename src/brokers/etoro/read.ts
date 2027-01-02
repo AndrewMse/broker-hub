@@ -27,6 +27,7 @@ export interface Position {
   positionId: number;
   instrumentId: number;
   openedOn: string | null;
+  openedAt: string | null;
   openRate: number;
   openConversion: number | null;
   units: number;
@@ -46,6 +47,7 @@ function position(value: unknown): Position {
     positionId: number(p.positionID),
     instrumentId: number(p.instrumentID),
     openedOn: dayOf(p.openDateTime),
+    openedAt: word(p.openDateTime) ? isoMoment(word(p.openDateTime)!) : null,
     openRate: number(p.openRate),
     openConversion: maybeNumber(p.openConversionRate),
     units: Math.abs(number(p.units)),
@@ -145,7 +147,7 @@ export function readHoldings(positions: Position[], instruments: Map<number, Ins
     const opening = (p: Position) => (native ? p.openRate / units : p.openRate * (p.openConversion ?? incomplete()));
     const priceNow = first.closeRate === null ? null : native ? first.closeRate / units : first.closeConversion === null ? null : first.closeRate * first.closeConversion;
 
-    const lots: Lot[] = group.map((p) => ({ boughtOn: p.openedOn, qty: sign * p.units, price: opening(p) }));
+    const lots: Lot[] = group.map((p) => ({ boughtOn: p.openedOn, ...(p.openedAt && p.openedAt.length > 10 && { boughtAt: p.openedAt }), qty: sign * p.units, price: opening(p) }));
     // Money put in is in dollars: turned back into the instrument's currency at the rate used to show it
     const dollars = (p: Position) => (!native || currency === 'USD' ? p.amount : (p.amount / (p.closeConversion ?? p.openConversion ?? incomplete())) / units);
     const cfd = !first.real;
@@ -176,7 +178,7 @@ function closedForm(type: string, isBuy: boolean, leverage: number | null): Book
   return /crypto/i.test(type) ? 'crypto' : /etf/i.test(type) ? 'etf' : /stock|share|equit/i.test(type) ? 'share' : null;
 }
 
-/** Closed trades. The money fields' currency isn't stated; the account is in dollars. */
+/** Closed trades. Profit and fees are in account dollars, while prices are in the instrument's currency. */
 export function readTrades(rows: Row[], instruments: Map<number, Instrument>, currencies: Map<number, string>): BookTrade[] {
   return rows.map((t) => {
     const instrumentId = number(t.instrumentId);
@@ -190,18 +192,19 @@ export function readTrades(rows: Row[], instruments: Map<number, Instrument>, cu
     // Dollars put in match units x price exactly when the price is in dollars
     if (!currency && investment !== null && units && open && Math.abs((investment * leverage) / (units * open) - 1) < 0.005) currency = 'USD';
     const dollars = currency === 'USD';
+    const form = closedForm(instruments.get(instrumentId)?.type ?? '', t.isBuy as boolean, maybeNumber(t.leverage));
     const fees = maybeNumber(t.fees);
     return {
       id: `${number(t.positionId)}:${closed}`,
       broker: 'etoro',
       holding: `etoro:${instrumentId}`,
-      form: closedForm(instruments.get(instrumentId)?.type ?? '', t.isBuy as boolean, maybeNumber(t.leverage)),
+      form,
       at: isoMoment(closed) ?? incomplete(),
       // Closing a purchase is a sale
       qty: t.isBuy ? -units : units,
       price: number(t.closeRate) / minor,
-      // The result and fees are in dollars, the price isn't: they aren't put side by side
-      fee: dollars && fees !== null ? Math.abs(fees) : null,
+      // A zero CFD fee is the same in any price currency.
+      fee: fees !== null && (dollars || (form === 'cfd' && fees === 0)) ? Math.abs(fees) : null,
       currency: currency ?? 'XXX',
       realized: dollars ? maybeNumber(t.netProfit) : null,
       country: null,

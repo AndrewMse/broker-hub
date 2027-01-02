@@ -9,9 +9,10 @@ export class CopyError extends Error {}
 type Check = (value: unknown) => boolean;
 const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
-const shape = (fields: Record<string, Check>): Check => (v) =>
-  record(v) && Object.keys(v).length === Object.keys(fields).length &&
-  Object.entries(fields).every(([key, check]) => Object.hasOwn(v, key) && check(v[key]));
+/** Exactly these fields. `optional` ones may be left out, as copies made before them do. */
+const shape = (fields: Record<string, Check>, optional: Record<string, Check> = {}): Check => (v) =>
+  record(v) && Object.entries(fields).every(([key]) => Object.hasOwn(v, key)) &&
+  Object.entries(v).every(([key, value]) => (Object.hasOwn(fields, key) ? fields[key](value) : Object.hasOwn(optional, key) && optional[key](value)));
 const oneOf = (...values: string[]): Check => (v) => typeof v === 'string' && values.includes(v);
 const nullable = (check: Check): Check => (v) => v === null || check(v);
 const array = (check: Check): Check => (v) => Array.isArray(v) && v.every(check);
@@ -33,7 +34,7 @@ const dateOrMoment: Check = (v) => validDay(v) ||
     /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.test(v) &&
     Number.isFinite(Date.parse(v)));
 
-const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite });
+const lot = shape({ boughtOn: nullable(validDay), qty: finite, price: finite }, { boughtAt: dateOrMoment });
 const form = oneOf('share', 'etf', 'cfd', 'option', 'crypto', 'bond', 'other');
 const option = shape({
   kind: oneOf('put', 'call'), strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
@@ -49,20 +50,29 @@ const holding = shape({
 const account = shape({
   broker, source: oneOf('typed', 'connected'), asOf: dateOrMoment,
   cash: array(shape({ currency, amount: finite })), holdings: array(holding),
+}, { covered: array(shape({ from: validDay, to: validDay })) });
+const tradeOption = shape({
+  underlying: nullable(text), code: nullable(text), symbol: nullable(text), kind: oneOf('put', 'call'),
+  strike: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0, expiry: validDay,
+  multiplier: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
 });
-const named = (fields: Record<string, Check>): Check => {
-  const [without, withName] = [shape(fields), shape({ ...fields, name: text })];
-  return (v) => without(v) || withName(v);
-};
-const trade = named({
+const trade = shape({
   id: text, broker, holding: text, form: nullable(form), at: dateOrMoment, qty: finite, price: finite, fee: nullable(finite),
   currency, realized: nullable(finite), country: nullable(text),
-});
-const dividend = named({
+}, { name: text, option: tradeOption, how: oneOf('assigned', 'exercised', 'expired'), closes: (v) => v === true });
+const dividend = shape({
   id: text, broker, holding: text, paidOn: validDay, gross: finite, withheld: finite, currency, country: nullable(text),
-});
+}, { name: text });
 const dayTotal = shape({ day: validDay, currency, total: finite, changed: bool });
-const bookShape = shape({ accounts: array(account), trades: array(trade), dividends: array(dividend), totals: array(dayTotal) });
+const reportDay: Check = (v) => v === '' || validDay(v);
+const paymentRow = shape({ gross: finite, withheld: finite, from: reportDay, to: reportDay }, { on: validDay });
+/** With the lines it adds up, which older copies don't have */
+const paidDividend: Check = (v) => {
+  if (!record(v)) return false;
+  const { rows = [], unsure = true, ...rest } = v;
+  return dividend(rest) && array(paymentRow)(rows) && unsure === true;
+};
+const bookShape = shape({ accounts: array(account), trades: array(trade), dividends: array(paidDividend), totals: array(dayTotal) });
 const unique = <T>(items: T[], key: (item: T) => string) => new Set(items.map(key)).size === items.length;
 
 function checkBook(data: unknown): asserts data is BookData {

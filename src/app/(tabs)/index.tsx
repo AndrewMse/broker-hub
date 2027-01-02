@@ -22,6 +22,7 @@ import { SplitBar } from '@/components/SplitBar';
 import { SplitQuestionCard } from '@/components/SplitQuestionCard';
 import { LoadError, Loading } from '@/components/States';
 import { SwitchTabs } from '@/components/SwitchTabs';
+import { TaxCard } from '@/components/tax/TaxCard';
 import { Text } from '@/components/Text';
 import { missingValue, dataDate, money, moneyOrUnknown, optionLabel, percent, quantity } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
@@ -491,13 +492,9 @@ export default function Overview() {
             </>
           )}
 
-          {tax.error instanceof NotAvailableError && (
-            <Text variant="secondary" tone="inkMuted">
-              Tax isn’t available with your real data yet.
-            </Text>
-          )}
+          {mode === 'real' && <TaxCard />}
 
-          {tax.data && (
+          {tax.data && tax.data.kind !== 'real' && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tax summary"
@@ -530,6 +527,9 @@ export default function Overview() {
                 {tax.data.cass.reached >= 0
                   ? ` · CASS ${money(tax.data.cass.tiers[tax.data.cass.reached].contribution, p.currency, { decimals: 0 })}`
                   : ''}
+              </Text>
+              <Text variant="small" weight="regular" tone="inkMuted">
+                XTB isn’t included.
               </Text>
             </Pressable>
           )}

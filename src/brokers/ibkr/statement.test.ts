@@ -14,8 +14,8 @@ test('holdings come from one level of detail, with their lots', () => {
   assert.deepEqual(Object.keys(by).sort(), ['ibkr:1', 'ibkr:2', 'ibkr:3', 'ibkr:4', 'ibkr:5']);
   assert.equal(by['ibkr:1'].qty, 10);
   assert.deepEqual(by['ibkr:1'].lots, [
-    { boughtOn: '2025-03-10', qty: 6, price: 601 / 6 },
-    { boughtOn: '2026-01-05', qty: 4, price: 105 },
+    { boughtOn: '2025-03-10', boughtAt: '2025-03-10T10:15:00', qty: 6, price: 601 / 6 },
+    { boughtOn: '2026-01-05', boughtAt: '2026-01-05T09:30:00', qty: 4, price: 105 },
   ]);
   assert.equal(by['ibkr:1'].form, 'share');
   assert.equal(by['ibkr:1'].code, 'ACME');
@@ -48,7 +48,7 @@ test('cash, trades and dividends', () => {
     { id: 'T1', broker: 'ibkr', holding: 'ibkr:1', form: 'share', at: '2026-11-10T14:15:00', qty: -2, price: 115, fee: 1.3, currency: 'USD', realized: 28.7, country: 'US', name: 'ACME' },
   ]);
   assert.deepEqual(got.dividends, [
-    { id: 'div:1:2026-10-15:USD', broker: 'ibkr', holding: 'ibkr:1', paidOn: '2026-10-15', gross: 12, withheld: 1.2, currency: 'USD', country: 'US', name: 'ACME' },
+    { id: 'div:1:2026-10-15:USD', broker: 'ibkr', holding: 'ibkr:1', paidOn: '2026-10-15', gross: 12, withheld: 1.2, currency: 'USD', country: 'US', name: 'ACME', rows: [{ gross: 12, withheld: 0, from: '2026-01-01', to: '2026-12-30' }, { gross: 0, withheld: 1.2, from: '2026-01-01', to: '2026-12-30' }] },
   ]);
 });
 
@@ -147,4 +147,27 @@ test('the same dividend at two accounts in one report keeps both amounts, once',
   const saved = await book.everything();
   assert.deepEqual(saved.dividends.map((d) => [d.gross, d.withheld]), [[24, 2.4]]);
   assert.ok(!JSON.stringify(saved).match(/U0000000|U1111111/));
+});
+
+test('an option trade says what it was on and how it was booked', () => {
+  const row = '<Trade levelOfDetail="EXECUTION" tradeID="O1" conid="2" assetCategory="OPT" symbol="ACME  270115P00090000" underlyingSymbol="ACME" underlyingConid="1" underlyingListingExchange="NASDAQ" currency="USD" quantity="2" tradePrice="0" tradeDate="20270115" multiplier="100" strike="90" expiry="20270115" putCall="P" ibCommission="0" notes="A;P" fifoPnlRealized="0" />';
+  const got = read(statement({ Trades: [row] }))!.trades[0];
+  assert.equal(got.how, 'assigned');
+  assert.deepEqual(got.option, { underlying: 'ibkr:1', code: 'ACME', symbol: 'ACME', kind: 'put', strike: 90, expiry: '2027-01-15', multiplier: 100 });
+  // A missing detail leaves the extra out, not the statement
+  const bare = read(statement({ Trades: [row.replace('multiplier="100"', '')] }))!.trades[0];
+  assert.equal(bare.option, undefined);
+});
+
+test('the dates the report really covers are kept, and later answers add to them', async () => {
+  const span = [{ from: '2026-01-01', to: '2026-12-30' }];
+  assert.deepEqual(read(statement())!.account.covered, span);
+  assert.deepEqual(read(statement().replace('fromDate="20260101" ', ''))!.account.covered, []);
+
+  const book = createSavedBook(memoryDatabase().db, () => new Date('2026-12-31T12:00:00Z'));
+  await book.save(read(statement().replace('fromDate="20260101"', 'fromDate="20261201"'))!.account);
+  await book.save({ ...read(statement())!.account, covered: [{ from: '2025-01-01', to: '2025-06-30' }] });
+  assert.deepEqual((await book.accounts())[0].covered, [{ from: '2025-01-01', to: '2025-06-30' }, { from: '2026-12-01', to: '2026-12-30' }]);
+  await book.save(read(statement())!.account);
+  assert.deepEqual((await book.accounts())[0].covered, [{ from: '2025-01-01', to: '2025-06-30' }, ...span]);
 });

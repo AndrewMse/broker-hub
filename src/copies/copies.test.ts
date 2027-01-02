@@ -150,3 +150,15 @@ test('a failed safety copy prevents any replacement', async () => {
   await assert.rejects(service.restore(checked, start, () => true), /No free space/);
   assert.deepEqual(await book.everything(), original);
 });
+test('copies made before and after option details were saved both open', async () => {
+  const data = await fixture().book.everything();
+  const old = { id: 'T1', broker: 'ibkr', holding: 'ibkr:2', form: 'option', at: '2026-03-20', qty: 1, price: 0, fee: 0, currency: 'USD', realized: 0, country: null } as const;
+  data.trades = [
+    old,
+    { ...old, id: 'T2', how: 'assigned', closes: true, option: { underlying: 'ibkr:1', code: null, symbol: 'ACME', kind: 'put', strike: 90, expiry: '2026-03-20', multiplier: 100 } },
+  ];
+  assert.deepEqual(checkCopy(makeCopy(data, start.toISOString(), {}, []), []).book.trades, data.trades);
+  const bad = JSON.parse(makeCopy(data, start.toISOString(), {}, []));
+  bad.book.trades[1].option.secret = 'x';
+  assert.throws(() => checkCopy(JSON.stringify(bad), []));
+});

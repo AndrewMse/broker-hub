@@ -1,3 +1,4 @@
+import { mergePayment } from '../payments.ts';
 import type { Book, BookAccount, BookData, BookDividend, BookHolding, BookTrade } from '../types.ts';
 
 /** STAND-IN, development only: every number here is invented. Kept in memory. */
@@ -22,6 +23,7 @@ export function standInAccounts(now: Date): BookAccount[] {
       broker: 'ibkr',
       source: 'connected',
       asOf: yesterday,
+      covered: [{ from: day(now, -366), to: yesterday }],
       cash: [
         { currency: 'EUR', amount: 1500 },
         { currency: 'USD', amount: 320 },
@@ -37,6 +39,7 @@ export function standInAccounts(now: Date): BookAccount[] {
       broker: 'etoro',
       source: 'connected',
       asOf: today,
+      covered: [{ from: day(now, -364), to: today }],
       cash: [{ currency: 'USD', amount: 410 }],
       holdings: [
         holding({ id: 'standin-etoro-aapl', broker: 'etoro', code: 'AAPL', isin: 'US0378331005', name: 'Apple', form: 'share', qty: 2.5, currency: 'USD', lots: [lot('2025-09-15', 2.5, 228)], stated: { price: 250.4, on: today } }),
@@ -79,7 +82,7 @@ export function createStandInBook(now: Date, start: BookAccount[] = standInAccou
         ...data,
         accounts: [...data.accounts.filter((a) => a.broker !== account.broker), copy(account)],
         trades: add(data.trades, copy(trades)),
-        dividends: add(data.dividends, copy(dividends)),
+        dividends: add(data.dividends, copy(dividends).map((d) => mergePayment(data.dividends.find((o) => o.broker === d.broker && o.id === d.id), d, 'connection'))),
       };
     },
     async remove(broker) {

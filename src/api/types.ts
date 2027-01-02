@@ -584,7 +584,8 @@ export interface CassTier {
   contribution: number;
 }
 
-export interface TaxYear {
+export interface SampleTaxYear {
+  kind?: never;
   year: number;
   currency: Currency;
   rule: CountryRule;
@@ -592,7 +593,7 @@ export interface TaxYear {
   countries: TaxCountry[];
   totals: { net: number; taxable: number; tax: number; dividendsGross: number; dividendTaxDue: number; carriedOut: number };
   cass: {
-    /** Capital gains net + dividends gross + premium: what counts toward the thresholds */
+    /** Capital gains net + dividends after the tax withheld + premium: what counts toward the thresholds */
     income: number;
     minimumWage: number;
     tiers: CassTier[];
@@ -605,3 +606,268 @@ export interface TaxYear {
   dividends: DividendPayment[];
   notes: string[];
 }
+
+export type TaxYear = SampleTaxYear | RealTaxYear;
+
+/* Real tax figures. All amounts are in lei unless a name says otherwise. Countries are two-letter
+   codes, or "?" when not known. They are estimates. */
+
+export type TaxKind = 'share' | 'fund' | 'option' | 'cfd' | 'crypto';
+
+/** What the owner typed in, and which days the added statements cover. */
+export interface TaxInputs {
+  /** A loss already declared for `year`. `leftAtStartOf` says `amount` is what remained then. */
+  losses: { year: number; country: string; amount: number; leftAtStartOf: number | null }[];
+  /** Other income counting toward CASS, such as rent. Zero means "none"; no entry means not typed. */
+  otherIncome: { year: number; amount: number }[];
+  /** eToro's dividends and tax withheld, which its connection doesn't give. In `currency`. */
+  dividends: { year: number; country: string; currency: string; gross: number; withheld: number }[];
+  /** Lei for one unit of `currency`, over Yahoo's average */
+  rates: { year: number; currency: string; rate: number }[];
+  /** What a thing is, or where it counts, when the data doesn't say */
+  instruments: { holding: string; kind: TaxKind | null; country: string | null }[];
+  /** `unreadable`: rows the app couldn't read, so the file doesn't cover its dates by itself */
+  /** `ids`: what the file's rows are saved as. It covers its dates only while all of them are saved. */
+  statements: { from: string; to: string; trades: number; ids?: string[]; unreadable?: number }[];
+  /** "Same trade" or "two trades", for a flagged pair */
+  answers?: { key: string; same: boolean }[];
+}
+
+/** One sale, option result or dividend-free gain that counts this year. */
+export interface RealTaxResult {
+  broker: BrokerId;
+  holding: string;
+  /** The day of the trade, at the exchange */
+  on: string;
+  kind: TaxKind | null;
+  country: string;
+  currency: string;
+  /** In `currency`. Null when the broker's answer doesn't give it. */
+  amount: number | null;
+  /** Null when `amount` or the exchange rate isn't known */
+  lei: number | null;
+  /** "average": worked out on the average price, as the law does. "broker": the broker's own figure. */
+  basis: 'average' | 'broker';
+}
+
+export interface RealTaxDividends {
+  gross: number;
+  withheld: number;
+  /** Romanian tax on the gross amount */
+  tax: number;
+  /** The part of the withholding that counts */
+  credit: number;
+  due: number;
+  /** Null when no treaty rate is on record, so everything withheld counts, up to the tax */
+  treatyRate: number | null;
+}
+
+/** Shares, funds, options and CFDs of one country, and its dividends. */
+export interface RealTaxCountry {
+  country: string;
+  gains: number;
+  /** Positive */
+  losses: number;
+  net: number;
+  /** Of the net, from options */
+  options: number;
+  sales: number;
+  /** Sales whose result isn't known, left out of the figures above */
+  unknown: number;
+  carriedUsed: number;
+  taxable: number;
+  tax: number;
+  /** This year's loss, to declare */
+  newLoss: number;
+  /** Still usable after this year, this year's loss included */
+  lossLeft: number;
+  dividends: RealTaxDividends;
+  /** How much of an earlier loss is left for this country isn't known */
+  carryUnknown: boolean;
+  /** Its gains, or dividends, are only part of the whole: something isn't known or was left out */
+  gainsPartial: boolean;
+  dividendsPartial: boolean;
+  /** Something of it was left out for lack of an exchange rate */
+  leftOut: boolean;
+  /** A result in it is the broker's own, or lacks its fee, and can be another one on the average price */
+  unsure?: true;
+}
+
+export interface CarriedLoss {
+  lossYear: number;
+  country: string;
+  /** As typed */
+  typed: number;
+  usedBefore: number;
+  usedNow: number;
+  left: number;
+  /** The last year it can be used */
+  lastYear: number;
+  /** An earlier year's gains can't be worked out, so how much is left isn't known. `left` is then 0. */
+  unknown?: boolean;
+  /** Used this year as if an older loss whose rest isn't known had nothing left. It would go first, and more of this one would be left. */
+  leftUnsure?: true;
+}
+
+export type TaxCertainty = 'estimate' | 'atLeast' | 'unknown';
+
+export interface RealTaxCass {
+  /** What counts: gains, crypto, dividends after the tax withheld, and other income, from what is known */
+  income: number;
+  parts: { gains: number; crypto: number; dividends: number; other: number | null };
+  steps: { multiple: number; from: number; contribution: number }[];
+  /** Index of the step reached, -1 for none */
+  reached: number;
+  /** Of the step reached. Read `certainty` before showing it as a fact. */
+  contribution: number;
+  /** Lei until the next step, null at the last */
+  toNext: number | null;
+  /**
+   * "estimate": nothing is known to be missing. "atLeast": something that can only add is missing.
+   * "unknown": something missing could move it either way.
+   */
+  certainty: TaxCertainty;
+  /** "unknown" only because gains that are known can be other figures, which could reach another step */
+  gainsOnly?: true;
+  /** A gain in `income` can be another figure, so the distance to the next step can be too */
+  unsure?: true;
+}
+
+export type TaxGap =
+  | { code: 'xtbNotIncluded'; held: boolean }
+  | { code: 'etoroNoDividends'; typed: boolean }
+  | { code: 'unknownResult'; broker: BrokerId; count: number }
+  | { code: 'unknownFee'; broker: BrokerId; count: number }
+  /** What the data covers of the year. "soFar": everything up to `to`, in a year still running. */
+  | {
+      code: 'coverage';
+      broker: BrokerId;
+      status: 'whole' | 'soFar' | 'part' | 'none';
+      /** Null with "part": there are sales, but nothing says which days the history covers */
+      from: string | null;
+      to: string | null;
+      statement: boolean;
+      /** Rows of an added file for this year that couldn't be read */
+      unreadable?: number;
+      /** All that is missing: the last days of the year before, whose share sales count in this one */
+      late?: { from: string; to: string };
+    }
+  /**
+   * Sales taken from the broker's first-in-first-out figure because the full history isn't there. Of
+   * them, `assigned`: an option behind the shares can't be tied to them. `order`: bought and sold on one
+   * day, with no times to say which came first. `differs`: the broker's results don't follow from the
+   * trades, as after a split.
+   */
+  | { code: 'brokerFigures'; count: number; assigned?: number; order?: number; differs?: number; /** Sold short at several prices, where the average differs and no rule is known */ short?: number }
+  /** Closed CFDs, whose result is the broker's own by nature */
+  | { code: 'cfdFigures'; count: number }
+  /** Cancellations that could be about more than one trade, or about none that is here */
+  | { code: 'cancelUnclear'; items: { broker: BrokerId; holding: string; on: string; qty: number; price: number; currency: string }[] }
+  /** Assigned options whose shares aren't in the history: nothing counts their premium */
+  | { code: 'assignedAlone'; count: number }
+  /** An option's premium counts with its shares, which isn't settled, and the other reading changes the year */
+  | { code: 'assignedPremium' }
+  | { code: 'unknownCountry'; count: number }
+  /** Things no longer held whose type isn't known: counted as shares, which is wrong for crypto */
+  | { code: 'unknownKind'; items: { broker: BrokerId; holding: string; sales: number; lastOn: string }[] }
+  | { code: 'missingRate'; currencies: string[] }
+  | { code: 'otherIncomeNotTyped' }
+  | { code: 'treatyUnknown'; countries: string[] }
+  /** The US kept clearly more than 10% */
+  | { code: 'usOverWithheld' }
+  /** A gain of these years can't be worked out, so what is left of a loss isn't known. None of it is used. */
+  | { code: 'carriedUnknown'; years: number[]; countries: string[]; uncovered?: number[]; /** Only eToro's history is missing, which no statement can add */ etoroOnly?: true; /** An option ended in shares that aren't here */ assignedAlone?: true; /** A gain that used it is the broker's own figure, which can be another for tax */ brokerFigures?: true }
+  /** A typed loss may already have been used in these years, which the app has no trades for */
+  | { code: 'carriedUnchecked'; years: number[] }
+  /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
+  | { code: 'carriedAndCass'; contribution: number }
+  | { code: 'secondarySources' }
+  /** Fund sales in the last days of December, counted in this year, which isn't settled */
+  | { code: 'lateFundSale'; count: number }
+  /** Trades that may be one listed twice, by a statement and the connection or by two statements */
+  | { code: 'tradesToCheck'; items: TradePair[] }
+  /** A dividend of a file without an instrument number, counted once with the connection's */
+  | { code: 'dividendsToCheck'; items: DividendPair[] }
+  /** Dividends with a correction that may be counted already, or whose payment isn't saved */
+  | { code: 'dividendsUnclear'; items: { holding: string; on: string; currency: string; gross: number; withheld: number }[] };
+
+export interface TradePair {
+  key: string;
+  broker: BrokerId;
+  holding: string;
+  on: string;
+  currency: string;
+  rows: { from: 'statement' | 'connection'; at: string; qty: number; price: number; realized: number | null }[];
+}
+
+export interface DividendPair {
+  key: string;
+  holding: string;
+  on: string;
+  currency: string;
+  gross: number;
+  names: string[];
+}
+
+/** A pair the owner settled, so the answer can be taken back */
+export interface SettledPair {
+  key: string;
+  what: 'trade' | 'dividend';
+  holding: string;
+  on: string;
+  same: boolean;
+}
+
+/** Amounts left out for lack of an exchange rate, in their own currency. */
+export interface TaxLeftOut {
+  what: 'gain' | 'loss' | 'dividends' | 'withheld';
+  currency: string;
+  amount: number;
+}
+
+export interface RealTaxTotals {
+  /** Gains less losses, every country */
+  net: number;
+  taxable: number;
+  gainsTax: number;
+  cryptoTax: number;
+  dividendsGross: number;
+  withheld: number;
+  dividendTaxDue: number;
+  /** Tax on gains, crypto and dividends. CASS is apart. */
+  taxDue: number;
+  newLosses: number;
+  lossesLeft: number;
+}
+
+export interface RealTaxFigures {
+  countries: RealTaxCountry[];
+  crypto: { gains: number; losses: number; exempt: number; taxable: number; tax: number; sales: number; unknown: number; unsure?: true };
+  carried: CarriedLoss[];
+  /** Which figures, over every country, are only part of the whole */
+  partial: { gains: boolean; dividends: boolean; crypto: boolean };
+  totals: RealTaxTotals;
+  cass: RealTaxCass;
+  results: RealTaxResult[];
+  leftOut: TaxLeftOut[];
+  gaps: TaxGap[];
+  answered: SettledPair[];
+}
+
+export type RealTaxYear = { kind: 'real'; year: number; currency: 'RON'; rule: CountryRule } & (
+  | { known: false }
+  | ({
+      known: true;
+      /** The year is over */
+      complete: boolean;
+      declareBy: string;
+      lastSellDay: string;
+      rates: { gains: number; dividends: number; crypto: number; cass: number };
+      sources: string[];
+      /** Lei used for one unit of each currency */
+      leiRates: { currency: string; rate: number | null; typed: boolean }[];
+      /** The other country rule's result, and whether it changes what is paid */
+      other: { rule: CountryRule; taxDue: number; cass: number };
+      rulesDiffer: boolean;
+    } & RealTaxFigures)
+);

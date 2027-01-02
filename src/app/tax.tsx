@@ -1,8 +1,12 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { dataSwitch } from '@/api/client';
+import { useDataMode } from '@/api/mode';
+import { RealTax } from '@/components/tax/RealTax';
+import { TaxPage } from '@/components/tax/ui';
 import { useTaxYear } from '@/api/queries';
-import type { Currency, TaxCountry, TaxYear } from '@/api/types';
+import type { Currency, SampleTaxYear, TaxCountry } from '@/api/types';
 import { BrokerDisc } from '@/components/BrokerDisc';
 import { SampleLabel } from '@/components/SampleLabel';
 import { Panel, Section } from '@/components/Section';
@@ -19,22 +23,32 @@ const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
 
 /** Romanian declaration view: results by source country, dividend tax after withholding credit, CASS thresholds. */
 export default function Tax() {
+  const mode = useDataMode();
+  if (mode === 'real') return <RealTax />;
+  if (mode === 'sample') return <SampleTax />;
+  return <TaxPage title="Tax">{mode === 'finding' ? <Loading /> :
+    <LoadError what="your accounts" onRetry={() => dataSwitch.refresh()} />}</TaxPage>;
+}
+
+function SampleTax() {
   const insets = useSafeAreaInsets();
+  const stacked = useWindowDimensions().fontScale >= 1.35;
   const { countryRule, setCountryRule } = useSettings();
   const [year, setYear] = useState<(typeof years)[number]>('2026');
   const tax = useTaxYear(Number(year));
-  const t = tax.data;
+  const t = tax.data?.kind === 'real' ? undefined : tax.data;
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: 4, paddingBottom: insets.bottom + 32, gap: space.xl }}>
       <View style={{ gap: space.m }}>
         <SampleLabel />
+        <Text variant="secondary" tone="inkMuted">XTB isn’t included.</Text>
         <Segmented options={years} value={year} onChange={setYear} labels={{ '2025': '2025', '2026': '2026, so far' }} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <Text variant="secondary" tone="inkMuted" style={{ flex: 1 }}>
+        <View style={stacked ? { gap: 8 } : { flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Text variant="secondary" tone="inkMuted" style={stacked ? undefined : { flex: 1 }}>
             Country follows
           </Text>
-          <Segmented options={['issuer', 'broker'] as const} value={countryRule} onChange={setCountryRule} labels={{ issuer: 'The company', broker: 'The broker' }} style={{ flex: 1.6 }} />
+          <Segmented options={['issuer', 'broker'] as const} value={countryRule} onChange={setCountryRule} labels={{ issuer: 'The company', broker: 'The broker' }} style={stacked ? undefined : { flex: 1.6 }} />
         </View>
       </View>
 
@@ -123,7 +137,7 @@ export default function Tax() {
   );
 }
 
-function CountryCard({ c, currency, rates }: { c: TaxCountry; currency: Currency; rates: TaxYear['rates'] }) {
+function CountryCard({ c, currency, rates }: { c: TaxCountry; currency: Currency; rates: SampleTaxYear['rates'] }) {
   const hasGains = c.trades > 0;
   const hasDiv = c.dividends.gross > 0;
   return (
@@ -176,7 +190,7 @@ function Row({ label, value, note, tone, strong }: { label: string; value: strin
 }
 
 /** Health contribution meter: the three thresholds as ticks, your income as the fill. */
-function Cass({ t }: { t: TaxYear }) {
+function Cass({ t }: { t: SampleTaxYear }) {
   const { cass, currency } = t;
   const top = cass.tiers[cass.tiers.length - 1].threshold * 1.15;
   const fill = Math.min(1, cass.income / top);
@@ -185,6 +199,7 @@ function Cass({ t }: { t: TaxYear }) {
   return (
     <Section title="Health contribution (CASS)" aside={tier ? money(tier.contribution, currency, { decimals: 0 }) : 'None'}>
       <View style={{ paddingVertical: 12, gap: 14 }}>
+        <Text variant="secondary" tone="inkMuted">XTB isn’t included.</Text>
         <View style={{ height: 28, justifyContent: 'center' }}>
           <View style={{ height: 8, borderRadius: 4, backgroundColor: color.sunken }}>
             <View style={{ width: `${fill * 100}%`, height: 8, borderRadius: 4, backgroundColor: tier ? color.accent : color.accentMid }} />
@@ -206,14 +221,14 @@ function Cass({ t }: { t: TaxYear }) {
           {next ? `. The next step is at ${money(next.threshold, currency, { decimals: 0 })}.` : '.'}
         </Text>
         <Text variant="small" weight="regular" tone="inkMuted">
-          Based on a minimum wage of {money(cass.minimumWage, currency, { decimals: 0 })} a month. Counts taxable gains plus gross dividends.
+          Based on a minimum wage of {money(cass.minimumWage, currency, { decimals: 0 })} a month. Counts gains, plus dividends after the tax withheld.
         </Text>
       </View>
     </Section>
   );
 }
 
-function OptionResults({ t }: { t: TaxYear }) {
+function OptionResults({ t }: { t: SampleTaxYear }) {
   const [all, setAll] = useState(false);
   const list = all ? t.optionTrades : t.optionTrades.slice(0, 6);
   const net = t.optionTrades.reduce((s, x) => s + x.net, 0);
