@@ -374,22 +374,42 @@ export interface UnclearCancel<T = BookTrade> {
 }
 
 /**
- * The trades without the cancelled ones: each cancellation goes together with the trade it undoes, and
- * with the other source's copies of both. Those with a trade of the same number come first, so that no
- * other cancellation takes that trade. The rest go by all they say: an earlier trade of the same size and
- * price, with the opposite result and fee, at the same time. `unclear`: more than one trade is left and
- * it matters for the results which, or none fits. Such a cancellation stays, since only the broker knows what it
- * changed. `either`: things, as `broker|holding`, where one of several like trades went, which an average
- * price can still depend on. Pure.
+ * Remove each cancellation, the trade it undoes, and confirmed copies of both. Match by number first
+ * so a cancellation without a number can't take that trade. Other matches use the size, price, result,
+ * fee and time. `unclear` records possible copies that remain and cancellations without a clear target.
+ * `either` records holdings, as `broker|holding`, where choosing one of several like trades can still
+ * affect the average price.
  */
 export function settleCancelled<T extends BookTrade>(trades: T[], answers: Answer[] = []): { standing: T[]; unclear: UnclearCancel<T>[]; either: Set<string> } {
   if (!trades.some(isCancel)) return { standing: trades, unclear: [], either: new Set() };
-  const { copies, others } = matchSources(trades, answers);
+  const { copies, others, unsure } = matchSources(trades, answers);
+  const questions = new Map<T, Unsure<T>[]>();
+  for (const pair of unsure) {
+    for (const row of pair.rows) {
+      const list = questions.get(row);
+      if (list) list.push(pair);
+      else questions.set(row, [pair]);
+    }
+  }
   const gone = new Set<T>();
   const either = new Set<string>();
-  const drop = (t: T) => {
-    gone.add(t);
-    for (const other of others.get(t) ?? []) gone.add(other);
+  const possibleCopies = new Map<T, Set<T>>();
+  const possibleCancels = new Set<T>();
+  const drop = (cancel: T, undone: T) => {
+    const maybe = new Set<T>();
+    for (const t of [cancel, undone]) {
+      gone.add(t);
+      const doubtful = new Set((questions.get(t) ?? []).flatMap((pair) => pair.rows));
+      doubtful.delete(t);
+      for (const other of others.get(t) ?? []) {
+        if (!doubtful.has(other)) gone.add(other);
+      }
+      for (const row of doubtful) {
+        maybe.add(row);
+        if (isCancel(row)) possibleCancels.add(row);
+      }
+    }
+    if (maybe.size) possibleCopies.set(cancel, maybe);
   };
   const number = (t: T) => unmarked(t.id).replace(/:cancel$/, '');
   const alike = (cancel: T) =>
@@ -401,8 +421,7 @@ export function settleCancelled<T extends BookTrade>(trades: T[], answers: Answe
   for (const cancel of cancels) {
     const undone = gone.has(cancel) ? undefined : alike(cancel).find((t) => number(t) === number(cancel));
     if (!undone) continue;
-    drop(undone);
-    drop(cancel);
+    drop(cancel, undone);
   }
 
   const says = (x: number | null): x is number => x !== null && Math.abs(x) > 0.005;
@@ -431,26 +450,31 @@ export function settleCancelled<T extends BookTrade>(trades: T[], answers: Answe
     const time = (t: T) => (t.at.slice(5, 7) === '12' ? dayOf(t) : t.at.slice(0, 4));
     return list.every((t) => same(t.realized, first.realized) && same(t.fee, first.fee) && time(t) === time(first));
   };
-  // One that is settled can leave a single choice for another
-  let waiting = cancels.filter((c) => !gone.has(c));
+  // A possible copy of a settled cancellation cannot cancel a second trade without its own number.
+  // Settling one cancellation can leave a single choice for another.
+  const ready = (c: T) => !gone.has(c) && !possibleCancels.has(c);
+  let waiting = cancels.filter(ready);
   for (let before = -1; waiting.length && waiting.length !== before; ) {
     before = waiting.length;
     for (const cancel of waiting) {
-      if (gone.has(cancel)) continue;
+      if (!ready(cancel)) continue;
       const left = choices(cancel);
       // As many cancellations as trades: all of them go
-      const rivals = waiting.filter((c) => !gone.has(c) && !copies.has(c) && near(c.qty, cancel.qty) && near(c.price, cancel.price) && c.holding === cancel.holding);
+      const rivals = waiting.filter((c) => ready(c) && !copies.has(c) && near(c.qty, cancel.qty) && near(c.price, cancel.price) && c.holding === cancel.holding);
       const sets = rivals.length === left.length && rivals.every((c) => { const list = choices(c); return list.length === left.length && list.every((t) => left.includes(t)); });
       if (!left.length || !(sets || equal(left))) continue;
       if (!sets && left.some((t) => t.at !== left[0].at)) either.add(`${cancel.broker}|${cancel.holding}`);
-      drop(left[0]);
-      drop(cancel);
+      drop(cancel, left[0]);
     }
-    waiting = waiting.filter((c) => !gone.has(c));
+    waiting = waiting.filter(ready);
   }
+  const unsureCopies = [...possibleCopies].flatMap(([cancel, rows]) => {
+    const maybe = [...rows].filter((row) => !gone.has(row));
+    return maybe.length ? [{ cancel, maybe }] : [];
+  });
   return {
     standing: gone.size ? trades.filter((t) => !gone.has(t)) : trades,
-    unclear: waiting.filter((c) => !copies.has(c)).map((cancel) => ({ cancel, maybe: alike(cancel).filter((t) => notAfter(t, cancel)) })),
+    unclear: [...unsureCopies, ...waiting.filter((c) => !copies.has(c)).map((cancel) => ({ cancel, maybe: alike(cancel).filter((t) => notAfter(t, cancel)) }))],
     either,
   };
 }
