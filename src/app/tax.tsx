@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dataSwitch } from '@/api/client';
 import { useDataMode } from '@/api/mode';
@@ -32,6 +32,7 @@ export default function Tax() {
 
 function SampleTax() {
   const insets = useSafeAreaInsets();
+  const stacked = useWindowDimensions().fontScale >= 1.35;
   const { countryRule, setCountryRule } = useSettings();
   const [year, setYear] = useState<(typeof years)[number]>('2026');
   const tax = useTaxYear(Number(year));
@@ -43,11 +44,11 @@ function SampleTax() {
         <SampleLabel />
         <Text variant="secondary" tone="inkMuted">XTB isn’t included.</Text>
         <Segmented options={years} value={year} onChange={setYear} labels={{ '2025': '2025', '2026': '2026, so far' }} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <Text variant="secondary" tone="inkMuted" style={{ flex: 1 }}>
+        <View style={stacked ? { gap: 8 } : { flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Text variant="secondary" tone="inkMuted" style={stacked ? undefined : { flex: 1 }}>
             Country follows
           </Text>
-          <Segmented options={['issuer', 'broker'] as const} value={countryRule} onChange={setCountryRule} labels={{ issuer: 'The company', broker: 'The broker' }} style={{ flex: 1.6 }} />
+          <Segmented options={['issuer', 'broker'] as const} value={countryRule} onChange={setCountryRule} labels={{ issuer: 'The company', broker: 'The broker' }} style={stacked ? undefined : { flex: 1.6 }} />
         </View>
       </View>
 
