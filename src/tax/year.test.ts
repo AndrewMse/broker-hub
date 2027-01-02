@@ -44,7 +44,7 @@ test('dividends and other income count toward CASS', () => {
 
 test('carried losses: oldest first, 70% of the gain, over several years, gone after five', () => {
   const inputs = typed({ losses: [{ year: 2025, country: 'US', amount: 1000, leftAtStartOf: null }, { year: 2024, country: 'US', amount: 500, leftAtStartOf: 2025 }] });
-  const trades = [sale({ at: '2025-03-02', realized: 1000 }), sale({ realized: 800 })];
+  const trades = [sale({ at: '2025-03-02', realized: 1000, form: 'option', holding: 'ibkr:7' }), sale({ realized: 800, form: 'option', holding: 'ibkr:8' })];
   const accounts = [account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] })];
   const f = run({ accounts, trades, inputs });
   // 2025 gain 1000: 500 of the 2024 loss used then. 2026 gain 800: 560 of the 2025 loss, 440 left.
@@ -54,7 +54,7 @@ test('carried losses: oldest first, 70% of the gain, over several years, gone af
   assert.equal(gap(f, 'carriedAndCass'), undefined);
 
   const longer = [account({ asOf: '2027-06-01', covered: [{ from: '2024-12-01', to: '2027-06-01' }] })];
-  const in2027 = run({ accounts: longer, year: 2027, today: '2027-06-01', trades: [...trades, sale({ at: '2027-02-01', realized: 100 })], inputs });
+  const in2027 = run({ accounts: longer, year: 2027, today: '2027-06-01', trades: [...trades, sale({ at: '2027-02-01', realized: 100, form: 'option', holding: 'ibkr:9' })], inputs });
   assert.deepEqual(in2027.carried.map((l) => [l.lossYear, l.usedBefore, l.usedNow, l.left]), [[2024, 500, 0, 0], [2025, 560, 70, 370]]);
 
   const old = typed({ losses: [{ year: 2020, country: 'US', amount: 900, leftAtStartOf: 2026 }, { year: 2021, country: 'US', amount: 100, leftAtStartOf: 2026 }] });
@@ -346,7 +346,7 @@ const loss2024 = typed({ losses: [{ year: 2024, country: 'US', amount: 10000, le
 
 test('a carried loss needs every earlier year it passes through covered whole', () => {
   const dec = account({ asOf: '2026-12-15', covered: [{ from: '2025-12-01', to: '2026-12-15' }] });
-  const trades = [sale({ at: '2025-12-03T10:00:00', realized: 1 }), sale({ realized: 10000 })];
+  const trades = [sale({ at: '2025-12-03T10:00:00', realized: 1, form: 'option', holding: 'ibkr:7' }), sale({ realized: 10000 })];
   const f = run({ accounts: [dec], trades, inputs: loss2024 });
   assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown, country(f, 'US').carryUnknown], [1600, true, true]);
   assert.deepEqual(gap(f, 'carriedUnknown'), { code: 'carriedUnknown', years: [2025], countries: ['US'], uncovered: [2025] });

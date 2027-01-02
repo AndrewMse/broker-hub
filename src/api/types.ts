@@ -689,6 +689,8 @@ export interface RealTaxCountry {
   dividendsPartial: boolean;
   /** Something of it was left out for lack of an exchange rate */
   leftOut: boolean;
+  /** A result in it is the broker's own, or lacks its fee, and can be another one on the average price */
+  unsure?: true;
 }
 
 export interface CarriedLoss {
@@ -723,6 +725,8 @@ export interface RealTaxCass {
    * "unknown": something missing could move it either way.
    */
   certainty: TaxCertainty;
+  /** "unknown" only because gains that are known can be other figures, which could reach another step */
+  gainsOnly?: true;
 }
 
 export type TaxGap =
@@ -766,7 +770,7 @@ export type TaxGap =
   /** The US kept clearly more than 10% */
   | { code: 'usOverWithheld' }
   /** A gain of these years can't be worked out, so what is left of a loss isn't known. None of it is used. */
-  | { code: 'carriedUnknown'; years: number[]; countries: string[]; uncovered?: number[] }
+  | { code: 'carriedUnknown'; years: number[]; countries: string[]; uncovered?: number[]; /** A gain that used it is the broker's own figure, which can be another for tax */ brokerFigures?: true }
   /** A typed loss may already have been used in these years, which the app has no trades for */
   | { code: 'carriedUnchecked'; years: number[] }
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
@@ -834,7 +838,7 @@ export interface RealTaxTotals {
 
 export interface RealTaxFigures {
   countries: RealTaxCountry[];
-  crypto: { gains: number; losses: number; exempt: number; taxable: number; tax: number; sales: number; unknown: number };
+  crypto: { gains: number; losses: number; exempt: number; taxable: number; tax: number; sales: number; unknown: number; unsure?: true };
   carried: CarriedLoss[];
   /** Which figures, over every country, are only part of the whole */
   partial: { gains: boolean; dividends: boolean; crypto: boolean };

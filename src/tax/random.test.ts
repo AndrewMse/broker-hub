@@ -343,7 +343,7 @@ function many(runs: number, once: (dice: ReturnType<typeof random>, run: number)
 }
 
 test('random trades in one share, with splits, short sales, parts of a share and days without times', () => {
-  const seen = { average: 0, broker: 0, short: 0, split: 0 };
+  const seen = { average: 0, broker: 0, short: 0, split: 0, cassFirm: 0, cassUnknown: 0 };
   const runs = many(3000, ({ int, chance, one }, run) => {
     const unit = one([1, 0.25, 5]);
     const mayShort = chance(0.3);
@@ -417,6 +417,15 @@ test('random trades in one share, with splits, short sales, parts of a share and
     const told = `run ${run}: ${basis} ${got}, not ${want}\n${JSON.stringify(trades.map((t) => [t.at, t.qty, t.price, t.fee, t.realized]))}`;
     if (results.length) assert.ok(want !== null && Math.abs(got - want) <= 0.05 * trades.length, told);
     if (!maySplit && !dated) assert.equal(results.length, closings, `run ${run}: closed trades\n${told}`);
+    // CASS near a step: on the step of the true gain, or not known
+    if (average !== null && !short) {
+      const gain = Math.max(0, average);
+      const other = cents(Math.max(0, 24300 + int(-4000, 4000) / 10 - gain * one([0, 1, 1])));
+      const f = computeYear(yearData({ trades, accounts: [account({ asOf: '2026-12-31', holdings, covered: [{ from: '2025-12-01', to: '2026-12-31' }] })], today: '2027-01-02', inputs: { ...emptyInputs(), otherIncome: [{ year: 2026, amount: other }] } }))!;
+      seen[f.cass.certainty === 'unknown' ? 'cassUnknown' : 'cassFirm']++;
+      if (f.cass.certainty !== 'unknown' && Math.abs(gain + other - 24300) > 1) assert.equal(f.cass.reached, gain + other > 24300 ? 0 : -1, `CASS of ${gain} and ${other}, ${told}`);
+      if (basis === 'average' && results.length) assert.equal(f.cass.certainty, 'estimate', told);
+    }
     // A plain history keeps the average price
     if (!maySplit && !short && !dated) assert.equal(basis, 'average', told);
   });
@@ -487,4 +496,51 @@ test('random parts of a share: closing a loss is offered only for an amount the 
     else if (enough.length) assert.ok(loss(picks[key]) >= data.trades[0].realized! - 0.011, told);
   });
   if (process.env.SECONDS) console.log('closing a loss', { runs, ...seen });
+});
+
+test('random purchases with no known order: what is suggested lowers the tax in every order', () => {
+  const seen = { offered: 0, not: 0 };
+  const market = { quotes: new Map(), rates: new Map(), facts: new Map(), unreached: false };
+  const runs = many(600, ({ int, chance, one }, run) => {
+    const lots = Array.from({ length: int(2, 4) }, () => {
+      const boughtOn = `2024-01-0${int(1, 2)}`;
+      return { boughtOn, ...(chance(0.5) && { boughtAt: `${boughtOn}T1${int(0, 2)}:00:00` }), qty: int(1, 5), price: one([10, 60, 90, 130, 200]) };
+    });
+    const size = lots.reduce((s, l) => s + l.qty, 0);
+    const gain = int(1, 1500);
+    const data = (list: typeof lots) => yearData({
+      accounts: [account({ asOf: '2026-12-14', holdings: [holding({ qty: size, lots: list, stated: { price: 100, on: '2026-12-14' } })] })],
+      trades: [sale({ holding: 'ibkr:gain', realized: gain, form: 'option' })],
+    });
+    const of = (list: typeof lots) => closeLoss(data(list), market, new Date('2026-12-15T12:00:00Z'))!;
+    const found = of(lots);
+    const shuffled = of(lots.toReversed());
+    const told = `run ${run}: ${JSON.stringify({ lots, gain, positions: found.positions, toZero: found.toZero })}`;
+    assert.deepEqual([shuffled.positions, shuffled.toZero], [found.positions, found.toZero], told);
+    const [position] = found.positions;
+    seen[position ? 'offered' : 'not']++;
+    if (!position) return;
+    const orders = (left: typeof lots): (typeof lots)[] => (left.length ? left.flatMap((l, i) => orders(left.toSpliced(i, 1)).map((rest) => [l, ...rest])) : [[]]);
+    const fits = (a: (typeof lots)[number], b: (typeof lots)[number]) => a.boughtOn < b.boughtOn || (a.boughtOn === b.boughtOn && (!a.boughtAt || !b.boughtAt || a.boughtAt <= b.boughtAt));
+    for (const order of orders(lots).filter((o) => o.every((l, i) => i === 0 || fits(o[i - 1], l)))) {
+      for (const units of [position.units, found.toZero['ibkr:ibkr:1']]) {
+        let left = units;
+        const loss = order.reduce((s, l) => { const part = Math.min(left, l.qty); left -= part; return s + part * (l.price - 100); }, 0);
+        assert.ok(Math.round(0.16 * Math.max(0, gain - loss)) < Math.round(0.16 * gain), `${told} ${units} ${JSON.stringify(order)}`);
+      }
+    }
+  });
+  if (process.env.SECONDS) console.log('same day', { runs, ...seen });
+  assert.ok(seen.offered > runs / 20);
+});
+
+test('random small results: an old loss uses the same total as that year’s own page', () => {
+  const runs = many(300, ({ int }, run) => {
+    const trades = Array.from({ length: int(1, 60) }, () => sale({ form: 'option', holding: `ibkr:${int(1, 9)}`, at: '2025-06-04T13:00:00', realized: int(-2000, 6000) / 1000 }));
+    const rate = int(40000, 50000) / 10000;
+    const more = { accounts: [account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] })], trades, rate: () => rate, inputs: { ...emptyInputs(), losses: [{ year: 2024, country: 'US', amount: int(1, 300), leftAtStartOf: null }] } };
+    const [then, later] = [computeYear(yearData({ ...more, year: 2025 }))!, computeYear(yearData(more))!];
+    assert.equal(later.carried[0].usedBefore, then.carried[0].usedNow, `run ${run}`);
+  });
+  if (process.env.SECONDS) console.log('old losses', { runs });
 });
