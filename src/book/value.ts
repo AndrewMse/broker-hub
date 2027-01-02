@@ -31,6 +31,8 @@ function priceOf(account: BookAccount, h: BookHolding, market: Market): { price:
   const found = h.option || !h.code ? undefined : market.quotes.get(h.code);
   const quote = found && found.listing.currency === h.currency ? found : null;
   if (!quote) return { price: stated, quote: null, live: false };
+  // Typed numbers can be old: without the splits since, today's price may not fit them
+  if (account.source === 'typed' && !market.facts.has(h.code!)) return { price: stated, quote, live: false };
   // While a split waits to be confirmed the shares are the old ones, so the price must be too
   const old = oldShares(account, h, market.facts);
   const unsplit = quote.price * old;

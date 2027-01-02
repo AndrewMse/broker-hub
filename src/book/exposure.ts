@@ -48,6 +48,8 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     stocks.set(id, found);
     return found;
   };
+  /** Stocks with a holding that couldn't be counted: their total is unknown too */
+  const unsure = new Set<string>();
   const currency = new Map<string, number>();
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v);
   let otherEquity = 0;
@@ -73,6 +75,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     // A CFD counts here at its full size
     const size = convert(v.size, h.currency, market);
     if (size === null) {
+      unsure.add(key(h));
       add(leftOut, h.broker, 1);
       continue;
     }
@@ -92,10 +95,13 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
     else s.shares += size;
   }
 
+  // A share of the total is certain only when nothing is missing from the total
+  const complete = p.leftOut === 0 && p.cashLeftOut === 0;
+
   const list: StockExposure[] = [...stocks]
     .map(([id, s]) => {
       const gross = s.shares + s.cfd;
-      const total = s.options === null ? null : gross + s.options;
+      const total = s.options === null || unsure.has(id) ? null : gross + s.options;
       return {
         instrument: instrumentOf(id, s.parts),
         sector: unknown,
@@ -106,7 +112,7 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
         options: s.options,
         funds: 0,
         total,
-        share: total !== null && net !== null && net > 0 ? total / net : null,
+        share: complete && total !== null && net !== null && net > 0 ? total / net : null,
         gross,
         viaFunds: [],
       };
@@ -120,12 +126,10 @@ export function exposureOf(accounts: BookAccount[], base: Currency, market: Mark
       .map(([label, value]) => ({ label, value, share: equity ? value / equity : 0 }))
       .sort((a, b) => b.value - a.value);
   const unsorted = equity ? new Map([[unknown, equity]]) : new Map<string, number>();
-  // A share of the total is certain only when nothing is missing from the total
-  const complete = p.leftOut === 0 && p.cashLeftOut === 0;
 
   return {
     currency: base,
-    netLiquidation: net,
+    netLiquidation: complete ? net : null,
     equity,
     betaWeighted: null,
     spxDown1: null,
