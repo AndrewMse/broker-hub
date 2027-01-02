@@ -1,3 +1,4 @@
+import { inZone } from '../prices/parse.ts';
 import type { Quote } from '../prices/types.ts';
 import type { Market } from './market.ts';
 import { closesAt, oldShares, splitsIn, splitsKnown, type SplitSource } from './splits.ts';
@@ -26,12 +27,14 @@ const close = 0.15;
 
 const size = (ratio: number) => Math.abs(Math.log(ratio));
 const real = (s: { ratio: number }) => s.ratio > 0 && s.ratio !== 1;
-type Latest = Pick<Quote, 'price' | 'previousClose' | 'at'>;
+type Latest = Pick<Quote, 'price' | 'previousClose' | 'at' | 'listing'>;
+/** The day of a price on its exchange's calendar, as for its closes and splits */
+export const dayOf = (q: Pick<Quote, 'at' | 'listing'>) => inZone(Date.parse(q.at) / 1000, q.listing.timezone ?? 'UTC').date;
 type Info = ReturnType<SplitSource['get']>;
 
 /** The close before a price, also when Yahoo leaves it out */
-const before = (q: Latest, info: Info) => q.previousClose || (info?.points?.filter((p) => p.date < q.at.slice(0, 10)).at(-1)?.close ?? null);
-const splitToday = (q: Latest, info: Info) => (info?.splits ?? []).filter((s) => real(s) && s.date === q.at.slice(0, 10)).reduce((all, s) => all * s.ratio, 1);
+const before = (q: Latest, info: Info) => q.previousClose || (info?.points?.filter((p) => p.date < dayOf(q)).at(-1)?.close ?? null);
+const splitToday = (q: Latest, info: Info) => (info?.splits ?? []).filter((s) => real(s) && s.date === dayOf(q)).reduce((all, s) => all * s.ratio, 1);
 /** How far a price can move in a day before it may be a split instead: on the day of one, halfway to it */
 const limit = (q: Latest, info: Info) => Math.min(0.3, splitToday(q, info) === 1 ? Infinity : size(splitToday(q, info)) / 2);
 
@@ -55,7 +58,8 @@ function unadjusted(info: Info, since: string) {
   });
 }
 
-const newer = (quote: Quote, on: string) => (on.length === 10 ? quote.at.slice(0, 10) > on : Date.parse(quote.at) > Date.parse(on));
+/** Whether a price is from after the broker's. A date alone means that day's close. */
+export const newer = (quote: Pick<Quote, 'at' | 'listing'>, on: string) => (on.length === 10 ? dayOf(quote) > on : Date.parse(quote.at) > Date.parse(on));
 
 function priceOf(account: BookAccount, h: BookHolding, market: Market): Pick<Valued, 'price' | 'quote' | 'live' | 'unsettled'> {
   const stated = h.stated?.price ?? null;
