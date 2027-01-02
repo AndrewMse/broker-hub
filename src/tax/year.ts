@@ -15,9 +15,12 @@ import type {
 } from '../api/types.ts';
 import { fromFile, type Answer, type Unsure } from '../book/cancelled.ts';
 import type { BookAccount, BookDividend } from '../book/types.ts';
+import { isDoubtful } from '../book/payments.ts';
+import { coveredSpans, joinedSpans, shift, trading } from './covered.ts';
 import { lastBusinessDay, lastSellDay } from './dates.ts';
+import type { Premium } from './premiums.ts';
 import { cassSteps, rulesFor, treatyRates, type YearRules } from './rules.ts';
-import { brokerCountry, countryOf, kindOf, resultsOf, tradesToCheck, type Result, type TaxTrade } from './trades.ts';
+import { brokerCountry, countryOf, kindOf, tradesToCheck, workedOut, type Result, type TaxTrade } from './trades.ts';
 
 /** One year's figures in lei from the saved book. Pure: rates and today's date are passed in. */
 
@@ -114,8 +117,10 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
           );
         // Nor is it known with part of the year's sales missing
         const needed: BrokerId[] = data.rule === 'broker' ? held.filter((b) => brokerCountry[b] === country) : [...held];
-        const partial = coverage(data, year).some((c) => needed.includes(c.broker) && c.status !== 'whole');
-        if (partial) uncovered.add(year);
+        const missing = coverage(data, year).filter((c) => needed.includes(c.broker) && c.status !== 'whole');
+        const partial = missing.length > 0;
+        // With only the last days of the year before missing, that year's statement has them
+        for (const c of missing) uncovered.add(c.late ? year - 1 : year);
         if (doubtful || partial) {
           unknownYears.add(year);
           unknownIn.add(country);
@@ -171,21 +176,6 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
   };
 }
 
-interface Span {
-  from: string;
-  to: string;
-}
-const dayMs = 86_400_000;
-const shift = (day: string, days: number) => new Date(Date.parse(`${day.slice(0, 10)}T00:00:00Z`) + days * dayMs).toISOString().slice(0, 10);
-
-const quiet = (day: string) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()) || /-(01-01|12-25)$/.test(day);
-
-/** The first day from `day` on with any trading */
-function trading(day: string) {
-  while (quiet(day)) day = shift(day, 1);
-  return day;
-}
-
 /**
  * Which part of the year the sales history covers, per connected broker. Only what is proven: the days
  * the broker's answers really held, and added files that could be read whole.
@@ -198,23 +188,10 @@ function coverage(data: YearData, year = data.year): Extract<TaxGap, { code: 'co
     const account = data.accounts.find((a) => a.broker === broker);
     const own = data.trades.filter((t) => t.broker === broker);
     if (!account && !own.length) return [];
-    const spans: (Span & { statement: boolean })[] = (account?.covered ?? []).map((s) => ({ ...s, statement: false }));
-    // A statement covers nothing once anything it brought has gone. One saved without its ids can't show that
-    // it hasn't, unless it had no trades.
-    const ids = new Set([...own, ...data.dividends.filter((d) => d.broker === broker)].map((x) => x.id));
-    const files = (broker === 'ibkr' ? data.inputs.statements : []).filter((s) => (s.ids ? s.ids.every((id) => ids.has(id)) : !s.trades));
-    spans.push(...files.filter((s) => !s.unreadable).map((s) => ({ from: s.from, to: s.to, statement: true })));
-    const merged: (Span & { statement: boolean })[] = [];
-    for (const s of spans.sort((a, b) => a.from.localeCompare(b.from))) {
-      const last = merged.at(-1);
-      // A weekend or a holiday between two is no gap
-      if (last && s.from <= trading(shift(last.to, 1))) {
-        if (s.to > last.to) last.to = s.to;
-        last.statement ||= s.statement;
-      } else merged.push({ ...s });
-    }
+    const { spans, damaged: files } = coveredSpans(broker, data.accounts, data.trades, data.inputs, data.dividends);
+    const merged = joinedSpans(spans);
     const within = merged.filter((s) => s.to >= start && s.from <= end);
-    const damaged = files.filter((s) => s.unreadable && s.to >= start && s.from <= end);
+    const damaged = files.filter((s) => s.to >= start && s.from <= end);
     const unreadable = damaged.reduce((n, s) => n + s.unreadable!, 0);
     const lost = unreadable ? { unreadable } : {};
     const gap = { code: 'coverage' as const, broker: broker as BrokerId };
@@ -229,12 +206,23 @@ function coverage(data: YearData, year = data.year): Extract<TaxGap, { code: 'co
       return [{ ...gap, status: some ? ('part' as const) : ('none' as const), from: null, to: null, statement: false }];
     }
     const { from, to } = clip(within[0].from, best.to);
-    // New Year's Day has no trading, so a report may well start the day after
-    // eToro also trades crypto, which has no closed days
-    const fromStart = within.length === 1 && from <= (broker === 'ibkr' ? trading(start) : start);
+    // New Year's Day has no trading, so a report may well start the day after. eToro also trades crypto,
+    // which has no closed days.
+    const mostly = within.length === 1 && from <= (broker === 'ibkr' ? trading(start) : start);
+    // Shares sold in the last days of the year before are paid for in this one, and count in it
+    const late = lateSales(data, broker, year);
+    const fromStart = mostly && within[0].from <= late.from;
     const status = !fromStart ? 'part' : to >= lastBusinessDay(year) ? 'whole' : running ? 'soFar' : 'part';
-    return [{ ...gap, status: status as 'whole' | 'soFar' | 'part', from, to, statement: best.statement, ...(status === 'part' ? lost : {}) }];
+    return [{ ...gap, status: status as 'whole' | 'soFar' | 'part', from, to, statement: best.statement, ...lost, ...(mostly && !fromStart && (running || to >= lastBusinessDay(year)) ? { late } : {}) }];
   });
+}
+
+/** The days of the year before whose share sales count in `year`. Only US and Canadian shares are paid for in one day. */
+function lateSales(data: YearData, broker: BrokerId, year: number) {
+  const account = data.accounts.find((a) => a.broker === broker);
+  const seen = [...data.trades.filter((t) => t.broker === broker), ...(account?.holdings ?? []), ...(account?.cash ?? [])].map((x) => x.currency);
+  const slow = seen.find((c) => c !== 'USD' && c !== 'CAD' && c !== 'XXX');
+  return { from: trading(shift(lastSellDay(year - 1, slow ?? 'USD'), 1)), to: `${year - 1}-12-31` };
 }
 
 export function cassOf(rules: YearRules, parts: RealTaxCass['parts'], certainty: TaxCertainty): RealTaxCass {
@@ -249,7 +237,7 @@ export function cassOf(rules: YearRules, parts: RealTaxCass['parts'], certainty:
 export function computeYear(data: YearData): RealTaxFigures | null {
   const rules = rulesFor(data.year);
   if (!rules) return null;
-  const all = resultsOf(data.trades, data.accounts, data.rule, data.inputs);
+  const { results: all, premiums } = workedOut(data.trades, data.accounts, data.rule, data.inputs);
   const mine = all.filter((r) => r.countYear === data.year);
 
   const countries = new Map<string, RealTaxCountry>();
@@ -270,7 +258,7 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   // Countries, and crypto, with a sale that couldn't be counted
   const lost = new Set<string>();
   let lostCrypto = false;
-  const results: RealTaxResult[] = mine.map(({ countYear: _, feeUnknown: __, ...r }) => {
+  const results: RealTaxResult[] = mine.map(({ countYear: _, feeUnknown: __, why: ___, ...r }) => {
     const rate = r.amount === null ? null : leiRate(data, r.currency, data.year);
     const lei = rate === null ? null : round2(r.amount! * rate);
     const into = r.kind === 'crypto' ? crypto : country(r.country);
@@ -398,6 +386,11 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   const doubtfulDividends = new Set(
     unsureDividends.map((d) => data.inputs.instruments.find((i) => i.holding === d.holding)?.country ?? d.country ?? '?'),
   );
+  // Corrections whose payment isn't saved, or that may be counted already
+  const unclear = matched.counted.filter((d) => d.broker !== 'xtb' && Number(d.paidOn.slice(0, 4)) === data.year && (isDoubtful(d) || matched.differ.has(d)));
+  for (const d of unclear) doubtfulDividends.add(data.inputs.instruments.find((i) => i.holding === d.holding)?.country ?? d.country ?? '?');
+  // Assigned this year, or opened in it
+  const alone = premiums.alone.filter((t) => Number(t.at.slice(0, 4)) === data.year);
   const missingHistory = covered.some((c) => c.status === 'part' || c.status === 'none');
   const doubtful = new Set(unsure.map((u) => u.holding));
   const doubtfulIn = new Set(mine.filter((r) => doubtful.has(r.holding) && r.kind !== 'crypto').map((r) => r.country));
@@ -417,12 +410,12 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   const etoroTyped = data.inputs.dividends.some((d) => d.year === data.year);
   const dividendsUntold = missingHistory || (hasEtoro && !etoroTyped);
   for (const c of list) {
-    c.gainsPartial = missingHistory || lost.has(c.country) || doubtfulIn.has(c.country) || (c.country !== '?' && homeless);
+    c.gainsPartial = missingHistory || alone.length > 0 || lost.has(c.country) || doubtfulIn.has(c.country) || (c.country !== '?' && homeless);
     c.dividendsPartial = dividendsUntold || lostDividends.has(c.country) || doubtfulDividends.has(c.country) || (c.country !== '?' && homelessDividends);
   }
   const partial = {
-    gains: missingHistory || homeless || lost.size > 0 || doubtfulIn.size > 0,
-    dividends: dividendsUntold || homelessDividends || lostDividends.size > 0 || unsureDividends.length > 0,
+    gains: missingHistory || alone.length > 0 || homeless || lost.size > 0 || doubtfulIn.size > 0,
+    dividends: dividendsUntold || homelessDividends || lostDividends.size > 0 || unsureDividends.length > 0 || unclear.length > 0,
     crypto: missingHistory || lostCrypto,
   };
   const other = data.inputs.otherIncome.find((o) => o.year === data.year)?.amount ?? null;
@@ -437,8 +430,12 @@ export function computeYear(data: YearData): RealTaxFigures | null {
     if (results_) gaps.push({ code: 'unknownResult', broker, count: results_ });
     if (fees) gaps.push({ code: 'unknownFee', broker, count: fees });
   }
-  const fifo = mine.filter((r) => r.basis === 'broker' && r.amount !== null).length;
-  if (fifo) gaps.push({ code: 'brokerFigures', count: fifo });
+  // Each option's own result is whole at the broker, so there is nothing to add to it
+  const fifo = mine.filter((r) => r.basis === 'broker' && r.amount !== null && r.kind !== 'option');
+  const [assigned, order] = (['assigned', 'order'] as const).map((why) => fifo.filter((r) => r.why === why).length);
+  if (fifo.length) gaps.push({ code: 'brokerFigures', count: fifo.length, ...(assigned && { assigned }), ...(order && { order }) });
+  if (alone.length) gaps.push({ code: 'assignedAlone', count: alone.length });
+  if (premiums.premiums.some((p) => movesYear(p, all, data))) gaps.push({ code: 'assignedPremium' });
   const nowhere = mine.filter((r) => r.country === '?' && r.kind !== 'crypto').length + dividends.filter((d) => d.country === '?').length;
   if (nowhere) gaps.push({ code: 'unknownCountry', count: nowhere });
   if (unknownKinds.size) gaps.push({ code: 'unknownKind', items: [...unknownKinds.values()] });
@@ -464,11 +461,17 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   }
   if (unsureDividends.length) gaps.push({ code: 'dividendsToCheck', items: unsureDividends.map(({ country: _, ...d }) => d) });
 
+  if (unclear.length) {
+    gaps.push({ code: 'dividendsUnclear', items: unclear.map((d) => ({ holding: d.holding, on: d.paidOn, currency: d.currency, gross: d.gross, withheld: d.withheld })) });
+  }
+
   // A missing sale or part of the year could be a loss as well as a gain
   const eitherWay =
     mine.some((r) => r.amount === null) ||
     unsure.length > 0 ||
     unsureDividends.length > 0 ||
+    unclear.length > 0 ||
+    alone.length > 0 ||
     [...left.values()].some((l) => l.what === 'gain' || l.what === 'loss') ||
     covered.some((c) => c.status === 'part' || c.status === 'none');
   const onlyMore = xtb || other === null || (hasEtoro && !etoroTyped) || left.size > 0;
@@ -498,6 +501,16 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   return { countries: list, crypto, carried, partial, totals, cass, results: results.sort((a, b) => b.on.localeCompare(a.on)), leftOut: [...left.values()], gaps, answered };
 }
 
+/** Whether an option's premium would count in another year than `data.year` if it were a gain of its own, or the other way round */
+function movesYear(p: Premium, all: Result[], data: YearData) {
+  const [broker, id] = p.shares.split('|');
+  const sold = all.filter((r) => r.broker === broker && r.holding === id && (p.sold ? r.on === p.on : r.on >= p.on)).map((r) => r.countYear);
+  const held = !p.sold && data.accounts.some((a) => a.broker === broker && a.holdings.some((h) => h.id === id));
+  const opened = (p.opened.length ? p.opened : [p.on]).map((d) => Number(d.slice(0, 4)));
+  const elsewhere = (years: number[]) => years.some((y) => y !== data.year);
+  return (opened.includes(data.year) && (held || elsewhere(sold))) || (sold.includes(data.year) && elsewhere(opened));
+}
+
 /**
  * A statement and the connection give a dividend the same id, unless the statement had no instrument
  * number. Such a one is taken for one of the connection's with the same day, amount and country, one
@@ -510,6 +523,8 @@ export function matchDividends(dividends: BookDividend[], answers: Answer[] = []
     a.paidOn === b.paidOn && a.currency === b.currency && Math.abs(a.gross - b.gross) < 0.005 && (!a.country || !b.country || a.country === b.country);
   const gone = new Set<BookDividend>();
   const used = new Set<BookDividend>();
+  // Counted with a tax the other listing doesn't agree with
+  const differ = new Set<BookDividend>();
   const unsure: (DividendPair & { country: string | null })[] = [];
   const answered: (DividendPair & { country: string | null; same: boolean })[] = [];
   for (const sure of [true, false]) {
@@ -519,7 +534,11 @@ export function matchDividends(dividends: BookDividend[], answers: Answer[] = []
       if (!found) continue;
       used.add(other);
       gone.add(found);
-      if (sure) continue;
+      const taxed = Math.abs(found.withheld - other.withheld) >= 0.005;
+      if (sure) {
+        if (taxed) differ.add(other);
+        continue;
+      }
       const key = [found, other].map((d) => [d.id, d.gross, d.withheld].join(',')).join(' ');
       const pair = { key, holding: found.holding, on: found.paidOn, currency: found.currency, gross: found.gross, names: [found.name ?? '', other.name ?? ''], country: found.country };
       const answer = answers.find((a) => a.key === key);
@@ -527,10 +546,11 @@ export function matchDividends(dividends: BookDividend[], answers: Answer[] = []
       else {
         answered.push({ ...pair, same: answer.same });
         if (!answer.same) gone.delete(found);
+        else if (taxed) differ.add(other);
       }
     }
   }
-  return { counted: dividends.filter((d) => !gone.has(d)), unsure, answered };
+  return { counted: dividends.filter((d) => !gone.has(d)), unsure, answered, differ };
 }
 
 export const countedDividends = (dividends: BookDividend[], answers?: Answer[]) => matchDividends(dividends, answers).counted;

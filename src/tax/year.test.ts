@@ -45,7 +45,7 @@ test('dividends and other income count toward CASS', () => {
 test('carried losses: oldest first, 70% of the gain, over several years, gone after five', () => {
   const inputs = typed({ losses: [{ year: 2025, country: 'US', amount: 1000, leftAtStartOf: null }, { year: 2024, country: 'US', amount: 500, leftAtStartOf: 2025 }] });
   const trades = [sale({ at: '2025-03-02', realized: 1000 }), sale({ realized: 800 })];
-  const accounts = [account({ covered: [{ from: '2025-01-01', to: '2026-12-30' }] })];
+  const accounts = [account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] })];
   const f = run({ accounts, trades, inputs });
   // 2025 gain 1000: 500 of the 2024 loss used then. 2026 gain 800: 560 of the 2025 loss, 440 left.
   assert.deepEqual(f.carried.map((l) => [l.lossYear, l.usedBefore, l.usedNow, l.left, l.lastYear]), [[2024, 500, 0, 0, 2029], [2025, 0, 560, 440, 2030]]);
@@ -53,7 +53,7 @@ test('carried losses: oldest first, 70% of the gain, over several years, gone af
   // Its CASS would differ only if a step were crossed
   assert.equal(gap(f, 'carriedAndCass'), undefined);
 
-  const longer = [account({ asOf: '2027-06-01', covered: [{ from: '2025-01-01', to: '2027-06-01' }] })];
+  const longer = [account({ asOf: '2027-06-01', covered: [{ from: '2024-12-01', to: '2027-06-01' }] })];
   const in2027 = run({ accounts: longer, year: 2027, today: '2027-06-01', trades: [...trades, sale({ at: '2027-02-01', realized: 100 })], inputs });
   assert.deepEqual(in2027.carried.map((l) => [l.lossYear, l.usedBefore, l.usedNow, l.left]), [[2024, 500, 0, 0], [2025, 560, 70, 370]]);
 
@@ -63,7 +63,7 @@ test('carried losses: oldest first, 70% of the gain, over several years, gone af
 });
 
 test('carried losses only meet their own country, and the app says which years it could not check', () => {
-  const accounts = [account({ covered: [{ from: '2024-01-01', to: '2026-12-30' }] })];
+  const accounts = [account({ covered: [{ from: '2023-12-01', to: '2026-12-30' }] })];
   const f = run({ accounts, trades: [sale({ realized: 1000 })], inputs: typed({ losses: [{ year: 2024, country: 'IE', amount: 900, leftAtStartOf: null }, { year: 2023, country: 'US', amount: 50, leftAtStartOf: null }] }) });
   assert.equal(country(f, 'US').carriedUsed, 50);
   assert.deepEqual([country(f, 'IE').carriedUsed, country(f, 'IE').lossLeft], [0, 900]);
@@ -189,7 +189,7 @@ test('how much of the year the data covers', () => {
   assert.equal(of({ accounts: [account({ asOf: '2026-12-31' })], today: '2027-01-01' }).status, 'whole');
   assert.equal(of({ year: 2025, today: '2026-12-15' }).status, 'part'); // 365 days back from 30 December 2026
   assert.equal(of({ accounts: [account({ source: 'typed' })] }).status, 'none');
-  const statements = [{ from: '2025-01-01', to: '2025-12-31', trades: 0 }];
+  const statements = [{ from: '2024-12-01', to: '2025-12-31', trades: 0 }];
   const old = of({ year: 2025, inputs: typed({ statements }) });
   assert.deepEqual([old.status, old.statement], ['whole', true]);
   // Its trades were removed with the account: it no longer covers anything
@@ -284,7 +284,7 @@ test('only the dates an answer really covers count as covered', () => {
   assert.deepEqual([of([december]).status, of([december]).from], ['part', '2026-12-01']);
   assert.equal(run({ accounts: [december], today: '2027-01-02' }).cass.certainty, 'unknown');
   // Earlier answers still count, when they join up
-  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-02', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
+  const joined = account({ asOf: '2026-12-31', covered: [{ from: '2025-12-31', to: '2026-12-01' }, { from: '2026-12-02', to: '2026-12-31' }] });
   assert.equal(of([joined]).status, 'whole');
   const holed = account({ asOf: '2026-12-31', covered: [{ from: '2026-01-01', to: '2026-06-01' }, { from: '2026-06-05', to: '2026-12-31' }] });
   assert.equal(of([holed]).status, 'part');
@@ -304,7 +304,7 @@ test('a carried loss is not known when an earlier year’s gain can’t be worke
   const earlier = sale({ at: '2025-03-02', currency: 'USD', realized: 10000 });
   const now = sale({ currency: 'RON', realized: 10000 });
   const rate = (currency: string) => (currency === 'RON' ? 1 : 4);
-  const accounts = [account({ covered: [{ from: '2025-01-01', to: '2026-12-30' }] })];
+  const accounts = [account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] })];
   assert.equal(run({ accounts, trades: [earlier, now], inputs, rate }).totals.gainsTax, 1600);
   for (const [why, trades, rates] of [
     ['no rate', [earlier, now], (_: string, year: number) => (year === 2025 ? null : 4)],
@@ -347,7 +347,7 @@ test('a carried loss needs every earlier year it passes through covered whole', 
   assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown, country(f, 'US').carryUnknown], [1600, true, true]);
   assert.deepEqual(gap(f, 'carriedUnknown'), { code: 'carriedUnknown', years: [2025], countries: ['US'], uncovered: [2025] });
   // That year's statement settles it, and so does typing what was left later
-  const statements = [{ from: '2025-01-01', to: '2025-12-31', trades: 0 }];
+  const statements = [{ from: '2024-12-01', to: '2025-12-31', trades: 0 }];
   assert.equal(run({ accounts: [dec], trades, inputs: { ...loss2024, statements } }).carried[0].unknown, undefined);
   const left = typed({ losses: [{ year: 2024, country: 'US', amount: 3000, leftAtStartOf: 2026 }] });
   const g = run({ accounts: [dec], trades, inputs: left });
@@ -361,7 +361,7 @@ const twice = (id: string, realized: number, at = '2026-03-02T10:00:00', more = 
 
 test('a mismatch in an earlier year that a carried loss rests on is shown, and the loss is not known', () => {
   const trades = [twice('o', 10000, '2025-03-03T10:00:00'), twice('csv:o:1', 2000, '2025-03-03T10:00:00'), sale({ realized: 10000 })];
-  const both = account({ asOf: '2026-12-15', covered: [{ from: '2025-01-01', to: '2026-12-15' }] });
+  const both = account({ asOf: '2026-12-15', covered: [{ from: '2024-12-01', to: '2026-12-15' }] });
   const f = run({ accounts: [both], trades, inputs: loss2024 });
   assert.deepEqual([f.totals.gainsTax, f.carried[0].unknown], [1600, true]);
   assert.equal(gap(f, 'tradesToCheck')?.items[0].on, '2025-03-03');

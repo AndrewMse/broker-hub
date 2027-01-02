@@ -1,5 +1,6 @@
 /** What the practice page says, worked out from `practice.view()`. Pure. */
 import type { Instrument, OrderInput, PracticeOrder, PracticeView, PositionView, RollView, Side } from '../../practice/index.ts';
+import { perShareText } from '../../practice/instruments.ts';
 
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
 
@@ -108,7 +109,8 @@ export interface FrozenStock {
 export function frozenStocks(v: Pick<PracticeView, 'positions'>): FrozenStock[] {
   const by = new Map<string, PositionView[]>();
   for (const p of v.positions) {
-    if (p.frozen) by.set(p.instrument.symbol, [...(by.get(p.instrument.symbol) ?? []), p]);
+    // One that has also stopped trading has no latest price: it is closed at the last known one
+    if (p.frozen && !p.stopped) by.set(p.instrument.symbol, [...(by.get(p.instrument.symbol) ?? []), p]);
   }
   return [...by].map(([symbol, positions]) => ({ symbol, positions }));
 }
@@ -135,14 +137,44 @@ export function settleText(p: Pick<PositionView, 'name' | 'qty' | 'instrument' |
   const many = plural(shares, `${i.symbol} share`);
   const then = h.assigned
     ? i.right === 'put'
-      ? `You buy ${many} at ${moneyText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
-      : `You sell ${many} at ${moneyText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
+      ? `You buy ${many} at ${perShareText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
+      : `You sell ${many} at ${perShareText(i.strike)} each, ${moneyText(shares * i.strike)} in all.`
     : h.price > 0
-      ? `You ${p.qty > 0 ? 'are paid' : 'pay'} ${moneyText(h.price * shares)}, ${moneyText(h.price)} a share.`
+      ? `You ${p.qty > 0 ? 'are paid' : 'pay'} ${moneyText(h.price * shares)}, ${perShareText(h.price)} a share.`
       : p.qty > 0
         ? 'It ends worth nothing and you lose what you paid.'
         : 'It ends and you keep what you were paid.';
-  return `${plural(count, 'contract')} of ${p.name} will be settled as if ${i.symbol} had closed at ${moneyText(h.close)}, its close on ${day}. ${then} There is no fee. This can’t be undone.`;
+  const at = h.stopped
+    ? `at ${i.symbol}’s last known price, ${perShareText(h.close)}, from ${day}`
+    : `as if ${i.symbol} had closed at ${perShareText(h.close)}, its close on ${day}`;
+  return `${plural(count, 'contract')} of ${p.name} will be settled ${at}. ${then} There is no fee. This can’t be undone.`;
+}
+
+/** Stocks that stopped trading, each with everything held of it and the last price. */
+export function stoppedStocks(v: Pick<PracticeView, 'positions'>) {
+  const by = new Map<string, { symbol: string; last: NonNullable<PositionView['stopped']>; positions: PositionView[] }>();
+  for (const p of v.positions) {
+    if (!p.stopped) continue;
+    const found = by.get(p.instrument.symbol) ?? { symbol: p.instrument.symbol, last: p.stopped, positions: [] };
+    found.positions.push(p);
+    by.set(p.instrument.symbol, found);
+  }
+  return [...by.values()];
+}
+
+export type StoppedStock = ReturnType<typeof stoppedStocks>[number];
+
+/** What closing a stopped stock will do. `day` is the last price's, ready to show. */
+export function closeStoppedText({ symbol, last, positions }: StoppedStock, day: string) {
+  const parts = positions.map((p) => {
+    const unit = p.instrument.kind === 'share' ? 'share' : 'contract';
+    return `${p.qty > 0 ? 'Sells' : 'Buys back'} ${plural(Math.abs(p.qty), unit)} of ${p.name}.`;
+  });
+  const options = positions.some((p) => p.instrument.kind === 'option') ? ' Options are closed at what that price makes them worth, with nothing for time left.' : '';
+  const at = last.worthless
+    ? `${symbol} is priced at less than $0.0001 a share, so it is closed at nothing.`
+    : `${symbol} is closed at its last known price, ${perShareText(last.price)} a share, from ${day}.`;
+  return `${parts.join(' ')} ${at}${options} There is no fee. Waiting orders on ${symbol} are cancelled. This can’t be undone.`;
 }
 
 /** Practice trading has US shares and funds priced in dollars. */

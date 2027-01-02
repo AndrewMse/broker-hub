@@ -19,6 +19,8 @@ const dollars = (n: number) =>
     .toFixed(2)
     .replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
 export const moneyText = dollars;
+/** A price per share as it is booked: to four decimals under $10. */
+export const perShareText = (n: number) => (Math.abs(n) < 10 ? `$${n.toFixed(4).replace(/0{1,2}$/, '')}` : dollars(n));
 
 /** "AAPL", or "AAPL $180 put, 15 Jan 2027" */
 export const instrumentName = (i: Instrument) =>

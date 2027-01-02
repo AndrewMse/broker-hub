@@ -1,3 +1,4 @@
+import { mergePayment } from '../payments.ts';
 import type { Book, BookAccount, BookData, BookDividend, BookHolding, BookTrade } from '../types.ts';
 
 /** STAND-IN, development only: every number here is invented. Kept in memory. */
@@ -81,7 +82,7 @@ export function createStandInBook(now: Date, start: BookAccount[] = standInAccou
         ...data,
         accounts: [...data.accounts.filter((a) => a.broker !== account.broker), copy(account)],
         trades: add(data.trades, copy(trades)),
-        dividends: add(data.dividends, copy(dividends)),
+        dividends: add(data.dividends, copy(dividends).map((d) => mergePayment(data.dividends.find((o) => o.broker === d.broker && o.id === d.id), d, 'connection'))),
       };
     },
     async remove(broker) {

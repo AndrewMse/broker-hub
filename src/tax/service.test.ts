@@ -36,7 +36,7 @@ function setup() {
 
 test('the year from the saved book, with rates for it and for the years a loss was used in', async () => {
   const { book, service, told } = setup();
-  await book.save(account({ covered: [{ from: '2025-01-01', to: '2026-12-30' }] }), [sale({ realized: 1000 }), sale({ at: '2025-03-02', realized: 100 })]);
+  await book.save(account({ covered: [{ from: '2024-12-01', to: '2026-12-30' }] }), [sale({ realized: 1000 }), sale({ at: '2025-03-02', realized: 100 })]);
   await service.setLoss(2024, 'US', { amount: 5000 });
   const result = await service.year(2026, 'issuer');
   assert.ok(result.kind === 'real' && result.known);
