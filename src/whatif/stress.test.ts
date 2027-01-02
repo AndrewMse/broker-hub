@@ -157,3 +157,14 @@ test('an option isn’t compared across a split its broker hasn’t counted yet'
   const both = stressOf([account([shares, put], 10_000)], 'USD', { ...split, quotes: new Map([['ACME', quote]]) }, now, 0, null);
   assert.deepEqual([both.totalNow, both.past], [29_500, []]);
 });
+
+test('on the morning of a split the starting total is the portfolio’s', () => {
+  const old = { price: 50.5, previousClose: 200, at: '2026-12-31T16:00:00Z', listing: { currency: 'USD' }, splits: [{ date: '2026-12-31', ratio: 4 }], points: [{ date: '2026-12-30', close: 200 }], volatility1y: 0.3 } as unknown as StockFacts;
+  const option = (id: string, kind: 'put' | 'call', strike: number): BookHolding => ({ id, broker: 'ibkr', code: 'ACME', isin: null, name: id, form: 'option', qty: -1, currency: 'USD', lots: [], moneyIn: null, option: { kind, strike, expiry: '2027-03-19', multiplier: 100 }, stated: { price: 3, on: '2026-12-30' } });
+  const shares: BookHolding = { ...option('s', 'put', 1), form: 'share', qty: 100, option: null, stated: { price: 200, on: '2026-12-30' } };
+  const accounts: BookAccount[] = [{ broker: 'ibkr', source: 'connected', asOf: '2026-12-30', cash: [], holdings: [shares, option('p', 'put', 190), option('c', 'call', 210)] }];
+  const both = { ...market, quotes: new Map([['ACME', old]]), facts: new Map([['ACME', old]]) };
+  const r = stressOf(accounts, 'USD', both, new Date('2026-12-31T16:00:00Z'), 0, null);
+  assert.ok(Math.abs(r.totalNow! - 19_400) < 1, String(r.totalNow));
+  assert.ok(r.past.every((p) => !p.already));
+});
