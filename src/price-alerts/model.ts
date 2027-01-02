@@ -57,7 +57,7 @@ export function decide(alert: PriceAlert, facts: StockFacts, now: number): Price
   if (alert.basis < daysBefore(today, 360)) return end({ is: 'tooOld' });
   if (isOldFor(facts, now) || !(facts.price > 0)) return null;
   if (crosses(alert.direction, alert.price, facts.price)) {
-    const jump = facts.listing.type !== 'crypto' && halfSplit(facts, facts);
+    const jump = facts.listing.type !== 'crypto' && facts.listing.type !== 'index' && halfSplit(facts, facts);
     return end({ is: 'reached', price: facts.price, priceAt: facts.at, ...(jump && { jump }) });
   }
   const checked = daysBefore(today, 30);
