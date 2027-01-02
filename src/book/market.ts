@@ -1,4 +1,5 @@
 import type { Prices, Quote, StockFacts } from '../prices/types.ts';
+import { monthCovers } from './splits.ts';
 import type { BookAccount } from './types.ts';
 
 /** Everything asked of Yahoo for one answer. What can't be had is simply not there. */
@@ -6,7 +7,7 @@ export interface Market {
   quotes: Map<string, Quote>;
   /** What one unit of a currency is worth in the currency asked for */
   rates: Map<string, number>;
-  /** For every stock held or under an option: a split can hide behind an ordinary looking price */
+  /** Only for what needs a year of prices: typed-in stocks, stocks under options, and numbers older than the month that comes with a price */
   facts: Map<string, StockFacts>;
   /** Something failed that may work next time */
   unreached: boolean;
@@ -14,8 +15,9 @@ export interface Market {
 
 export async function loadMarket(accounts: BookAccount[], base: string, prices: Prices, alsoCurrencies: string[] = []): Promise<Market> {
   const holdings = accounts.flatMap((a) => a.holdings);
+  const held = accounts.flatMap((a) => a.holdings.flatMap((h) => (h.code ? [{ account: a, code: h.code, option: !!h.option }] : [])));
   const quoted = new Set(holdings.flatMap((h) => (h.code && !h.option ? [h.code] : [])));
-  const detailed = new Set(holdings.flatMap((h) => (h.code ? [h.code] : [])));
+  const detailed = new Set(held.filter((h) => h.account.source === 'typed' || h.option).map((h) => h.code));
   // An amount of 0 needs no rate
   const currencies = new Set([...holdings.map((h) => h.currency), ...accounts.flatMap((a) => a.cash.flatMap((c) => (c.amount ? [c.currency] : []))), ...alsoCurrencies]);
 
@@ -36,5 +38,7 @@ export async function loadMarket(accounts: BookAccount[], base: string, prices: 
         }),
       ),
   ]);
+  const older = new Set(held.filter((h) => !detailed.has(h.code) && market.quotes.has(h.code) && !monthCovers(h.account, market.quotes.get(h.code))).map((h) => h.code));
+  await Promise.all([...older].map((code) => prices.facts(code).then(keep(market.facts, code))));
   return market;
 }

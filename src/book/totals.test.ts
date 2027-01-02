@@ -126,16 +126,66 @@ test('a split behind an ordinary looking price, without a broker price, and a re
     rate: async (from: string) => (from === 'EUR' ? { ok: false, problem: 'offline' } : { ok: true, value: { rate: 1, at: '' } }),
   }) as unknown as Prices;
   const total = async (p: Prices, account = held) => (await todaysTotals([account], p, now)).find((t) => t.currency === 'USD')?.total;
-  assert.equal(await total(at(180, 160, '2026-12-31', 1.25)), 22_500);
+  assert.equal(await total(at(175, 160, '2026-12-31', 1.25)), 21_875);
   assert.equal(await total(at(51, 50, '2026-12-31', 4), { ...held, holdings: [{ ...held.holdings[0], stated: null }] }), 20_400);
-  // Up 60% since yesterday's close, and the split was counted before
-  assert.equal(await total(at(320, 200, '2026-12-29', 4)), 32_000);
+  // Up 60% since yesterday's close: real, or half of a split. The broker's price until tomorrow, and nothing is saved.
+  const jump = at(320, 200, '2026-12-29', 4);
+  assert.equal(await total(jump), undefined);
+  assert.equal(portfolioOf([held], 'USD', await loadMarket([held], 'USD', jump), now).totalBase, 20_000);
   // Nothing like the broker's price, today or yesterday: something else
   assert.equal(await total(at(900, 890, '2026-12-29', 4)), 20_000);
   // The day's change stays known while the shares are the old ones
   const shown = portfolioOf([held], 'USD', await loadMarket([held], 'USD', at(51, 50, '2026-12-31', 4)), now).groups[0].instrument;
   assert.equal(shown.price, 204);
   assert.ok(Math.abs(shown.change1D! - 0.02) < 1e-9);
+});
+
+const month = (closes: [string, number][], splits: { date: string; ratio: number }[], price: number): Quote =>
+  ({ ...quote, price, at: '2026-12-31T17:00:00Z', previousClose: closes.at(-1)![1], splits, closes: closes.map(([date, close]) => ({ date, close })) });
+const askedWith = async (held: BookAccount, answer: Quote) => {
+  const asked: string[] = [];
+  const p = {
+    quote: async () => ({ ok: true, value: answer }),
+    facts: async (code: string) => (asked.push(code), { ok: false, problem: 'notFound' }),
+    rate: async () => ({ ok: true, value: { rate: 1, at: '' } }),
+  } as unknown as Prices;
+  const value = portfolioOf([held], 'USD', await loadMarket([held], 'USD', p), now).totalBase;
+  const saved = (await todaysTotals([held], p, now)).find((t) => t.currency === 'USD')?.total;
+  return { value, saved, asked: asked.length };
+};
+const connected = (qty: number, stated: number, asOf = '2026-12-30'): BookAccount => ({
+  broker: 'ibkr', source: 'connected', asOf, cash: [], holdings: [{ ...apple, broker: 'ibkr', qty, stated: { price: stated, on: asOf } }],
+});
+
+test('the month that comes with a price is enough to see a split, and only older numbers need a year', async () => {
+  const closes: [string, number][] = [['2026-12-01', 95], ['2026-12-29', 99], ['2026-12-30', 100]];
+  const split = [{ date: '2026-12-31', ratio: 2 }];
+  assert.deepEqual(await askedWith(connected(100, 200), month(closes, split, 101)), { value: 20_200, saved: 20_200, asked: 0 });
+  assert.ok((await askedWith(connected(100, 200, '2026-11-20'), month(closes, split, 101))).asked > 0);
+});
+
+test('a price and closes from different sides of a split are never saved', async () => {
+  const before: [string, number][] = [['2026-12-01', 190], ['2026-12-29', 198], ['2026-12-30', 200]];
+  for (const [price, ratio] of [[50.5, 4], [20.2, 10], [2020, 0.1], [101, 2], [161, 1.25]]) {
+    for (const splits of ratio === 1.25 ? [[{ date: '2026-12-31', ratio }]] : [[], [{ date: '2026-12-31', ratio }]]) {
+      assert.deepEqual(await askedWith(connected(100, 200), month(before, splits, price)), { value: 20_000, saved: undefined, asked: 0 }, `${ratio}`);
+    }
+  }
+  // The closes are new and the price is old
+  const after: [string, number][] = [['2026-12-01', 95], ['2026-12-29', 100], ['2026-12-30', 100]];
+  const r = await askedWith(connected(100, 200, '2026-12-29'), month(after, [{ date: '2026-12-31', ratio: 2 }], 200));
+  assert.deepEqual([r.value, r.saved], [20_000, undefined]);
+});
+
+test('a real crash doesn’t bounce back while the broker’s price is old', async () => {
+  const closes: [string, number][] = [['2026-12-01', 190], ['2026-12-29', 200], ['2026-12-30', 60]];
+  assert.deepEqual(await askedWith(connected(100, 200, '2026-12-29'), month(closes, [], 61)), { value: 6100, saved: 6100, asked: 0 });
+});
+
+test('a day’s own close tells a small split from a big move', async () => {
+  const closes: [string, number][] = [['2026-12-01', 110], ['2026-12-29', 111.1], ['2026-12-30', 101]];
+  // 1.1 for 1 on the 31st, after a fall of 9% the day before
+  assert.equal((await askedWith(connected(100, 111.1), month(closes, [{ date: '2026-12-31', ratio: 1.1 }], 101))).value, 11_110);
 });
 
 test('on the day of a split the broker’s own price tells whether it was counted', async () => {

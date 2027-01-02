@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { Market } from '../book/market.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
-import type { StockFacts } from '../prices/types.ts';
+import type { Quote, StockFacts } from '../prices/types.ts';
 import { nearYearEnd, worthALook, type WorthInput } from './items.ts';
 
 const now = new Date('2026-12-28T17:00:00Z');
@@ -74,4 +74,15 @@ test('tax dates count days by the Romanian calendar, option dates by New York’
   assert.deepEqual(look({ now: new Date('2026-12-28T23:00:00Z'), lossDay }), []);
   const got = look({ now: new Date('2026-12-28T23:00:00Z'), accounts: [account([option('b', 'BBB', 'put', 90, '2026-12-30')])], market: market([['BBB', facts(100)]]) });
   assert.equal(got[0].text, 'Your BBB put at $90 expires in 2 days.');
+});
+
+test('nothing is said about the agreed price while the stock’s price can’t be relied on', () => {
+  const accounts = [account([option('p', 'KO', 'put', 90, '2027-03-19')])];
+  const withQuote = (price: number, previousClose: number) =>
+    ({ ...market([['KO', { ...facts(price), splits: [{ date: '2026-12-28', ratio: 2 }] } as StockFacts]]), quotes: new Map([['KO', { listing: { currency: 'USD' }, price, previousClose, at: '2026-12-28T17:00:00Z' } as Quote]]) });
+  // The price already counts today's split but yesterday's close doesn't
+  assert.deepEqual(look({ accounts, market: withQuote(50, 100) }), []);
+  // No way to know about splits
+  assert.deepEqual(look({ accounts, market: { ...market([]), quotes: withQuote(50, 50).quotes } }), []);
+  assert.equal(look({ accounts, market: withQuote(44, 45) }).length, 1);
 });
