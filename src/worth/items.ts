@@ -1,7 +1,8 @@
 import { calendarDay, calendarDistance } from '../book/answers/option-dates.ts';
 import type { Market } from '../book/market.ts';
-import { oldShares } from '../book/splits.ts';
+import { oldShares, splitsIn, splitsKnown } from '../book/splits.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
+import { halfSplit } from '../book/value.ts';
 import { brokerInfo } from '../brokers/info.ts';
 import { calendarDaysOld, STALE_AFTER_DAYS } from '../logic/overview.ts';
 import { hasExpired, newYork } from '../logic/options.ts';
@@ -43,11 +44,14 @@ const taxDays = 45;
 
 const when = (days: number) => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`);
 
-/** In the shares the agreed price was made for, also right after a split */
+/** In the shares the agreed price was made for, also right after a split. Null while the split or the price can't be told. */
 function spotOf(account: BookAccount, h: BookHolding, market: Market) {
-  if (!h.code) return null;
-  const found = market.facts.get(h.code) ?? market.quotes.get(h.code);
-  return found && found.listing.currency === h.currency && found.price > 0 ? found.price * oldShares(account, h, market.facts) : null;
+  if (!h.code || !splitsKnown(account, h.code, market)) return null;
+  const splits = splitsIn(market);
+  const quote = market.quotes.get(h.code);
+  if (quote && halfSplit(quote, splits.get(h.code)?.splits ?? [])) return null;
+  const found = quote ?? market.facts.get(h.code);
+  return found && found.listing.currency === h.currency && found.price > 0 ? found.price * oldShares(account, h, splits) : null;
 }
 
 export function worthALook({ accounts, market, now, declaration, lossDay, money, date }: WorthInput): WorthItem[] {

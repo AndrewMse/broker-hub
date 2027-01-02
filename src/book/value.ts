@@ -29,7 +29,7 @@ const jumped = (price: number, stated: number) => Math.abs(price / stated - 1) >
  * On the morning of a split Yahoo can show the new price beside the old closes, or the other way round.
  * A price far from the last close isn't relied on that day. On the day of a split, "far" is halfway to the split.
  */
-function halfSplit(quote: Quote, splits: { date: string; ratio: number }[]) {
+export function halfSplit(quote: Quote, splits: { date: string; ratio: number }[]) {
   if (!quote.previousClose) return false;
   const day = quote.at.slice(0, 10);
   const today = splits.filter((s) => s.date === day && s.ratio > 0 && s.ratio !== 1).map((s) => Math.abs(Math.log(s.ratio)) / 2);
