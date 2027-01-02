@@ -288,6 +288,8 @@ export function readActivityStatement(text: string): ImportedStatement {
 export interface StatementPreview {
   statement: ImportedStatement;
   newTrades: TaxTrade[];
+  /** Saved trades the file says more about than is kept: that it closed something, how it ended, its option */
+  completed: TaxTrade[];
   /** Already saved, from the connection or an earlier statement */
   tradesAlreadyThere: number;
   /** Dividends to save, with the lines that correct a saved one */
@@ -324,13 +326,29 @@ export function previewImport(statement: ImportedStatement, trades: TaxTrade[], 
   const asked = new Set(unsure.flatMap((p) => p.rows));
   const newTrades: TaxTrade[] = [];
   const standing: string[] = [];
+  const completed: TaxTrade[] = [];
+  const complete = (old: TaxTrade | undefined, t: TaxTrade) => {
+    if (!old) return;
+    const more = {
+      ...(t.closes && !old.closes && old.realized === 0 && { closes: t.closes }),
+      ...(t.how && !old.how && { how: t.how }),
+      ...(t.option && !old.option && { option: t.option }),
+    };
+    if (Object.keys(more).length) completed.push({ ...old, ...more });
+  };
   for (const t of rows) {
     const asNew = asked.has(t) || isMarked(t) ? markedId(t.id) : t.id;
     // Saved before under this number, marked or not
     const old = isSaved(t) ? saved.get(t.id) : own.find((o) => o.id === markedId(t.id));
-    if (old) standing.push(old.id);
-    else if (copies.has(t) && !doubtful.has(t)) standing.push(...(others.get(t) ?? []).map((o) => o.id.replace(/^saved:/, '')));
-    else {
+    if (old) {
+      complete(old, t);
+      standing.push(old.id);
+    } else if (copies.has(t) && !doubtful.has(t)) {
+      const ids = (others.get(t) ?? []).map((o) => o.id.replace(/^saved:/, ''));
+      standing.push(...ids);
+      // The parts of an order can have closed and opened, which its one row doesn't tell apart
+      if (ids.length === 1) complete(own.find((o) => o.id === ids[0]), t);
+    } else {
       newTrades.push({ ...t, id: asNew });
       standing.push(asNew);
     }
@@ -368,6 +386,7 @@ export function previewImport(statement: ImportedStatement, trades: TaxTrade[], 
   return {
     statement,
     newTrades,
+    completed,
     tradesAlreadyThere: statement.trades.length - newTrades.length,
     newDividends,
     corrections,

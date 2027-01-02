@@ -115,7 +115,8 @@ function holdingOf(rows: Row[], on: string, factsOf: (row: Row) => Facts | null)
     const price = cost !== null && size ? cost / (size * (isOption ? multiplier : 1)) : per === null ? null : per * (isOption ? 1 : multiplier);
     const opened = text(row, 'openDateTime');
     if (price === null) continue;
-    lots.push({ boughtOn: opened ? (readDate(opened) ?? incomplete()).date : null, qty: size, price: price / units });
+    const on = opened ? (readDate(opened) ?? incomplete()) : null;
+    lots.push({ boughtOn: on?.date ?? null, ...(on && on.at !== on.date && { boughtAt: on.at }), qty: size, price: price / units });
   }
 
   let price: number | null = maybeNumber(first, 'markPrice');

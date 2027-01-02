@@ -112,15 +112,16 @@ export function describeGap(gap: TaxGap): string {
       return `${broker}: history covers ${what}, ${span}.${lost}`;
     }
     case 'brokerFigures': {
-      const { count, assigned = 0, order = 0, differs = 0 } = gap;
-      const rest = count - assigned - order - differs;
+      const { count, assigned = 0, order = 0, differs = 0, short = 0 } = gap;
+      const rest = count - assigned - order - differs - short;
       const because = (n: number) => `${sales(n)} ${n === 1 ? 'uses' : 'use'} the broker’s own gain or loss, because`;
       return [
         ...(rest > 0 ? [`${because(rest)} the full purchase history is missing.`] : []),
         ...(assigned ? [`${because(assigned)} the shares came from an option that can’t be matched to them.`] : []),
         ...(order ? [`${because(order)} it isn’t known whether you bought or sold first that day.`] : []),
         ...(differs ? [`${because(differs)} it doesn’t follow from your trades alone. A share split can do that.`] : []),
-        'The tax office counts the average price paid.',
+        ...(count > short ? ['The tax office counts the average price paid.'] : []),
+        ...(short ? [`${short === 1 ? '1 buyback uses' : `${short} buybacks use`} the broker’s own gain or loss, because you sold first and bought back later, at several selling prices. It isn’t settled whether tax counts the average of those prices or the oldest sale first.`] : []),
       ].join(' ');
     }
     case 'cancelUnclear':
@@ -157,7 +158,9 @@ export function describeGap(gap: TaxGap): string {
       const last = Math.max(...gap.years);
       const missing = gap.uncovered
         ? `the app doesn’t have the whole sales history of ${gap.uncovered.join(', ')}`
-        : `a sale in ${gap.years.join(', ')} has no result, country or exchange rate, or may be listed twice`;
+        : gap.brokerFigures
+          ? `a gain or loss in ${gap.years.join(', ')} is the broker’s own figure, and tax can count another`
+          : `a sale in ${gap.years.join(', ')} has no result, country or exchange rate, or may be listed twice`;
       const settle = gap.uncovered
         ? `Add the statement for ${gap.uncovered.length === 1 ? 'that year' : 'those years'}, or enter what was left of the loss after ${last}.`
         : `Settle or fill in what’s missing, or enter what was left of the loss after ${last}.`;
@@ -195,7 +198,7 @@ export function splitGaps(year: KnownYear) {
  * something that adds is missing. Other income touches CASS alone, which has its own certainty.
  */
 export function taxStatus(year: KnownYear): 'estimate' | 'atLeast' | 'check' | 'unknown' {
-  if (year.cass.certainty === 'unknown') return 'unknown';
+  if (year.cass.certainty === 'unknown' && !year.cass.gainsOnly) return 'unknown';
   const codes = new Set(splitGaps(year).toCheck.map((gap) => gap.code));
   const either = ['unknownResult', 'unknownFee', 'brokerFigures', 'unknownCountry', 'unknownKind', 'carriedUnchecked', 'carriedUnknown', 'treatyUnknown', 'tradesToCheck', 'dividendsToCheck', 'coverage', 'assignedAlone', 'dividendsUnclear', 'cancelUnclear'] as const;
   if (either.some((code) => codes.has(code))) return 'check';
@@ -259,6 +262,8 @@ export function unsettled(year: KnownYear) {
   ];
 }
 
+const gainLabels = ['Gains', 'Losses', 'Net', 'Gains taxed', 'Tax on gains', 'New loss to declare', 'Losses left for later'];
+
 /** A country's figures for the declaration. Null: not fully known. */
 export function declarationLines(year: KnownYear, c: KnownYear['countries'][number]): [string, number | null][] {
   const carried = c.carryUnknown || (c.gainsPartial && year.carried.some((l) => l.country === c.country));
@@ -277,14 +282,17 @@ export function declarationLines(year: KnownYear, c: KnownYear['countries'][numb
     'Tax withheld abroad': c.dividendsPartial,
     'Dividend tax still due': due,
   };
-  return countryLines(c).map(([label, value]) => [label, unknown[label] ? null : value]);
+  // Worked out, though on a gain or loss that can be another figure for tax
+  const provisional = (label: string) => !!c.unsure && (gainLabels.includes(label) || (label === 'Earlier losses used' && c.carriedUsed > 0));
+  return countryLines(c).map(([label, value]) => (unknown[label] ? [label, null] : [provisional(label) ? `${label}, not final` : label, value]));
 }
 
 export const amount = (value: number | null) => (value === null ? 'Unknown' : lei(value));
 
+const cryptoLabel = (year: KnownYear, label: string) => (year.crypto.unsure && !year.partial.crypto ? `${label}, not final` : label);
 export const cryptoLines = (year: KnownYear): [string, number | null][] => [
-  ['Gains taxed', year.partial.crypto ? null : year.crypto.taxable],
-  ['Tax', year.partial.crypto ? null : year.crypto.tax],
+  [cryptoLabel(year, 'Gains taxed'), year.partial.crypto ? null : year.crypto.taxable],
+  [cryptoLabel(year, 'Tax'), year.partial.crypto ? null : year.crypto.tax],
 ];
 
 /** Said in place of the countries when there are none and something is missing */
@@ -294,7 +302,7 @@ export const nothingListed = (year: KnownYear) =>
 /** The totals as the declaration can take them: "Unknown" rather than what's known so far */
 export function declarationTotals(year: KnownYear) {
   const unsure =
-    year.cass.certainty === 'unknown' ||
+    (year.cass.certainty === 'unknown' && !year.cass.gainsOnly) ||
     year.partial.gains ||
     year.partial.crypto ||
     year.countries.some((c) => c.carryUnknown) ||

@@ -1,3 +1,5 @@
+import { wholeLei } from './round.ts';
+
 /**
  * Romanian tax rules by year, for what the owner declares (Interactive Brokers, eToro). XTB isn't covered.
  * A year that isn't here is "not known yet": no year ever borrows another's. The sample data has its own
@@ -41,4 +43,4 @@ export const rulesFor = (year: number): YearRules | null => taxRules[year] ?? nu
 export const treatyRates: Record<string, number> = { US: 0.1, IE: 0.03, DE: 0.15, FR: 0.1, CH: 0.1 };
 
 export const cassSteps = (r: YearRules) =>
-  r.cass.multiples.map((m) => ({ multiple: m, from: m * r.cass.minimumWage, contribution: Math.round(m * r.cass.minimumWage * r.cass.rate) }));
+  r.cass.multiples.map((m) => ({ multiple: m, from: m * r.cass.minimumWage, contribution: wholeLei(m * r.cass.minimumWage * r.cass.rate) }));
