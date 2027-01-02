@@ -21,6 +21,7 @@ import { PracticeLink } from '@/components/practice/PracticeLink';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SplitBar } from '@/components/SplitBar';
 import { SplitQuestionCard } from '@/components/SplitQuestionCard';
+import { TodayCard } from '@/components/moved/TodayCard';
 import { LoadError, Loading } from '@/components/States';
 import { useStockCode } from '@/components/stock/use-stock-code';
 import { SwitchTabs } from '@/components/SwitchTabs';
@@ -29,6 +30,7 @@ import { Text } from '@/components/Text';
 import { WorthALook } from '@/components/worth/WorthALook';
 import { missingValue, dataDate, money, moneyOrUnknown, optionLabel, percent, quantity } from '@/lib/format';
 import { describeConnectProblem } from '@/logic/connect-problems';
+import { refreshFigures } from '@/moved/refresh';
 import { buildOverview, leftOutText, type LeftOutItem, type OverviewBrokerCard, type OverviewTaxSection } from '@/logic/overview';
 import { color, flagPalette, radius, space } from '@/theme/tokens';
 
@@ -126,6 +128,7 @@ export default function Overview() {
       await queryClient.invalidateQueries({ queryKey: [mode, 'connection'] });
       await Promise.all([
         portfolio.refetch(),
+        refreshFigures(queryClient),
         history.refetch(),
         tax.refetch(),
         mode === 'real' ? savedTotals.refetch() : Promise.resolve(),
@@ -142,7 +145,7 @@ export default function Overview() {
   return (
     <ScrollView
       contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: space.gutter, paddingBottom: 36, gap: space.xl }}
-      refreshControl={<RefreshControl refreshing={refreshingBrokers || portfolio.isRefetching} onRefresh={onPullRefresh} tintColor={color.accent} />}
+      refreshControl={<RefreshControl refreshing={refreshingBrokers} onRefresh={onPullRefresh} tintColor={color.accent} />}
     >
       <ScreenHeader
         title="Portfolio"
@@ -255,6 +258,8 @@ export default function Overview() {
               </View>
             )}
           </View>
+
+          {mode === 'real' && <TodayCard />}
 
           {visibleSplits.length > 0 && (
             <View style={{ gap: space.m }}>

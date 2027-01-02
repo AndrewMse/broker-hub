@@ -83,6 +83,7 @@ Estimates for Interactive Brokers and eToro accounts of someone taxed in Romania
 | | |
 |---|---|
 | **Portfolio** | Total value across brokers, a bar-field price chart you can scrub, the broker split, and merged positions. |
+| **What moved today** | On Overview, for your own accounts: how much the total changed since the last close and what moved it most; a tap lists every holding. Days of different exchanges are never added together. Options, cash exchange-rate changes and anything without an earlier price aren't counted, and the screen says so. |
 | **Exposure** | Delta-adjusted stock exposure. ETFs and index CFDs are looked through to their constituents and beta-weighted to the S&P 500. Concentration limits (15% per stock, 50% per sector) flag when you're over. |
 | **Options** | Covered calls and cash-secured puts are paired with the shares or cash backing them. Includes Black-Scholes Greeks and assignment-risk flags (ITM near expiry, earnings or ex-dividend before expiry). |
 | **Income & wheel** | For your own accounts: what closed options made by month and by stock, what your shares cost after that income, and each stock's story from sold put to shares to sold call. Read from Interactive Brokers trades; a month the history doesn't reach shows as unknown. The sample shows twelve months of premium income net of buybacks and commissions, and wheel cycles rebuilt from trade history (put → assigned → covered call → called away). |
@@ -165,6 +166,7 @@ src/
     (tabs)/               Overview (index), Exposure, Options, Markets, News, Brokers
     instrument/[id].tsx   Instrument detail (sample data)
     stock/[code].tsx      Stock page
+    today.tsx             What moved the total, holding by holding
     calendar.tsx          Earnings, ex-dividend and projected dividends
     practice/             Practice trading: account, orders, rolls, journal, limits
     tax.tsx               Tax for a year
@@ -185,6 +187,7 @@ src/
   watchlist/              Stocks you follow, and the stock page's data
   news/                   Headlines for what you hold and follow
   price-alerts/           Saved alerts and the check that settles them
+  moved/                  What moved the total since the last close
   find/, income/          Comparing options to sell, and what closed ones made
   whatif/, worth/         A fall or rise in prices, and what deserves a look
   practice/, journal/     The practice account, and notes on trades
