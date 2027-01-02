@@ -118,7 +118,7 @@ function Moved({ data, retry }: { data: NonNullable<ReturnType<typeof useMoves>[
         </Text>
       )}
       <Text variant="small" weight="regular" tone="inkMuted">
-        Cash changing with exchange rates isn’t counted. Each figure is the price change since the close before it, at today’s exchange rate, for what each broker last said you hold. Coins trade all day, every day, so theirs is the change since the day before.
+        Cash changing with exchange rates isn’t counted. Each figure is the price change since the close before it, at today’s exchange rate, for what each broker last said you hold. Coins trade all day, every day, so theirs is the change since the day before. Your total uses a broker’s own price when that is newer, so the two can differ a little.
       </Text>
     </>
   );

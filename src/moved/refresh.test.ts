@@ -8,6 +8,8 @@ test('the total’s prices are asked for together with the card’s, joining a r
   assert.deepEqual(asked, [
     [['real', 'moves'], 'active', false],
     [['real', 'portfolio'], 'active', false],
+    [['real', 'brokers'], 'active', false],
+    [['real', 'exposure'], 'active', false],
   ]);
 });
 
