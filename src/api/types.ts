@@ -593,7 +593,7 @@ export interface SampleTaxYear {
   countries: TaxCountry[];
   totals: { net: number; taxable: number; tax: number; dividendsGross: number; dividendTaxDue: number; carriedOut: number };
   cass: {
-    /** Capital gains net + dividends gross + premium: what counts toward the thresholds */
+    /** Capital gains net + dividends after the tax withheld + premium: what counts toward the thresholds */
     income: number;
     minimumWage: number;
     tiers: CassTier[];
@@ -705,12 +705,14 @@ export interface CarriedLoss {
   lastYear: number;
   /** An earlier year's gains can't be worked out, so how much is left isn't known. `left` is then 0. */
   unknown?: boolean;
+  /** Used this year as if an older loss whose rest isn't known had nothing left. It would go first, and more of this one would be left. */
+  leftUnsure?: true;
 }
 
 export type TaxCertainty = 'estimate' | 'atLeast' | 'unknown';
 
 export interface RealTaxCass {
-  /** What counts: gains, crypto, dividends and other income, from what is known */
+  /** What counts: gains, crypto, dividends after the tax withheld, and other income, from what is known */
   income: number;
   parts: { gains: number; crypto: number; dividends: number; other: number | null };
   steps: { multiple: number; from: number; contribution: number }[];
@@ -727,6 +729,8 @@ export interface RealTaxCass {
   certainty: TaxCertainty;
   /** "unknown" only because gains that are known can be other figures, which could reach another step */
   gainsOnly?: true;
+  /** A gain in `income` can be another figure, so the distance to the next step can be too */
+  unsure?: true;
 }
 
 export type TaxGap =
@@ -778,8 +782,6 @@ export type TaxGap =
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
   | { code: 'carriedAndCass'; contribution: number }
   | { code: 'secondarySources' }
-  /** CASS would be this if dividends counted after the tax kept abroad, which isn't settled */
-  | { code: 'cassDividends'; contribution: number }
   /** Fund sales in the last days of December, counted in this year, which isn't settled */
   | { code: 'lateFundSale'; count: number }
   /** Trades that may be one listed twice, by a statement and the connection or by two statements */

@@ -82,11 +82,14 @@ export interface CloseLoss {
 /** A part of a holding is closed in whole units; the last fraction only goes with all of it */
 export const canClose = (held: number, units: number) => units > 0 && units <= held && (held < 1 || units === held || Number.isInteger(units));
 
+/** Dividends that aren't here can only add to the tax. Other income and XTB touch CASS alone. */
+const missingIncome = (f: RealTaxFigures) => f.leftOut.length > 0 || f.gaps.some((g) => g.code === 'etoroNoDividends' && !g.typed);
+
 const outcome = (f: RealTaxFigures): Outcome => ({
   taxDue: f.totals.taxDue,
   cass: f.cass.contribution,
   // A gain that can be another figure leaves the tax worked out, but not final
-  certainty: f.countries.some((c) => c.carryUnknown) || (f.cass.certainty === 'unknown' && !f.cass.gainsOnly) ? 'unknown' : f.cass.gainsOnly ? 'estimate' : f.cass.certainty,
+  certainty: f.countries.some((c) => c.carryUnknown) || (f.cass.certainty === 'unknown' && !f.cass.gainsOnly) ? 'unknown' : missingIncome(f) ? 'atLeast' : 'estimate',
   cassCertainty: f.countries.some((c) => c.carryUnknown) ? 'unknown' : f.cass.certainty,
   unsure: !!f.crypto.unsure || f.countries.some((c) => c.unsure) || f.gaps.some((g) => g.code === 'unknownKind' || g.code === 'unknownCountry'),
 });

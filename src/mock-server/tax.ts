@@ -165,7 +165,7 @@ export async function getTaxYear(base: Currency, year: number, rule: CountryRule
 
   const wageRon = roTax.minimumWageRon[year];
   const minimumWage = convert(wageRon, 'RON', base);
-  const income = list.reduce((s, c) => s + Math.max(0, c.net), 0) + totals.dividendsGross;
+  const income = list.reduce((s, c) => s + Math.max(0, c.net) + c.dividends.gross - c.dividends.withheld, 0);
   const tiers = roTax.cassMultiples.map((multiple) => ({ multiple, threshold: multiple * minimumWage, contribution: multiple * minimumWage * roTax.cass }));
   const reached = tiers.reduce((r, t, i) => (income >= t.threshold ? i : r), -1);
 
@@ -183,7 +183,7 @@ export async function getTaxYear(base: Currency, year: number, rule: CountryRule
     dividends,
     notes: [
       `Amounts are in ${base}. The declaration wants RON at the BNR rate on each transaction date.`,
-      'Losses offset gains only within the same country; what is left carries forward for 5 years and covers at most 70% of a later year\u2019s gain.',
+      'Losses offset gains only within the same country; what is left carries forward for 5 years (7 for losses from before 2024) and covers at most 70% of a later year\u2019s gain.',
       rule === 'issuer'
         ? "Country follows the company or fund. CFDs are contracts with the broker, so they sit under the broker's country."
         : 'Country follows the broker: IBKR Ireland, eToro Cyprus. Dividends always follow the issuer, since that is where the withholding happened.',

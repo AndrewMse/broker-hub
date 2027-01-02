@@ -221,7 +221,7 @@ function Cass({ t }: { t: SampleTaxYear }) {
           {next ? `. The next step is at ${money(next.threshold, currency, { decimals: 0 })}.` : '.'}
         </Text>
         <Text variant="small" weight="regular" tone="inkMuted">
-          Based on a minimum wage of {money(cass.minimumWage, currency, { decimals: 0 })} a month. Counts taxable gains plus gross dividends.
+          Based on a minimum wage of {money(cass.minimumWage, currency, { decimals: 0 })} a month. Counts gains, plus dividends after the tax withheld.
         </Text>
       </View>
     </Section>
