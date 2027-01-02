@@ -33,7 +33,7 @@ export default function ExposureScreen() {
   const incomplete = real && Boolean(e?.leftOut);
   const breakdownUnknown = real && !breakdownIsKnown(e?.equity ?? null, e?.leftOut ?? 0, buckets);
   const hasOptions = accounts.data?.some((a) => a.holdings.some((h) => h.form === 'option' && h.qty !== 0));
-  const optionsTotal = (real && (hasOptions || !accounts.data)) || e?.stocks.some((x) => x.options === null)
+  const optionsTotal = (real && (incomplete || !accounts.data)) || e?.stocks.some((x) => x.options === null)
     ? null
     : (e?.stocks.reduce((s, x) => s + x.options!, 0) ?? 0);
   const fundsTotal = e ? e.stocks.reduce((s, x) => s + x.funds, 0) + e.otherEquity : 0;
@@ -62,6 +62,11 @@ export default function ExposureScreen() {
             {e.leftOut > 0 && (
               <Text variant="secondary" tone="loss">
                 {e.leftOut === 1 ? '1 holding isn’t counted' : `${e.leftOut} holdings aren’t counted`}: there isn’t enough information about {e.leftOut === 1 ? 'it' : 'them'}.
+              </Text>
+            )}
+            {real && e.netLiquidation === null && e.equity !== null && (
+              <Text variant="secondary" tone="inkMuted">
+                Shares of your whole portfolio aren’t shown, because part of its total isn’t known: something has no price or no exchange rate.
               </Text>
             )}
           </View>
