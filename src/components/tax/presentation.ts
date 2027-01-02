@@ -101,11 +101,11 @@ export function describeGap(gap: TaxGap): string {
         ? ` ${gap.unreadable === 1 ? '1 row' : `${gap.unreadable} rows`} of an added statement couldn’t be read. Download it again.`
         : '';
       if (gap.status === 'none') return `${broker}: no sales history for this year.`;
-      if (gap.from === null) return `${broker}: it isn’t known which dates the sales history covers. Update the account, or add a statement.${lost}`;
+      if (gap.from === null) return `${broker}: it isn’t known which dates the sales history covers. Update the account${gap.broker === 'etoro' ? '' : ', or add a statement'}.${lost}`;
       if (gap.late) {
         const year = Number(gap.late.to.slice(0, 4));
         const days = gap.late.from === gap.late.to ? longDate(gap.late.to) : `${longDate(gap.late.from)} to ${longDate(gap.late.to)}`;
-        return `${broker}: shares sold in the last days of ${year} count in ${year + 1}, and the history doesn’t cover ${days}. Add the statement for ${year}.${lost}`;
+        return `${broker}: shares sold in the last days of ${year} count in ${year + 1}, and the history doesn’t cover ${days}. ${gap.broker === 'etoro' ? 'eToro has no file to add for them, so check those days there yourself.' : `Add the statement for ${year}.`}${lost}`;
       }
       const span = `${longDate(gap.from!)} to ${longDate(gap.to!)}${gap.statement ? ', with a statement' : ''}`;
       const what = gap.status === 'whole' ? 'the whole year' : gap.status === 'soFar' ? 'the year so far' : 'only part of the year';
@@ -124,6 +124,8 @@ export function describeGap(gap: TaxGap): string {
         ...(short ? [`${short === 1 ? '1 buyback uses' : `${short} buybacks use`} the broker’s own gain or loss, because you sold first and bought back later, at several selling prices. It isn’t settled whether tax counts the average of those prices or the oldest sale first.`] : []),
       ].join(' ');
     }
+    case 'cfdFigures':
+      return `${gap.count === 1 ? '1 closed CFD uses' : `${gap.count} closed CFDs use`} your broker’s own result. A CFD is settled between you and the broker, so the average price isn’t used.`;
     case 'cancelUnclear':
       return `Your broker cancelled ${gap.items.length === 1 ? 'a trade' : `${gap.items.length} trades`}, but it isn’t clear which: ${gap.items
         .map((c) => `${figure(Math.abs(c.qty))} at ${figure(c.price)} ${c.currency}, cancelled ${longDate(c.on)}`)
@@ -149,7 +151,7 @@ export function describeGap(gap: TaxGap): string {
     case 'usOverWithheld':
       return 'The US kept more than 10% of a dividend. Only 10% counts. Your broker can correct this.';
     case 'carriedUnchecked':
-      return `The app couldn’t check whether earlier losses were already used in ${gap.years.join(', ')}.`;
+      return `The app couldn’t check whether earlier losses were already used in ${gap.years.join(', ')}. The tax is worked out without them, so it could be lower. Enter what was left of them after ${Math.max(...gap.years)}.`;
     case 'tradesToCheck':
       return `${gap.items.length === 1 ? 'Two entries may be the same trade' : `${gap.items.length} sets of entries may each be one trade`} listed twice. Say which below. Until you do, the figures could be wrong.`;
     case 'dividendsToCheck':
@@ -158,10 +160,14 @@ export function describeGap(gap: TaxGap): string {
       const last = Math.max(...gap.years);
       const missing = gap.uncovered
         ? `the app doesn’t have the whole sales history of ${gap.uncovered.join(', ')}`
+        : gap.assignedAlone
+          ? `an option in ${gap.years.join(', ')} ended in buying or selling shares that aren’t in the history`
         : gap.brokerFigures
           ? `a gain or loss in ${gap.years.join(', ')} is the broker’s own figure, and tax can count another`
           : `a sale in ${gap.years.join(', ')} has no result, country or exchange rate, or may be listed twice`;
-      const settle = gap.uncovered
+      const settle = gap.etoroOnly
+        ? `Enter what was left of the loss after ${last}.`
+        : gap.uncovered
         ? `Add the statement for ${gap.uncovered.length === 1 ? 'that year' : 'those years'}, or enter what was left of the loss after ${last}.`
         : `Settle or fill in what’s missing, or enter what was left of the loss after ${last}.`;
       return `What’s left of your earlier losses in ${gap.countries.map(countryName).join(', ')} isn’t known, because ${missing}. The tax is worked out without them, so it could be lower. ${settle}`;
@@ -186,6 +192,7 @@ export function splitGaps(year: KnownYear) {
     const fine =
       (gap.code === 'coverage' && (gap.status === 'whole' || gap.status === 'soFar') && !gap.unreadable) ||
       gap.code === 'assignedPremium' ||
+      gap.code === 'cfdFigures' ||
       (gap.code === 'etoroNoDividends' && gap.typed) ||
       (gap.code === 'missingRate' && !year.leftOut.length);
     (fine ? covered : toCheck).push(gap);
@@ -258,7 +265,7 @@ export function unsettled(year: KnownYear) {
     `${ruleName[year.rule]} counts for gains. It isn’t settled which should.`,
     ...(year.leiRates.length ? [rateNote] : []),
     ...(cass ? [describeGap(cass)] : []),
-    ...year.gaps.filter((g) => g.code === 'assignedPremium').map(describeGap),
+    ...year.gaps.filter((g) => g.code === 'assignedPremium' || g.code === 'cfdFigures').map(describeGap),
   ];
 }
 

@@ -757,6 +757,8 @@ export type TaxGap =
    * trades, as after a split.
    */
   | { code: 'brokerFigures'; count: number; assigned?: number; order?: number; differs?: number; /** Sold short at several prices, where the average differs and no rule is known */ short?: number }
+  /** Closed CFDs, whose result is the broker's own by nature */
+  | { code: 'cfdFigures'; count: number }
   /** Cancellations that could be about more than one trade, or about none that is here */
   | { code: 'cancelUnclear'; items: { broker: BrokerId; holding: string; on: string; qty: number; price: number; currency: string }[] }
   /** Assigned options whose shares aren't in the history: nothing counts their premium */
@@ -772,7 +774,7 @@ export type TaxGap =
   /** The US kept clearly more than 10% */
   | { code: 'usOverWithheld' }
   /** A gain of these years can't be worked out, so what is left of a loss isn't known. None of it is used. */
-  | { code: 'carriedUnknown'; years: number[]; countries: string[]; uncovered?: number[]; /** A gain that used it is the broker's own figure, which can be another for tax */ brokerFigures?: true }
+  | { code: 'carriedUnknown'; years: number[]; countries: string[]; uncovered?: number[]; /** Only eToro's history is missing, which no statement can add */ etoroOnly?: true; /** An option ended in shares that aren't here */ assignedAlone?: true; /** A gain that used it is the broker's own figure, which can be another for tax */ brokerFigures?: true }
   /** A typed loss may already have been used in these years, which the app has no trades for */
   | { code: 'carriedUnchecked'; years: number[] }
   /** CASS would be this if carried losses also lowered its income, which the sources don't settle */
