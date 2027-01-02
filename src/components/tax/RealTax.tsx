@@ -169,7 +169,7 @@ function Figures({ year, held, edit }: { year: KnownYear; held: { id: string; na
               {edit && gap.code === 'etoroNoDividends' && <TaxAction label="Enter eToro dividends" onPress={() => edit('dividends')} />}
               {edit && gap.code === 'otherIncomeNotTyped' && <TaxAction label="Answer other income" onPress={() => edit('other')} />}
               {edit && (gap.code === 'carriedUnchecked' || gap.code === 'carriedUnknown') && <TaxAction label="Check your declared losses" onPress={() => edit('loss')} />}
-              {edit && gap.code === 'coverage' && gap.broker === 'ibkr' && (
+              {edit && ((gap.code === 'coverage' && gap.broker === 'ibkr') || gap.code === 'assignedAlone' || gap.code === 'dividendsUnclear') && (
                 <TaxAction label="Add a statement" onPress={() => router.push('/tax/statement')} />
               )}
             </View>
