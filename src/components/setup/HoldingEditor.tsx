@@ -6,7 +6,7 @@ import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { SwitchTabs } from '@/components/SwitchTabs';
 import { Text } from '@/components/Text';
-import { money, number, price as formatPrice } from '@/lib/format';
+import { dataDate, money, number, price as formatPrice } from '@/lib/format';
 import {
   COMMON_CURRENCIES,
   localIsoDate,
@@ -688,7 +688,7 @@ export function HoldingEditor({
             </View>
           ) : draft.stated ? (
             <Text variant="small" tone="gain">
-              Latest price: {formatPrice(draft.stated.price, draft.currency)} ({draft.stated.on})
+              Latest price: {formatPrice(draft.stated.price, draft.currency)} ({dataDate(draft.stated.on)})
             </Text>
           ) : (
             <Text variant="small" tone="inkMuted">
