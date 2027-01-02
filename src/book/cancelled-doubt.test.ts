@@ -15,11 +15,14 @@ test('a numbered cancellation keeps a possible copy in either input order', () =
   for (const trades of [[file, sold, cancel], [sold, cancel, file]]) {
     const pending = settleCancelled(trades);
     assert.deepEqual(pending.standing, [file]);
-    assert.deepEqual(pending.unclear, [{ cancel, maybe: [file] }]);
+    // The question is still there to answer, though the trade it is about went
+    assert.deepEqual([pending.unclear, pending.asked.map((p) => p.key)], [[], [key]]);
     const same = settleCancelled(trades, [{ key, same: true }]);
     assert.deepEqual([same.standing, same.unclear], [[], []]);
     const separate = settleCancelled(trades, [{ key, same: false }]);
-    assert.deepEqual([separate.standing, separate.unclear], [[file], []]);
+    assert.deepEqual([separate.standing, separate.unclear, separate.asked], [[file], [], []]);
+    // And an answer can be taken back
+    for (const settled of [same, separate]) assert.deepEqual(settled.answered.map((p) => p.key), [key]);
   }
 });
 
@@ -28,7 +31,7 @@ test('an unnumbered cancellation also keeps a doubtful copy of the trade it undo
   const undo = { ...cancel, id: '2:cancel' };
   const pending = settleCancelled([sold, file, undo]);
   assert.deepEqual(pending.standing, [file]);
-  assert.deepEqual(pending.unclear, [{ cancel: undo, maybe: [file] }]);
+  assert.deepEqual(pending.asked.map((p) => p.rows.length), [2]);
 });
 
 test('a possible duplicate of a numbered cancellation cannot undo another trade by itself', () => {
@@ -36,5 +39,14 @@ test('a possible duplicate of a numbered cancellation cannot undo another trade 
   const file = { ...cancel, id: 'csv:3:cancel', at: '2026-06-15T23:00:00' };
   const pending = settleCancelled([separate, sold, cancel, file]);
   assert.deepEqual(pending.standing, [separate, file]);
-  assert.deepEqual(pending.unclear, [{ cancel, maybe: [file] }]);
+  assert.deepEqual(pending.asked.map((p) => p.rows.includes(file) && p.rows.includes(cancel)), [true]);
+});
+
+test('with its own cancellation in both sources nothing is left, and nothing is asked', () => {
+  const file = { ...sold, id: 'csv:1', at: '2026-06-15T23:10:00' };
+  const undo = { ...cancel, id: 'csv:9:cancel', at: '2026-06-16T02:59:40' };
+  for (const trades of [[file, sold, cancel, undo], [undo, cancel, sold, file]]) {
+    const got = settleCancelled(trades);
+    assert.deepEqual([got.standing, got.unclear, got.asked], [[], [], []]);
+  }
 });

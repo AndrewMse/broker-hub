@@ -754,7 +754,7 @@ export type TaxGap =
    * day, with no times to say which came first. `differs`: the broker's results don't follow from the
    * trades, as after a split.
    */
-  | { code: 'brokerFigures'; count: number; assigned?: number; order?: number; differs?: number }
+  | { code: 'brokerFigures'; count: number; assigned?: number; order?: number; differs?: number; /** Sold short at several prices, where the average differs and no rule is known */ short?: number }
   /** Cancellations that could be about more than one trade, or about none that is here */
   | { code: 'cancelUnclear'; items: { broker: BrokerId; holding: string; on: string; qty: number; price: number; currency: string }[] }
   /** Assigned options whose shares aren't in the history: nothing counts their premium */

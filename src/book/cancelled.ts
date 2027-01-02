@@ -376,13 +376,15 @@ export interface UnclearCancel<T = BookTrade> {
 /**
  * Remove each cancellation, the trade it undoes, and confirmed copies of both. Match by number first
  * so a cancellation without a number can't take that trade. Other matches use the size, price, result,
- * fee and time. `unclear` records possible copies that remain and cancellations without a clear target.
+ * fee and time. `unclear` records cancellations without a clear target. A row that may only be a copy of
+ * one that went stays, and `asked` has the question about it, which can't be found again without the row
+ * that went. `answered`: such questions once settled, so that the answer can be taken back.
  * `either` records holdings, as `broker|holding`, where choosing one of several like trades can still
  * affect the average price.
  */
-export function settleCancelled<T extends BookTrade>(trades: T[], answers: Answer[] = []): { standing: T[]; unclear: UnclearCancel<T>[]; either: Set<string> } {
-  if (!trades.some(isCancel)) return { standing: trades, unclear: [], either: new Set() };
-  const { copies, others, unsure } = matchSources(trades, answers);
+export function settleCancelled<T extends BookTrade>(trades: T[], answers: Answer[] = []): { standing: T[]; unclear: UnclearCancel<T>[]; either: Set<string>; asked: Unsure<T>[]; answered: Matched<T>['answered'] } {
+  if (!trades.some(isCancel)) return { standing: trades, unclear: [], either: new Set(), asked: [], answered: [] };
+  const { copies, others, unsure, answered } = matchSources(trades, answers);
   const questions = new Map<T, Unsure<T>[]>();
   for (const pair of unsure) {
     for (const row of pair.rows) {
@@ -468,14 +470,20 @@ export function settleCancelled<T extends BookTrade>(trades: T[], answers: Answe
     }
     waiting = waiting.filter(ready);
   }
-  const unsureCopies = [...possibleCopies].flatMap(([cancel, rows]) => {
-    const maybe = [...rows].filter((row) => !gone.has(row));
-    return maybe.length ? [{ cancel, maybe }] : [];
-  });
+  // When the other source has a cancellation of its own for the trade, nothing is left whatever the answer
+  for (const rows of possibleCopies.values()) {
+    for (const cancel of [...rows].filter((t) => isCancel(t) && !gone.has(t))) {
+      const own = alike(cancel).find((t) => rows.has(t) && fromFile(t) === fromFile(cancel) && notAfter(t, cancel));
+      if (own) for (const t of [cancel, own]) gone.add(t);
+    }
+  }
+  const halfGone = (pair: Unsure<T>) => pair.rows.some((t) => gone.has(t));
   return {
     standing: gone.size ? trades.filter((t) => !gone.has(t)) : trades,
-    unclear: [...unsureCopies, ...waiting.filter((c) => !copies.has(c)).map((cancel) => ({ cancel, maybe: alike(cancel).filter((t) => notAfter(t, cancel)) }))],
+    unclear: waiting.filter((c) => !copies.has(c)).map((cancel) => ({ cancel, maybe: alike(cancel).filter((t) => notAfter(t, cancel)) })),
     either,
+    asked: unsure.filter((pair) => halfGone(pair) && pair.rows.some((t) => !gone.has(t))),
+    answered: answered.filter(halfGone),
   };
 }
 

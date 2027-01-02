@@ -90,6 +90,11 @@ function mostOf(r: Result, data: YearData) {
 function rangeOf(r: Result, data: YearData, year: number): Range {
   const lei = leiOf(r, data, year) ?? 0;
   if (!isUnsure(r)) return { least: lei, most: lei };
+  // One of the two ways of counting, though not known which
+  if (r.other !== undefined) {
+    const other = round2(r.other * leiRate(data, r.currency, year)!);
+    return { least: Math.min(lei, other), most: Math.max(lei, other) };
+  }
   const most = r.why && r.kind !== 'option' ? round2(mostOf(r, data) * leiRate(data, r.currency, year)!) : lei;
   return { least: -Infinity, most: Math.max(lei, most) };
 }
@@ -367,7 +372,7 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   const lost = new Set<string>();
   let lostCrypto = false;
   const results: RealTaxResult[] = mine.map((result) => {
-    const { countYear: _, feeUnknown: __, why: ___, ...r } = result;
+    const { countYear: _, feeUnknown: __, why: ___, other: ____, ...r } = result;
     const lei = leiOf(result, data, data.year);
     const into = r.kind === 'crypto' ? crypto : country(r.country);
     into.sales += 1;
@@ -541,8 +546,8 @@ export function computeYear(data: YearData): RealTaxFigures | null {
   }
   // Each option's own result is whole at the broker, so there is nothing to add to it
   const fifo = mine.filter((r) => r.why && r.amount !== null && r.kind !== 'option');
-  const [assigned, order, differs] = (['assigned', 'order', 'differs'] as const).map((why) => fifo.filter((r) => r.why === why).length);
-  if (fifo.length) gaps.push({ code: 'brokerFigures', count: fifo.length, ...(assigned && { assigned }), ...(order && { order }), ...(differs && { differs }) });
+  const [assigned, order, differs, short] = (['assigned', 'order', 'differs', 'short'] as const).map((why) => fifo.filter((r) => r.why === why).length);
+  if (fifo.length) gaps.push({ code: 'brokerFigures', count: fifo.length, ...(assigned && { assigned }), ...(order && { order }), ...(differs && { differs }), ...(short && { short }) });
   if (undone.length) {
     gaps.push({ code: 'cancelUnclear', items: undone.map(({ cancel: c }) => ({ broker: c.broker, holding: c.holding, on: c.at.slice(0, 10), qty: c.qty, price: c.price, currency: c.currency })) });
   }
@@ -652,6 +657,8 @@ export function matchDividends(dividends: BookDividend[], answers: Answer[] = []
       if (!found) continue;
       used.add(other);
       gone.add(found);
+      // Cancelled in full in both: nothing is counted, whichever it is
+      if ([found, other].every((d) => Math.abs(d.gross) < 0.005 && Math.abs(d.withheld) < 0.005)) continue;
       const taxed = Math.abs(found.withheld - other.withheld) >= 0.005;
       if (sure) {
         if (taxed) differ.add(other);

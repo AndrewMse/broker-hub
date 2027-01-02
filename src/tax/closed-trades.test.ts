@@ -52,6 +52,11 @@ test('a cancelled trade’s possible statement copy stays provisional throughout
     assert.equal(taxHeadline(year).value, 'Not final');
     assert.equal(declarationTotals(year).tax.value, 'Unknown');
     assert.equal(year.cass.certainty, 'unknown');
+    const pair = year.gaps.flatMap((g) => (g.code === 'tradesToCheck' ? g.items : []))[0];
+    for (const [same, left] of [[true, []], [false, [100]]] as const) {
+      const settled = compute({ trades, inputs: { ...yearData().inputs, answers: [{ key: pair.key, same }] } });
+      assert.deepEqual([settled.results.map((r) => r.lei), settled.cass.certainty, settled.answered.map((a) => a.key)], [left, 'estimate', [pair.key]]);
+    }
   }
 });
 
@@ -70,6 +75,15 @@ test('a zero-price option close with a close mark stays in the results', async (
   }
 });
 
+test('a close with no code for how it ended, and money left in the option, isn’t taken for even', () => {
+  // A report without codes: the premium of 200 went into shares that aren't here
+  const open = sale({ at: '2026-08-04T13:00:00', qty: -1, price: 2, realized: 0, form: 'option' });
+  const close = sale({ at: '2026-09-18T13:00:00', qty: 1, price: 0, realized: 0, form: 'option', closes: true });
+  const year = compute({ trades: [open, close] });
+  assert.deepEqual(year.results, []);
+  assert.ok(year.gaps.some((g) => g.code === 'assignedAlone'));
+});
+
 test('reimporting a statement after restoring a legacy copy saves its missing close mark', async () => {
   const { book, tax } = testBook();
   const csv = file.replace('January 1, 2026 - December 24, 2026', 'December 1, 2025 - December 31, 2026')
@@ -84,6 +98,8 @@ test('reimporting a statement after restoring a legacy copy saves its missing cl
   await book.replace(checkCopy(makeCopy(legacy, now().toISOString(), {}, []), []).book);
   assert.equal((await book.everything()).trades.find((t) => t.id === marked.id)?.closes, undefined);
 
+  const again = await tax.previewStatement(csv);
+  assert.deepEqual([again.newTrades.length, again.completed.map((t) => t.id)], [0, [marked.id]]);
   await add();
   const restored = await book.everything();
   assert.deepEqual(restored.trades, saved.trades);
@@ -105,7 +121,7 @@ test('a documented opening short and buyback produce a firm gain, net of both fe
   }
 });
 
-test('buying back part of a short uses average opening proceeds and verifies the broker’s FIFO result', () => {
+test('sold short at two prices, the broker’s own result stands and isn’t final', () => {
   const trades = [
     sale({ at: '2026-02-02', qty: -10, price: 150, fee: 10, realized: 0 }),
     sale({ at: '2026-02-03', qty: -10, price: 130, fee: 10, realized: 0 }),
@@ -117,11 +133,42 @@ test('buying back part of a short uses average opening proceeds and verifies the
   });
   const accounts = [{ ...complete, holdings: [held] }];
   const year = compute({ trades, accounts });
-  assert.deepEqual(year.results.map((r) => [r.lei, r.basis]), [[380, 'average']]);
-  assert.equal(averagePrice(trades, accounts, yearData().inputs, held), 139);
+  assert.deepEqual(year.results.map((r) => [r.lei, r.basis]), [[480, 'broker']]);
+  assert.deepEqual(year.gaps.find((g) => g.code === 'brokerFigures'), { code: 'brokerFigures', count: 1, short: 1 });
+  assert.equal(averagePrice(trades, accounts, yearData().inputs, held), null);
   const market = { quotes: new Map(), rates: new Map(), facts: new Map(), unreached: false };
   const close = closeLoss(yearData({ trades, accounts, today: '2026-12-31' }), market, new Date('2026-12-31T15:00:00Z'))!;
-  assert.deepEqual(close.positions.map((p) => [p.loss, p.basis]), [[210, 'average']]);
+  assert.deepEqual(close.positions.map((p) => [p.loss, p.basis]), [[310, 'broker']]);
+
+  // Once the two agree for every buyback, the result is firm
+  const even = compute({ trades: [trades[0], { ...trades[1], price: 150 }, { ...trades[2], realized: 480 }], accounts: [{ ...complete, holdings: [{ ...held, lots: [{ boughtOn: '2026-02-03', qty: -10, price: 149 }] }] }] });
+  assert.deepEqual([even.results.map((r) => [r.lei, r.basis]), even.countries[0].unsure], [[[480, 'average']], undefined]);
+});
+
+test('either way of counting a short decides CASS and old losses only when they differ enough', () => {
+  const trades = [sale({ at: '2026-02-02', qty: -10, price: 150, realized: 0 }), sale({ at: '2026-02-03', qty: -10, price: 130, realized: 0 }), sale({ at: '2026-02-04', qty: 10, price: 100, realized: 500 })];
+  const accounts = [{ ...complete, holdings: [holding({ qty: -10, lots: [{ boughtOn: '2026-02-03', qty: -10, price: 130 }] })] }];
+  const cass = (other: number) => compute({ trades, accounts, inputs: { ...yearData().inputs, otherIncome: [{ year: 2026, amount: other }] } }).cass.certainty;
+  // 500 or 400 lei
+  assert.deepEqual([23700, 23850, 23950].map(cass), ['estimate', 'unknown', 'estimate']);
+});
+
+test('a long position keeps the average price though the same share was once short at two prices', () => {
+  const trades = [
+    sale({ at: '2026-02-02', qty: -10, price: 150, realized: 0 }), sale({ at: '2026-02-03', qty: -10, price: 130, realized: 0 }),
+    sale({ at: '2026-02-04', qty: 10, price: 100, realized: 500 }), sale({ at: '2026-02-05', qty: 10, price: 100, realized: 300 }),
+    sale({ at: '2026-03-02', qty: 10, price: 100, realized: 0 }), sale({ at: '2026-03-03', qty: 10, price: 120, realized: 0 }), sale({ at: '2026-03-04', qty: -10, price: 130, realized: 300 }),
+  ];
+  const accounts = [{ ...complete, holdings: [holding({ qty: 10, lots: [{ boughtOn: '2026-03-03', qty: 10, price: 120 }] })] }];
+  const results = compute({ trades, accounts }).results.toSorted((a, b) => a.on.localeCompare(b.on));
+  assert.deepEqual(results.map((r) => [r.lei, r.basis]), [[500, 'broker'], [300, 'broker'], [200, 'average']]);
+});
+
+test('a dividend cancelled in full in both listings is no question', () => {
+  const made = (id: string, name: string, more = {}) => ({ id, broker: 'ibkr' as const, holding: id, paidOn: '2026-06-01', gross: 0, withheld: 0, currency: 'USD', country: 'US', name, ...more });
+  const gaps = (more = {}) => compute({ dividends: [made('ibkr:csv-AAA', 'AAA', more), made('ibkr:5', 'BBB', more)] }).gaps.map((g) => g.code);
+  assert.ok(!gaps().includes('dividendsToCheck'));
+  assert.ok(gaps({ gross: 10 }).includes('dividendsToCheck'));
 });
 
 test('a buyback that also opens a long position divides its fee between the two', () => {

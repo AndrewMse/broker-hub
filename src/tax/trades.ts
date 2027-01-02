@@ -1,9 +1,9 @@
 import type { BrokerId, CountryRule, RealTaxResult, TaxInputs, TaxKind } from '../api/types.ts';
-import { fromFile, isCancel, matchSources, settleCancelled, withoutCancelled, type Answer } from '../book/cancelled.ts';
+import { fromFile, isCancel, matchSources, settleCancelled, type Answer } from '../book/cancelled.ts';
 import type { BookAccount, BookHolding, BookTrade } from '../book/types.ts';
 import { coveredSpans, joinedSpans, type Span } from './covered.ts';
 import { exchangeDay, lastSellDay, zoneOf } from './dates.ts';
-import { optionDelivers, premiumsOf, sameMoment, type Premiums } from './premiums.ts';
+import { premiumsOf, sameMoment, type Premiums } from './premiums.ts';
 
 /** The book's trades into results, one per sale, in the trade's own currency. Pure. */
 
@@ -15,6 +15,8 @@ export type Result = Omit<RealTaxResult, 'lei'> & {
   feeUnknown: boolean;
   /** Why it is the broker's own figure */
   why?: Why;
+  /** With `short`: what it is on the average instead */
+  other?: number;
 };
 
 export const brokerCountry: Record<BrokerId, string> = { ibkr: 'IE', etoro: 'CY', xtb: 'RO' };
@@ -28,8 +30,10 @@ export function countedTrades<T extends BookTrade>(trades: T[], answers: Answer[
 
 /** The pairs that can't be squared, and those the owner settled */
 export const tradesToCheck = (trades: TaxTrade[], answers: Answer[] = []) => {
-  const { unsure, answered } = matchSources(withoutCancelled(trades, answers), answers);
-  return { unsure, answered };
+  const settled = settleCancelled(trades, answers);
+  const found = matchSources(settled.standing, answers);
+  const add = <P extends { key: string }>(list: P[], more: P[]) => [...list, ...more.filter((p) => !list.some((l) => l.key === p.key))];
+  return { unsure: add(found.unsure, settled.asked), answered: add(found.answered, settled.answered) };
 };
 
 const kindOfForm: Record<BookHolding['form'], TaxKind | null> = { share: 'share', etf: 'fund', cfd: 'cfd', option: 'option', crypto: 'crypto', bond: null, other: null };
@@ -51,9 +55,12 @@ export function countryOf(holding: { broker: BrokerId; id: string; kind: TaxKind
 }
 
 /** Why the broker's own figure stands in for the average price */
-export type Why = 'history' | 'assigned' | 'order' | 'differs';
+/** `short`: sold short at several prices, where the average and the broker's oldest-first differ and no rule is known */
+export type Why = 'history' | 'assigned' | 'order' | 'differs' | 'short';
 type Average = {
   results: Map<TaxTrade, number>;
+  /** Those of them where the broker's own result has to stand in */
+  short: Set<TaxTrade>;
   price: number;
   currency: string;
   /** Whether the broker's cost of what is still held is explained by the trades. Null when it gives none. */
@@ -151,6 +158,9 @@ function oldestFirst() {
  * fee known, and every day covered since the first opening trade. Trades can add up by chance
  * with a year missing, or with two splits that undo each other, so the broker's own results must follow
  * from the trades too. Otherwise the reason why not, and the broker's own figures are used.
+ *
+ * The average is the rule for what was bought. For what was sold short none is known, so there the average
+ * stands only where the broker's results are the same. `short`: where they aren't, with the average.
  */
 function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookAccount | undefined, { spans, premiums, either }: History): Average | Why {
   // Options and CFDs have a multiplier or funding the trades don't carry
@@ -177,6 +187,10 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
   const hasResult = (t: TaxTrade) => Math.abs(t.realized ?? 0) > 0.02;
   const markedClose = (t: TaxTrade) => !!t.closes || hasResult(t);
   const out = new Map<TaxTrade, number>();
+  const covers: TaxTrade[] = [];
+  let shortOff = 0.02;
+  // The prices, after fees, of what is still sold short
+  let shortAt: number[] = [];
   for (let i = 0; i < ordered.length; ) {
     // Trades with nothing to tell which came first
     const group = [ordered[i++]];
@@ -203,6 +217,10 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
       const openingFirst = opens.length === 1 && closes.length === 1 && crossing;
       if (!openingFirst && (Math.max(...prices) - Math.min(...prices)) * closed > 0.005) clear = false;
     }
+    if (side < 0) {
+      shortAt.push(...opens.map(unit));
+      shortOff += sum(group, slack);
+    }
     for (const t of opens) {
       size += Math.abs(t.qty);
       basis += Math.abs(t.qty) * unit(t);
@@ -220,6 +238,7 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
         // If the trade reverses the position, split its fee between the closing and opening units.
         const value = part === units ? units * t.price - side * (t.fee! - added(t)) : part * unit(t);
         out.set(t, side > 0 ? value - used : used - value);
+        if (side < 0) covers.push(t);
         size -= part;
         basis -= used;
         closed += part;
@@ -232,7 +251,12 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
     }
     check.close(closed, implied, sum(closes, slack));
     other.open(flipped, sum(closes, slack), flippedResult);
+    if (flipped.length || size <= tiny) shortAt = [];
     if (flipped.length) {
+      if (side > 0) {
+        shortAt = flipped.map((l) => l.each);
+        shortOff += sum(closes, slack);
+      }
       qty = -side * sum(flipped, (l) => l.qty);
       basis = sum(flipped, (l) => l.qty * l.each);
     } else {
@@ -252,7 +276,10 @@ function averageResults(trades: TaxTrade[], kind: TaxKind | null, account: BookA
   if (remainingFits === false || oppositeFits === false) return 'differs';
   if (oppositeFits === null || (remainingFits === null && costFits === null)) return 'history';
   if (remainingFits === null && !costFits) return 'differs';
-  return { results: out, price: qty ? basis / Math.abs(qty) : 0, currency: first.currency, costFits };
+  const agree = covers.every((t) => t.realized !== null && Math.abs(out.get(t)! - t.realized) <= shortOff);
+  // Nor is there one cost for what was sold short at several prices
+  const several = qty < 0 && (Math.max(...shortAt) - Math.min(...shortAt)) * -qty > shortOff;
+  return { results: out, short: new Set(agree ? [] : covers), price: qty && !several ? basis / Math.abs(qty) : 0, currency: first.currency, costFits };
 }
 
 /** One kind for the thing, from whichever of its trades says */
@@ -264,7 +291,7 @@ const groupKind = (group: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs
  */
 function grouped(trades: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs) {
   const settled = settleCancelled(trades.filter((t) => t.broker !== 'xtb'), inputs.answers);
-  const { standing, unclear, either } = settled;
+  const { standing, unclear, either, asked } = settled;
   const { copies, unsure } = matchSources(standing, inputs.answers);
   const counted = standing.filter((t) => !copies.has(t));
   const groups = new Map<string, TaxTrade[]>();
@@ -279,7 +306,7 @@ function grouped(trades: TaxTrade[], accounts: BookAccount[], inputs: TaxInputs)
     const until = accounts.find((a) => a.broker === broker)?.asOf.slice(0, 10);
     return !!until && joinedSpans(spans.get(broker) ?? []).some((s) => s.from <= from && s.to >= until);
   };
-  const premiums = premiumsOf(counted, whole, new Set([...unsure.map((u) => u.holding), ...unclear.map((u) => u.cancel.holding)]));
+  const premiums = premiumsOf(counted, whole, new Set([...[...unsure, ...asked].map((u) => u.holding), ...unclear.map((u) => u.cancel.holding)]));
   const historyOf = (broker: BrokerId): History => ({ spans: spans.get(broker) ?? [], premiums, either });
   return { groups, premiums, historyOf, unclear };
 }
@@ -304,9 +331,9 @@ export const resultsOf = (trades: TaxTrade[], accounts: BookAccount[], rule: Cou
  * Trades the broker gives a result of nought that did close something, and so came out even. The others
  * opened a position, or are options that ended in shares, whose money is in the result of those.
  */
-function brokeEven(group: TaxTrade[], account: BookAccount | undefined) {
+function brokeEven(group: TaxTrade[], account: BookAccount | undefined, nothingLeft: Set<TaxTrade>) {
   const out = new Set<TaxTrade>();
-  const into = (t: TaxTrade) => (t.form === 'option' || !!t.option) && optionDelivers(t);
+  const into = (t: TaxTrade) => (t.form === 'option' || !!t.option) && (t.how ? t.how !== 'expired' : t.price === 0 && !nothingLeft.has(t));
   const ordered = group.filter((t) => !isCancel(t)).sort((a, b) => a.at.localeCompare(b.at) || Number(into(a)) - Number(into(b)));
   // Counted back from what is held now, since the first purchases may be missing. Fewer shares than were
   // bought can also be a split, not something sold short.
@@ -328,13 +355,17 @@ export function workedOut(trades: TaxTrade[], accounts: BookAccount[], rule: Cou
     const kind = groupKind(group, accounts, inputs);
     const average = averageResults(group, kind, accounts.find((a) => a.broker === group[0].broker), historyOf(group[0].broker));
     const country = group.find((t) => t.country)?.country ?? null;
-    const even = brokeEven(group, accounts.find((a) => a.broker === group[0].broker));
+    const even = brokeEven(group, accounts.find((a) => a.broker === group[0].broker), premiums.even);
     return group.flatMap((t): Result[] => {
       let amount: number | null;
+      let why: Why | undefined;
+      let other: number | undefined;
       if (typeof average !== 'string') {
         if (!average.results.has(t)) return [];
         amount = average.results.get(t)!;
+        if (average.short.has(t)) [why, other, amount] = ['short', amount, t.realized];
       } else {
+        why = average;
         // Nought is mostly an opening trade: there is no result yet
         if (t.realized === 0 && !even.has(t)) return [];
         amount = t.realized;
@@ -353,8 +384,9 @@ export function workedOut(trades: TaxTrade[], accounts: BookAccount[], rule: Cou
           country: countryOf({ broker: t.broker, id: t.holding, kind, country }, rule, inputs),
           currency: t.currency,
           amount,
-          basis: typeof average === 'string' ? 'broker' : 'average',
-          ...(typeof average === 'string' && { why: average }),
+          basis: why ? 'broker' : 'average',
+          ...(why && { why }),
+          ...(other !== undefined && { other }),
           feeUnknown: t.fee === null,
         },
       ];

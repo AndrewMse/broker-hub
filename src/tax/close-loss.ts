@@ -209,8 +209,8 @@ export function closeLoss(data: YearData, market: Market, now: Date, picks: Reco
       else {
         const lei = (n: number) => round2(result(n) * rate);
         // On the broker's cost, tax can count another one. An option's own result is whole at the broker.
-        const byBroker = average === null && h.qty > 0 && kind !== 'option';
-        const extra = (n: number) => ({ country, lei: lei(n), ...(byBroker ? { most: round2(n * price * multiplier * rate) } : !settled(n) && { most: lei(n) }) });
+        const byBroker = average === null && kind !== 'option';
+        const extra = (n: number) => ({ country, lei: lei(n), ...(byBroker ? { most: h.qty > 0 ? round2(n * price * multiplier * rate) : Infinity } : !settled(n) && { most: lei(n) }) });
         // The same year worked out with the sale and without it
         if (!lowers(computeYear({ ...data, extra: [extra(units)] })!)) {
           skip('savesNothing');
