@@ -1,5 +1,6 @@
 import type { Currency, TaxInputs } from '../api/types.ts';
 import type { BookAccount, BookDividend, BookTrade } from '../book/types.ts';
+import { coveredSpans, joinedSpans, quiet, shift, type Span } from '../tax/covered.ts';
 import { countedDividends } from '../tax/year.ts';
 
 /**
@@ -58,36 +59,16 @@ export interface Received {
   typedAccounts: BookAccount['broker'][];
 }
 
-interface Span {
-  from: string;
-  to: string;
-}
-
-const dayMs = 86_400_000;
-const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * dayMs).toISOString().slice(0, 10);
-const quiet = (day: string) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()) || /-(01-01|12-25)$/.test(day);
+/** The first trading day from `day` on, or back from it */
 const trading = (day: string, step: 1 | -1 = 1) => {
   while (quiet(day)) day = shift(day, step);
   return day;
 };
 
-/**
- * The days the saved history really holds, by the rule the tax uses (`coverage` in tax/year.ts):
- * what the connection's reports held, and statements read whole. A weekend or holiday is no gap.
- */
-export function coveredSpans(accounts: BookAccount[], trades: BookTrade[], dividends: BookDividend[], statements: TaxInputs['statements']): Span[] {
-  const account = accounts.find((a) => a.broker === 'ibkr');
-  const own = trades.filter((t) => t.broker === 'ibkr');
-  if (!account && !own.length && !dividends.some((d) => d.broker === 'ibkr')) return [];
-  const files = statements.filter((s) => !s.unreadable && (!s.trades || own.some((t) => t.at.slice(0, 10) >= s.from && t.at.slice(0, 10) <= s.to)));
-  const merged: Span[] = [];
-  for (const s of [...(account?.covered ?? []), ...files].sort((a, b) => a.from.localeCompare(b.from))) {
-    const last = merged.at(-1);
-    if (last && s.from <= trading(shift(last.to, 1))) {
-      if (s.to > last.to) last.to = s.to;
-    } else merged.push({ from: s.from, to: s.to });
-  }
-  return merged;
+/** The days the saved history really holds, by the tax's own rule: what the connection's reports held, and statements still whole. */
+export function heldSpans({ accounts, trades, dividends, inputs }: ReceivedData): Span[] {
+  const known = [...accounts, ...trades, ...dividends].some((x) => x.broker === 'ibkr');
+  return known ? joinedSpans(coveredSpans('ibkr', accounts, trades, inputs, dividends).spans) : [];
 }
 
 const monthsBefore = (month: string, n: number) => {
@@ -114,6 +95,8 @@ interface Money {
   currency: string;
   gross: number;
   withheld: number;
+  /** The broker's lines about it don't fit together */
+  unsure?: boolean;
 }
 
 const round = (x: number) => Math.round(x * 100) / 100;
@@ -130,7 +113,7 @@ function figure(payments: Money[], whole: boolean, currency: Currency, rates: Ra
     gross += p.gross * rate;
     withheld += p.withheld * rate;
   }
-  const missing = rated < payments.length;
+  const missing = rated < payments.length || payments.some((p) => p.unsure);
   if (!rated && (missing || !whole)) return { amounts: null, partial: false };
   return { amounts: { gross: round(gross), withheld: round(withheld), net: round(gross - withheld) }, partial: missing || !whole };
 }
@@ -139,14 +122,14 @@ export interface ReceivedData {
   accounts: BookAccount[];
   trades: BookTrade[];
   dividends: BookDividend[];
-  inputs: Pick<TaxInputs, 'dividends' | 'statements' | 'answers'>;
+  inputs: TaxInputs;
 }
 
 export function receivedOf(data: ReceivedData, currency: Currency, rates: Rates, today: string): Received {
   const thisMonth = today.slice(0, 7);
   const year = today.slice(0, 4);
   const names = [...Array(12).keys()].map((n) => monthsBefore(thisMonth, n));
-  const spans = coveredSpans(data.accounts, data.trades, data.dividends, data.inputs.statements);
+  const spans = heldSpans(data);
   const paid = countedDividends(data.dividends, data.inputs.answers).filter((d) => d.paidOn.slice(0, 7) >= names[11] && d.paidOn.slice(0, 7) <= thisMonth);
 
   const months = names.map((month): Month => {

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { TaxInputs } from '../api/types.ts';
 import type { BookAccount, BookDividend } from '../book/types.ts';
-import { coveredSpans, receivedOf, type ReceivedData } from './received.ts';
+import { heldSpans, receivedOf, type ReceivedData } from './received.ts';
 
 const account = (more: Partial<BookAccount> = {}): BookAccount => ({
   broker: 'ibkr', source: 'connected', asOf: '2027-03-10', cash: [], holdings: [], covered: [{ from: '2026-03-11', to: '2027-03-10' }], ...more,
@@ -9,8 +10,9 @@ const account = (more: Partial<BookAccount> = {}): BookAccount => ({
 const paid = (id: string, paidOn: string, gross: number, withheld = 0, more: Partial<BookDividend> = {}): BookDividend => ({
   id, broker: 'ibkr', holding: 'ibkr:1', paidOn, gross, withheld, currency: 'USD', country: 'US', name: 'Invented', ...more,
 });
+const inputs = (more: Partial<TaxInputs> = {}): TaxInputs => ({ losses: [], otherIncome: [], dividends: [], rates: [], instruments: [], statements: [], ...more });
 const data = (more: Partial<ReceivedData> = {}): ReceivedData => ({
-  accounts: [account()], trades: [], dividends: [], inputs: { dividends: [], statements: [] }, ...more,
+  accounts: [account()], trades: [], dividends: [], inputs: inputs(), ...more,
 });
 const of = (more: Partial<ReceivedData>, today = '2027-03-11') => receivedOf(data(more), 'USD', new Map([['EUR', 1.1]]), today);
 const month = (r: ReturnType<typeof of>, m: string) => r.months.find((x) => x.month === m)!;
@@ -48,20 +50,23 @@ test('a total over months that aren’t all held is marked as partial', () => {
 });
 
 test('a history that starts after New Year’s Day covers January, and weekends are no gap', () => {
-  const spans = coveredSpans([account({ covered: [{ from: '2027-01-04', to: '2027-01-08' }, { from: '2027-01-11', to: '2027-01-29' }] })], [], [], []);
-  assert.deepEqual(spans, [{ from: '2027-01-04', to: '2027-01-29' }]);
+  const spans = heldSpans(data({ accounts: [account({ covered: [{ from: '2027-01-04', to: '2027-01-08' }, { from: '2027-01-11', to: '2027-01-29' }] })] }));
+  assert.deepEqual(spans.map(({ from, to }) => [from, to]), [['2027-01-04', '2027-01-29']]);
   const r = of({ accounts: [account({ covered: spans })] }, '2027-02-02');
   assert.equal(month(r, '2027-01').held, 'whole');
   assert.equal(month(r, '2027-02').held, 'none');
 });
 
 test('statements cover their dates only when read whole and their trades are still saved', () => {
-  const none = account({ covered: [] });
-  const span = { from: '2026-01-01', to: '2026-12-31' };
-  assert.equal(coveredSpans([none], [], [], [{ ...span, trades: 0 }]).length, 1);
-  assert.equal(coveredSpans([none], [], [], [{ ...span, trades: 0, unreadable: 1 }]).length, 0);
-  assert.equal(coveredSpans([none], [], [], [{ ...span, trades: 3 }]).length, 0);
-  assert.equal(coveredSpans([], [], [], [{ ...span, trades: 0 }]).length, 0);
+  const held = (statement: Partial<TaxInputs['statements'][number]>, more: Partial<ReceivedData> = {}) =>
+    heldSpans(data({ accounts: [account({ covered: [] })], inputs: inputs({ statements: [{ from: '2026-01-01', to: '2026-12-31', trades: 0, ...statement }] }), ...more })).length;
+  assert.equal(held({}), 1);
+  assert.equal(held({ unreadable: 1 }), 0);
+  assert.equal(held({ trades: 3 }), 0);
+  assert.equal(held({}, { accounts: [] }), 0);
+  // A payment the file brought has gone
+  assert.equal(held({ ids: ['div:1'] }), 0);
+  assert.equal(held({ ids: ['div:1'] }, { dividends: [paid('div:1', '2026-02-05', 10)] }), 1);
 });
 
 test('a payment listed by a statement and the connection counts once', () => {
@@ -83,7 +88,7 @@ test('a currency without a rate is listed, not counted as 0', () => {
 });
 
 test('typed eToro dividends stay apart, by year', () => {
-  const r = of({ inputs: { statements: [], dividends: [{ year: 2026, country: 'US', currency: 'EUR', gross: 100, withheld: 10 }] } });
+  const r = of({ inputs: inputs({ statements: [], dividends: [{ year: 2026, country: 'US', currency: 'EUR', gross: 100, withheld: 10 }] }) });
   assert.deepEqual(r.typed, [{ year: 2026, amounts: { gross: 110, withheld: 11, net: 99 }, partial: false }]);
   assert.equal(r.hasEtoro, true);
   assert.equal(r.last12m.amounts!.gross, 0);

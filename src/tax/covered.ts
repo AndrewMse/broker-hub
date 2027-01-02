@@ -14,7 +14,8 @@ export interface Span {
 const dayMs = 86_400_000;
 export const shift = (day: string, days: number) => new Date(Date.parse(`${day.slice(0, 10)}T00:00:00Z`) + days * dayMs).toISOString().slice(0, 10);
 
-const quiet = (day: string) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()) || /-(01-01|12-25)$/.test(day);
+/** Nothing trades: a weekend, or a holiday everywhere */
+export const quiet = (day: string) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()) || /-(01-01|12-25)$/.test(day);
 
 /** The first day from `day` on with any trading */
 export function trading(day: string) {
