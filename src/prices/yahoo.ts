@@ -87,13 +87,16 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
 
   async function chart(code: string, query: string): Promise<Result<Chart> & { empty?: true }> {
     if (!codes.test(code)) return fail('notFound');
-    const answer = await get(`${base}/v8/finance/chart/${encodeURIComponent(code)}?${query}`);
+    const url = `${base}/v8/finance/chart/${encodeURIComponent(code)}?${query}`;
+    const answer = await get(url);
     if (!answer.ok) return answer;
     // The same answer is asked about many times while it is kept, and a year of days takes time to read
     const known = charts.get(answer);
     if (known) return known;
     const read = readChart(answer.value);
     charts.set(answer, read);
+    // Trying again must ask again
+    if (!read.ok && read.problem === 'unreadable') kept.delete(url);
     return read;
   }
 
@@ -175,7 +178,10 @@ export function createPrices({ fetch, now }: { fetch: Fetch; now: () => number }
         if (!codes.test(code)) return fail('notFound');
         const url = `${base}/v1/finance/search?q=${encodeURIComponent(code)}&quotesCount=0&newsCount=6`;
         const answer = await get(url, true);
-        return answer.ok ? readNews(answer.value, code, now()) : answer;
+        if (!answer.ok) return answer;
+        const read = readNews(answer.value, code, now());
+        if (!read.ok) kept.delete(url);
+        return read;
       }));
       const failed = codesAsked.filter((_, i) => !answers[i].ok);
       const failure = answers.find((answer) => !answer.ok);
