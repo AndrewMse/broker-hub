@@ -219,3 +219,16 @@ test('a price kept while the phone’s clock was ahead isn’t used once it is r
   await prices.quote('AAPL');
   assert.equal(asked, 2);
 });
+
+test('a daily close of 0 is no close: the last real one is offered by hand', async () => {
+  const closes: Record<string, number> = { '2026-03-18': 101, '2026-03-19': 100, '2026-03-20': 0, '2026-03-23': 99, '2026-03-24': 98 };
+  const answer = (skip: string, zero: string) => {
+    const days = Object.keys(closes).filter((d) => d !== skip);
+    const json = body(days);
+    json.chart.result[0].indicators.quote[0].close = days.map((d) => (d === zero ? 0 : closes[d] || 97));
+    return answering(200, async () => json).prices.closeOn('AAPL', '2026-03-20');
+  };
+  const byHand = async (a: ReturnType<typeof answer>) => { const r = await a; return 'byHand' in r ? r.byHand : r; };
+  assert.deepEqual(await byHand(answer('', '2026-03-20')), { date: '2026-03-19', close: 100 });
+  assert.deepEqual(await byHand(answer('2026-03-20', '2026-03-19')), { date: '2026-03-18', close: 101 });
+});
