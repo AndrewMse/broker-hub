@@ -222,11 +222,15 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
   const byCountry = new Map<string, TaxInputs['losses']>();
   for (const l of data.inputs.losses) {
     const from = l.leftAtStartOf ?? l.year + 1;
-    const rules = rulesFor(data.year)!;
-    if (l.year >= data.year || data.year - l.year > lossYears(rules, l.year) || from > data.year) continue;
+    if (l.year >= data.year || from > data.year) continue;
     byCountry.set(l.country, [...(byCountry.get(l.country) ?? []), l]);
   }
-  for (const [country, list] of byCountry) {
+  const lasts = (l: TaxInputs['losses'][number]) => l.year + lossYears(rulesFor(data.year)!, l.year);
+  for (const [country, typed] of byCountry) {
+    const current = typed.filter((l) => lasts(l) >= data.year);
+    // One that has run out since still went first in the years it shared with these
+    const list = typed.filter((l) => lasts(l) >= data.year || current.some((c) => (c.leftAtStartOf ?? c.year + 1) <= lasts(l)));
+    if (!current.length) continue;
     const vintages = list
       .sort((a, b) => a.year - b.year)
       .map((l) => ({ loss: l, from: l.leftAtStartOf ?? l.year + 1, left: l.amount, before: 0, now: 0, unknown: false, leftUnsure: false }));
@@ -308,7 +312,7 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
         } else v.before = round2(v.before + used);
       }
     }
-    for (const v of vintages) {
+    for (const v of vintages.filter((x) => lasts(x.loss) >= data.year)) {
       carried.push({
         lossYear: v.loss.year,
         country,
@@ -316,7 +320,7 @@ function carry(data: YearData, results: Result[], netNow: Map<string, number>, u
         usedBefore: v.before,
         usedNow: v.unknown ? 0 : v.now,
         left: v.unknown ? 0 : v.left,
-        lastYear: v.loss.year + lossYears(rulesFor(data.year)!, v.loss.year),
+        lastYear: lasts(v.loss),
         ...(v.unknown ? { unknown: true } : v.leftUnsure && { leftUnsure: true as const }),
       });
     }
