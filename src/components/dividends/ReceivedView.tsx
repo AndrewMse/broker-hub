@@ -31,7 +31,7 @@ function Lines({ label, figure, currency, strong }: { label: string; figure: Fig
           {moneyOrUnknown(figure.amounts?.net ?? null, currency)}
         </Text>
       </View>
-      {!!figure.amounts?.gross && <Note>{beforeTax(figure, currency)}</Note>}
+      {!!(figure.amounts?.gross || figure.amounts?.withheld) && <Note>{beforeTax(figure, currency)}</Note>}
     </>
   );
 }
@@ -63,7 +63,10 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
       </Section>
       <Notes
         warn
-        lines={r.unconverted.map((u) => `Not in these figures, no exchange rate: ${money(u.gross, u.currency)} before tax.`)}
+        lines={[
+          r.toCheck && 'Not complete: some payments need a check, as the reports of them don’t fit together. See Tax.',
+          ...r.unconverted.map((u) => `Not in these figures, no exchange rate: ${money(u.gross, u.currency)} before tax.`),
+        ]}
       />
       <Notes
         lines={[
@@ -75,14 +78,18 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
 
       {!nothing && (
         <Section title="By month">
-          {r.months.map((m, i) => (
-            <Row key={m.month} first={i === 0}>
-              <Lines label={monthName(m.month)} figure={m} currency={currency} />
-              {heldWords[m.held] && <Note warn={m.held === 'part'}>{heldWords[m.held]}</Note>}
-              {(m.held === 'whole' || m.held === 'soFar') && !m.amounts && <Note warn>No exchange rate</Note>}
-              {(m.held === 'whole' || m.held === 'soFar') && m.partial && <Note warn>Not complete.</Note>}
-            </Row>
-          ))}
+          {r.months.map((m, i) => {
+            // A payment can be saved for a month the history doesn't hold
+            const outside = m.held === 'none' && (!!m.amounts || !!m.noRate);
+            return (
+              <Row key={m.month} first={i === 0}>
+                <Lines label={monthName(m.month)} figure={m} currency={currency} />
+                {!outside && heldWords[m.held] && <Note warn={m.held === 'part'}>{heldWords[m.held]}</Note>}
+                {m.noRate && <Note warn>No exchange rate</Note>}
+                {(outside || (m.partial && m.held !== 'part')) && <Note warn>Not complete.</Note>}
+              </Row>
+            );
+          })}
         </Section>
       )}
 
@@ -92,7 +99,7 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
             <Row key={s.key} first={i === 0}>
               <Lines label={s.name} figure={s.last12m} currency={currency} />
               <Note>This year: {moneyOrUnknown(s.thisYear.amounts?.net ?? null, currency)} after tax</Note>
-              {!s.last12m.amounts && <Note warn>No exchange rate</Note>}
+              {s.last12m.noRate && <Note warn>No exchange rate</Note>}
               {s.last12m.partial && <Note warn>Not complete.</Note>}
             </Row>
           ))}
@@ -108,6 +115,7 @@ export function ReceivedView({ received: r, currency }: { received: Received; cu
             {r.typed.map((t) => (
               <Row key={t.year} first={false}>
                 <Lines label={`Typed in for ${t.year}`} figure={t} currency={currency} />
+                {t.noRate && <Note warn>No exchange rate</Note>}
                 {t.partial && <Note warn>Not complete: no exchange rate for some of it.</Note>}
               </Row>
             ))}

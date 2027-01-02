@@ -64,6 +64,14 @@ test('shares counted before a split are multiplied, for connected and typed acco
   assert.equal(expectedOf([confirmed], split, market, 'USD').total, 40);
 });
 
+test('around the day of a split the broker’s price says whether the shares are old, as for their value', () => {
+  const split = new Map([['INV', facts(4, { splits: [{ date: '2027-02-01', ratio: 2 }], points: [{ date: '2027-01-29', close: 99 }, { date: '2027-01-31', close: 100 }] })]]);
+  const at = (asOf: string, qty: number, price: number) => expectedOf([account([holding({ qty, stated: { price, on: asOf } })], { asOf })], split, market, 'USD');
+  // Not counted yet on the day itself, and already counted the evening before
+  assert.equal(at('2027-02-01T08:00:00Z', 100, 200).payers[0].shares, 200);
+  assert.equal(at('2027-01-31T23:30:00Z', 200, 100).payers[0].shares, 200);
+});
+
 test('no value means no percentage, but the payments stay', () => {
   const r = expectedOf([account([holding({ stated: null })])], new Map([['INV', facts(2)]]), market, 'USD');
   assert.equal(r.total, 20);

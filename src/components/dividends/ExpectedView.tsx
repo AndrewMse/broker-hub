@@ -30,7 +30,7 @@ export function ExpectedView({ expected: e, currency }: { expected: Expected; cu
           ) : (
             <>
               <Text variant="title" weight="semibold">{moneyOrUnknown(e.total, currency)}</Text>
-              <Text variant="secondary">An estimate, before tax: it assumes the shares you hold now are paid the same as in the last 12 months.</Text>
+              <Text variant="secondary">An estimate, before tax: it assumes the shares you hold now are paid the same as in the last 12 months, one-off payments included.</Text>
               {against && (
                 <Text variant="secondary" weight="medium">
                   {share(against.fraction)} of what {against.stocks === 1 ? 'that stock is' : 'those stocks are'} worth today ({money(against.value, currency)}).

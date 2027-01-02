@@ -100,3 +100,65 @@ test('with no history at all, everything is unknown', () => {
   assert.equal(r.until, null);
   assert.deepEqual(r.typedAccounts, ['xtb']);
 });
+
+const upTo = (covered: { from: string; to: string }[], today: string) => month(of({ accounts: [account({ covered })] }, today), today.slice(0, 7)).held;
+
+test('the running month is so far only when its first trading day is held', () => {
+  const before = { from: '2026-01-01', to: '2027-01-01' };
+  assert.equal(upTo([before], '2027-01-20'), 'none');
+  assert.equal(upTo([{ from: '2027-01-04', to: '2027-01-20' }], '2027-01-20'), 'soFar');
+  assert.equal(upTo([{ from: '2027-03-01', to: '2027-03-01' }], '2027-03-01'), 'soFar');
+  assert.equal(upTo([{ from: '2027-01-05', to: '2027-01-20' }], '2027-01-20'), 'part');
+  assert.equal(upTo([{ from: '2026-01-01', to: '2027-03-05' }, { from: '2027-03-15', to: '2027-03-19' }], '2027-03-20'), 'part');
+});
+
+const acme = (more: Partial<BookDividend> = {}) => paid('div:1', '2027-02-05', 100, 30, { name: 'ACME', ...more });
+const fromFile = (more: Partial<BookDividend> = {}) => acme({ id: 'div:csv', holding: 'ibkr:csv-ACME', ...more });
+const notComplete = (r: ReturnType<typeof of>) =>
+  assert.deepEqual([month(r, '2027-02').partial, r.stocks[0].last12m.partial, r.thisYear.partial, r.last12m.partial, r.toCheck], [true, true, true, true, true]);
+
+test('a payment the tax asks about, or taxes differently by source, isn’t complete', () => {
+  notComplete(of({ dividends: [acme(), fromFile({ name: 'OTHER' })] }));
+  notComplete(of({ dividends: [acme(), fromFile({ withheld: 15 })] }));
+  const agreed = of({ dividends: [acme(), fromFile()] });
+  assert.deepEqual([agreed.thisYear.partial, agreed.toCheck], [false, false]);
+});
+
+test('a doubtful payment isn’t complete', () => {
+  notComplete(of({ dividends: [acme({ gross: 0, withheld: -10 })] }));
+  notComplete(of({ dividends: [acme({ unsure: true })] }));
+});
+
+test('a fully cancelled payment leaves no trace', () => {
+  const r = of({
+    accounts: [account({ covered: [{ from: '2027-02-15', to: '2027-03-10' }] })],
+    dividends: [acme({ gross: 0, withheld: 0 }), paid('b', '2026-12-05', 0, 0, { currency: 'ZZZ' })],
+  });
+  assert.deepEqual(r.stocks, []);
+  assert.equal(month(r, '2027-02').amounts, null);
+  assert.equal(month(r, '2026-12').noRate, undefined);
+  assert.deepEqual(r.unconverted, []);
+});
+
+test('Interactive Brokers with payments or covered dates isn’t named as having none', () => {
+  const stub = account({ source: 'typed', covered: undefined });
+  assert.deepEqual(of({ accounts: [stub], dividends: [acme()] }).typedAccounts, []);
+  assert.deepEqual(of({ accounts: [account({ source: 'typed' })] }).typedAccounts, []);
+  assert.deepEqual(of({ accounts: [stub] }).typedAccounts, ['ibkr']);
+});
+
+test('a missing exchange rate is told apart from a month that isn’t held', () => {
+  const r = of({
+    accounts: [account({ covered: [] })], dividends: [acme({ currency: 'CHF' })],
+    inputs: inputs({ dividends: [{ year: 2026, country: 'US', currency: 'CHF', gross: 5, withheld: 0 }] }),
+  });
+  assert.equal(month(r, '2027-02').noRate, true);
+  assert.equal(month(r, '2027-01').noRate, undefined);
+  assert.equal(r.typed[0].noRate, true);
+});
+
+test('only Interactive Brokers’ payments count as received', () => {
+  const r = of({ dividends: [paid('x', '2027-02-05', 50, 5, { broker: 'xtb', holding: 'xtb:1' })] });
+  assert.equal(r.thisYear.amounts!.gross, 0);
+  assert.deepEqual(r.stocks, []);
+});

@@ -115,6 +115,21 @@ test('the saved Apple answer: today is empty after the close, so the last price 
   assert.equal(facts.value.average200d, null);
 });
 
+test('a payment a year before the latest one isn’t counted with it', () => {
+  const now = at('2027-03-10T17:00:00Z');
+  const yearOf = (...days: string[]) => {
+    const dividends = days.map((date) => ({ date, amount: 1 }));
+    const facts = factsOf({ ...chart(week()), dividends, bars: [], price: 10, priceTime: now / 1000 }, now);
+    assert.ok(facts.ok);
+    return facts.value.dividendYear;
+  };
+  assert.equal(yearOf('2026-03-11', '2026-06-10', '2026-09-09', '2026-12-09', '2027-03-10'), 4);
+  assert.equal(yearOf('2026-03-16', '2027-03-10'), 1);
+  assert.equal(yearOf('2026-03-11', '2027-03-08'), 1);
+  assert.equal(yearOf('2026-03-20'), 1);
+  assert.equal(yearOf('2026-04-10', '2027-03-10'), 2);
+});
+
 test('pence are turned into pounds', () => {
   const quote = quoteOf(chart(saved('vod')));
   assert.ok(quote.ok);

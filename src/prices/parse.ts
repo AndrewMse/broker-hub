@@ -215,7 +215,9 @@ export function factsOf(c: Chart, now: number): Result<StockFacts> {
   const closes = points.map((p) => p.close);
   const today = inZone(now / 1000, c.timezone).date;
   const yearAgo = fromDay(toDay(today) - 365);
-  const paid = c.dividends.filter((d) => d.date > yearAgo);
+  const inYear = c.dividends.filter((d) => d.date > yearAgo);
+  // A payment a year before the latest one, give or take a week, is the same one of the year before
+  const paid = inYear.filter((d) => toDay(inYear[inYear.length - 1].date) - toDay(d.date) < 358);
   const average = (n: number) => (closes.length >= n ? mean(closes.slice(-n)) : null);
   return {
     ok: true,

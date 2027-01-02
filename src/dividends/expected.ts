@@ -1,6 +1,6 @@
 import type { Currency } from '../api/types.ts';
 import type { Market } from '../book/market.ts';
-import { splitsAfter } from '../book/splits.ts';
+import { oldShares, splitsAfter } from '../book/splits.ts';
 import type { BookAccount, BookHolding } from '../book/types.ts';
 import { convert, valueOf } from '../book/value.ts';
 import type { Result, StockFacts } from '../prices/types.ts';
@@ -40,14 +40,9 @@ export interface Expected {
   holds: boolean;
 }
 
-const sharesNow = (account: BookAccount, h: BookHolding, facts: Map<string, StockFacts>) => {
-  // A broker's count from before a split is as old as its date. Typed-in ones wait for the owner's answer.
-  const splits =
-    account.source === 'typed'
-      ? splitsAfter(account, h, facts)
-      : (facts.get(h.code!)?.splits ?? []).filter((s) => s.date > account.asOf.slice(0, 10) && s.ratio > 0);
-  return splits.reduce((qty, s) => qty * s.ratio, h.qty);
-};
+/** A broker's count may be from before a split: the same answer as the value's. Typed-in ones wait for the owner's. */
+const sharesNow = (account: BookAccount, h: BookHolding, facts: Map<string, StockFacts>) =>
+  account.source === 'typed' ? splitsAfter(account, h, facts).reduce((qty, s) => qty * s.ratio, h.qty) : h.qty * oldShares(account, h, facts);
 
 export function expectedOf(
   accounts: BookAccount[],
